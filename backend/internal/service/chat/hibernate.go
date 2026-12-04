@@ -353,14 +353,16 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	if !controller.sendMu.TryLock() {
 		return false, nil
 	}
+	releaseSend := sync.OnceFunc(controller.sendMu.Unlock)
+	defer releaseSend()
 	controller.setOutboundQuiescing(true)
+	// A recheck waiting for sendMu must see intake reopened on cancellation.
 	defer controller.setOutboundQuiescing(false)
 	checkCtx, checkCancel := controller.deadlineContext(ctx, 10*time.Second)
 	defer checkCancel()
 	for !controller.deliveryCheckMu.TryLock() {
 		select {
 		case <-checkCtx.Done():
-			controller.sendMu.Unlock()
 			return false, ports.ErrChatShutdownNotSettled
 		case <-time.After(time.Millisecond):
 		}
@@ -374,56 +376,43 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		controller.compactionPending || controller.hasWorkLocked()
 	controller.mu.Unlock()
 	if busy {
-		controller.sendMu.Unlock()
 		return false, nil
 	}
 	if _, err := s.store.NextQueuedTurn(ctx, controller.conversation.ID); err == nil {
-		controller.sendMu.Unlock()
 		return false, nil
 	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
-		controller.sendMu.Unlock()
 		return false, fmt.Errorf("check queued chat turns: %w", err)
 	}
 	if running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, controller.conversation.ID); err != nil {
-		controller.sendMu.Unlock()
 		return false, fmt.Errorf("check running chat turns: %w", err)
 	} else if len(running) != 0 {
-		controller.sendMu.Unlock()
 		return false, nil
 	}
 	if pending, err := s.store.HasPendingConversationInteractions(ctx, controller.conversation.ID); err != nil {
-		controller.sendMu.Unlock()
 		return false, fmt.Errorf("check pending chat interactions: %w", err)
 	} else if pending {
-		controller.sendMu.Unlock()
 		return false, nil
 	}
 	settled, err := turns.LatestVisibleUserTurnSettled(ctx, controller.conversation.ID, id)
 	if err != nil {
-		controller.sendMu.Unlock()
 		return false, fmt.Errorf("check latest chat turn: %w", err)
 	}
 	if !settled {
-		controller.sendMu.Unlock()
 		return false, nil
 	}
 	// Activity from outside Chat can change while eligibility is read. Recheck
 	// before recording the shutdown intent with a revision-checked write.
 	fresh, err := s.requireChatSession(ctx, id)
 	if err != nil {
-		controller.sendMu.Unlock()
 		return false, err
 	}
 	if !opts.eligible(s, fresh) {
-		controller.sendMu.Unlock()
 		return false, nil
 	}
 	if !opts.enabled(s) {
-		controller.sendMu.Unlock()
 		return false, nil
 	}
 	if err := controller.settleOutboundLocked(checkCtx, opts.forUpdate || opts.replacement != nil); err != nil {
-		controller.sendMu.Unlock()
 		return false, err
 	}
 	// Persist the intent while intake is fenced. A failed or contested write
@@ -432,12 +421,10 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	var applied bool
 	if opts.replacement != nil {
 		if err := replacementStop.PreflightHibernateForReplacement(ctx); err != nil {
-			controller.sendMu.Unlock()
 			return false, fmt.Errorf("%w: replacement shutdown preflight: %w", domain.ErrReplacementSourceBusy, err)
 		}
 		replacementStore, ok := s.sessions.(replacementHibernationStore)
 		if !ok {
-			controller.sendMu.Unlock()
 			return false, errors.New("replacement hibernation store is unavailable")
 		}
 		applied, err = replacementStore.SetReplacementSessionHibernated(ctx, opts.replacement.ID, opts.replacement.Revision, id, fresh.Revision, at)
@@ -445,14 +432,13 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		applied, err = marker.SetSessionHibernated(ctx, id, fresh.Revision, &at)
 	}
 	if err != nil || !applied {
-		controller.sendMu.Unlock()
 		return false, err
 	}
 	controller.mu.Lock()
 	controller.handoff = controllerHandoffHibernate
 	controller.suppressStoppedActivity = true
 	controller.mu.Unlock()
-	controller.sendMu.Unlock()
+	releaseSend()
 
 	var stopErr error
 	if replacementStop != nil {
