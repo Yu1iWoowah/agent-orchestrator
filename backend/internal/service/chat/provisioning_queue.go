@@ -123,7 +123,7 @@ func (s *Service) queueWithoutController(
 		now = s.now()
 		created, err = appendQueued(conversation.ID)
 		if created && err == nil {
-			s.markStartIntakeAt(record.ID, now)
+			s.markStartDrain(record.ID)
 		}
 		gate.unlock()
 	} else {
@@ -162,7 +162,7 @@ func (s *Service) queueWithoutController(
 	// after a prior drain found the queue empty. Kicking the same serialized drain
 	// here closes both races; NextQueuedTurn still owns ordering.
 	if controller, controllerErr := s.Controller(record.ID); !heldByReplacement && controllerErr == nil && controller.State() != ports.ChatControllerStopped {
-		_ = controller.drainOne(ctx) // The message is already accepted; drain logs failures.
+		_ = controller.drainOne(ctx, false) // The message is already accepted; drain logs failures.
 	}
 	return turn, nil
 }
@@ -252,5 +252,5 @@ func (s *Service) DrainQueued(ctx context.Context, id domain.SessionID) error {
 	if err != nil {
 		return err
 	}
-	return controller.drainOne(ctx)
+	return controller.drainOne(ctx, false)
 }

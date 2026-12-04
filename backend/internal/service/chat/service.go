@@ -149,15 +149,11 @@ type Service struct {
 	// starting counts Start calls in progress per owner. Requests for a session
 	// whose controller is still starting answer at once instead of waiting on
 	// its gate. Memory only: a daemon restart has no start in progress.
-	starting       map[domain.ConversationOwner]startWindow
-	nextStartToken uint64
-	// afterSettleCutoff, when set by a test, runs after a start reads its
-	// settlement cutoff and before it settles.
-	afterSettleCutoff func()
-	// startIntake records when a session first queued input while its
-	// controller was starting. The next successful start keeps what was queued
-	// since then and drains it; a failed start leaves it for the one after.
-	startIntake map[domain.SessionID]time.Time
+	starting               map[domain.ConversationOwner]startWindow
+	nextStartToken         uint64
+	beforeOrphanSettlement func() // set by a test
+	// startDrain records sessions whose queue the next successful Start should drain.
+	startDrain map[domain.SessionID]struct{}
 	// handoffInterrupted is the provider turn each session's pending handoff
 	// stopped, kept until the account move that stopped it commits.
 	handoffInterrupted      map[domain.SessionID]string
@@ -315,7 +311,7 @@ func New(opts Options) *Service {
 		startConfigs:           make(map[domain.ConversationOwner]StartConfig),
 		awakeInterrupted:       make(map[domain.ConversationOwner]domain.AwakeAgentTarget),
 		starting:               make(map[domain.ConversationOwner]startWindow),
-		startIntake:            make(map[domain.SessionID]time.Time),
+		startDrain:             make(map[domain.SessionID]struct{}),
 		gates:                  make(map[domain.ConversationOwner]controllerGate),
 		intakeGates:            make(map[domain.ConversationOwner]controllerGate),
 		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
@@ -475,31 +471,14 @@ func cloneStartConfig(cfg StartConfig) StartConfig {
 	return cloned
 }
 
-// settleOrphanedWork closes out anything a previous controller left behind.
-//
-// Best-effort by design: a failure here must not stop a session from coming back,
-// because a session the user cannot reopen is worse than a stale row. Both
-// failures are logged rather than swallowed.
-// orphanedTurnsBeforeSettler keeps input queued since a start began.
-type orphanedTurnsBeforeSettler interface {
-	SettleOrphanedTurnsBefore(ctx context.Context, session domain.SessionID, queuedBefore, now time.Time) error
-}
-
-// settleOrphanedWork settles what a previous controller left behind. A
-// non-zero queuedBefore keeps turns queued at or after it: input accepted while
-// this start was connecting, which the start delivers (drainStartIntake).
-func (s *Service) settleOrphanedWork(ctx context.Context, session domain.SessionID, conversationID string, queuedBefore time.Time) {
-	if s.afterSettleCutoff != nil {
-		s.afterSettleCutoff()
+// settleOrphanedWork closes abandoned provider work before restarting a controller.
+// A cleanup failure is logged so the session can still reopen.
+func (s *Service) settleOrphanedWork(ctx context.Context, session domain.SessionID, conversationID string) {
+	if s.beforeOrphanSettlement != nil {
+		s.beforeOrphanSettlement()
 	}
 	now := s.now()
-	var err error
-	if settler, ok := s.store.(orphanedTurnsBeforeSettler); ok && !queuedBefore.IsZero() {
-		err = settler.SettleOrphanedTurnsBefore(ctx, session, queuedBefore, now)
-	} else {
-		err = s.store.SettleOrphanedTurns(ctx, session, now)
-	}
-	if err != nil {
+	if err := s.store.SettleOrphanedTurns(ctx, session, now); err != nil {
 		s.log.Error("chat start: settle orphaned turns", "session", session, "error", err)
 	}
 	// An approval left pending can never be answered: the provider call it was
@@ -537,10 +516,10 @@ func (s *Service) Start(ctx context.Context, cfg StartConfig) (*Controller, erro
 		return nil, err
 	}
 	controller, err := s.startLocked(ctx, cfg)
-	queued := s.endStart(owner, cfg.SessionID, true, err == nil)
+	drain := s.endStart(owner, cfg.SessionID, true, err == nil)
 	gate.unlock()
-	if queued && controller != nil {
-		s.drainStartIntake(ctx, cfg.SessionID, controller)
+	if drain && controller != nil {
+		s.drainAfterStart(ctx, cfg.SessionID, controller)
 	}
 	return controller, err
 }
@@ -565,9 +544,9 @@ func (s *Service) endStart(owner domain.ConversationOwner, id domain.SessionID, 
 		s.starting[owner] = window
 	}
 	if succeeded && owner.Kind == domain.ConversationOwnerSession {
-		_, queued := s.startIntake[id]
-		delete(s.startIntake, id)
-		return queued
+		_, drain := s.startDrain[id]
+		delete(s.startDrain, id)
+		return drain
 	}
 	return false
 }
@@ -588,34 +567,18 @@ func (s *Service) startToken(id domain.SessionID) uint64 {
 	return token
 }
 
-// markStartIntake keeps the first time: input queued during an earlier,
-// failed start still waits for the start that succeeds.
-func (s *Service) markStartIntake(id domain.SessionID) {
-	s.markStartIntakeAt(id, s.now())
-}
-
-func (s *Service) markStartIntakeAt(id domain.SessionID, at time.Time) {
+func (s *Service) markStartDrain(id domain.SessionID) {
 	s.mu.Lock()
-	if _, marked := s.startIntake[id]; !marked {
-		s.startIntake[id] = at
-	}
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	s.startDrain[id] = struct{}{}
 }
 
-func (s *Service) startIntakeSince(id domain.SessionID) time.Time {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.startIntake[id]
-}
-
-// drainStartIntake sends what was queued while the controller started. Input
-// queued after this point reaches the live controller through
-// queueWithoutController's own drain.
-func (s *Service) drainStartIntake(ctx context.Context, id domain.SessionID, controller *Controller) {
+// drainAfterStart sends the head of the durable queue once a controller is live.
+func (s *Service) drainAfterStart(ctx context.Context, id domain.SessionID, controller *Controller) {
 	drainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
-	if err := controller.drainOne(drainCtx); err != nil {
-		s.log.Warn("chat start: drain input queued while starting", "session", id, "error", err)
+	if err := controller.drainOne(drainCtx, true); err != nil {
+		s.log.Warn("chat start: drain queued input", "session", id, "error", err)
 	}
 }
 
@@ -969,7 +932,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 		waking = true
 		// The durable binding survived even if the daemon died before the
 		// transition's first drain. Let Start wake that same durable queue.
-		s.markStartIntake(cfg.SessionID)
+		s.markStartDrain(cfg.SessionID)
 	}
 	// A session whose move to a new harness release failed kept its queued
 	// messages for this start, the way a wake does (see versionSwitchFailed).
@@ -1333,23 +1296,8 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			providerBoundary.HandoffNote = cfg.ProviderSwitch.Bootstrap
 		}
 	}
-	// Whatever the previous controller left in flight is not this controller's, and
-	// it is not evidence that any work finished.
-	//
-	// The graceful path settles this when the event stream ends, but a daemon that
-	// was killed never got there — so on a crash the timeline was left claiming a
-	// turn was still running and a queued message was still waiting to be sent,
-	// behind a controller that no longer existed. Nothing would ever have corrected
-	// it. Settling here covers every way a controller can come up, and is a no-op
-	// for a session that has none of it.
-	//
-	// A session whose first controller this is has no previous controller and so
-	// no orphaned work — only the intake an asynchronous spawn queued ahead of
-	// it. Settling that would fail the user's opening prompt the moment the agent
-	// it was waiting for finally arrived.
-	//
-	// Input queued while this start, or an earlier failed one, was connecting
-	// is not orphaned either: it stays queued for this start to deliver.
+	// If the daemon died before stream cleanup, close abandoned provider work
+	// here. Undispatched input stays in the durable queue for this controller.
 	if !liveReconnect && cfg.ProviderHandoff == nil &&
 		owner.Kind != domain.ConversationOwnerReview &&
 		!queuedBeforeFirstController && !preserveUndispatchedQueue {
@@ -1358,7 +1306,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			_ = cleanupUnpublishedConversation(conv, false)
 			return nil, err
 		}
-		s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID, s.startIntakeSince(cfg.SessionID))
+		s.settleOrphanedWork(ctx, cfg.SessionID, conversation.ID)
 		intake.unlock()
 	}
 	// A fresh generation per launch, so events from the controller this one
@@ -1500,7 +1448,7 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 					// Settle the retired owner's work in the publication transaction.
 					// A failed replay must leave it untouched; a successful handoff
 					// must not dispatch its queue into an independent native context.
-					if err := s.store.SettleOrphanedTurns(commitCtx, handoff.PreviousSessionID, s.now()); err != nil {
+					if err := s.store.SettleRetiredControllerTurns(commitCtx, handoff.PreviousSessionID, s.now()); err != nil {
 						return err
 					}
 					if err := s.store.FailPendingApprovals(commitCtx, conversation.ID, s.now()); err != nil {
@@ -1611,6 +1559,11 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 	s.bindControllerAdapter(controller)
 	s.mu.Lock()
 	s.publishControllerLocked(owner, controller)
+	// Provisioning drains its opening prompt and reports delivery errors itself.
+	if owner.Kind == domain.ConversationOwnerSession && cfg.ProviderSwitch == nil &&
+		!sessionRecord.ProvisionState.IsProvisioning() && sessionRecord.Metadata.ControllerGeneration != "" {
+		s.startDrain[cfg.SessionID] = struct{}{}
+	}
 	// A committed reservation is consumed. Internal controller restarts must
 	// resume the now-current branch, not retry its old ownership snapshot.
 	cfg.ProviderHandoff = nil
@@ -2271,12 +2224,28 @@ func (s *Service) AbortChatHandoff(id domain.SessionID) {
 
 // Stop closes a session's controller. Safe to call for a session that has none.
 func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
+	return s.stop(ctx, id, false)
+}
+
+// RetireChat closes the controller and settles its queue for a permanent Kill.
+func (s *Service) RetireChat(ctx context.Context, id domain.SessionID) error {
+	return s.stop(ctx, id, true)
+}
+
+func (s *Service) stop(ctx context.Context, id domain.SessionID, retireQueue bool) (err error) {
 	owner := domain.SessionConversationOwner(id)
 	gate := s.controllerGate(owner)
 	if err := gate.lock(ctx); err != nil {
 		return err
 	}
 	defer gate.unlock()
+	if retireQueue {
+		defer func() {
+			if err == nil {
+				err = s.store.SettleRetiredControllerTurns(ctx, id, s.now())
+			}
+		}()
+	}
 	// Each side is marked closed before its host stops, and a host that fails to
 	// stop stays queued for the periodic cleanup retry. Stopping the main chat
 	// (Exit agent, agent switch, spawn rollback) must not depend on it.
@@ -2321,7 +2290,7 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 		// Explicit Kill can still retry authenticated shutdown of this owner.
 		hostErr = s.stopProviderHost(ctx, id)
 	}
-	err := errors.Join(hostErr, controller.Terminate(ctx))
+	err = errors.Join(hostErr, controller.Terminate(ctx))
 	if preserved && !hibernating && s.stopProviderHost != nil {
 		// Close may already have retired this handle (for example after a failed
 		// projection). Explicit Stop targets current session ownership under the
@@ -2336,7 +2305,7 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 	select {
 	case <-controller.stopped:
 		if hibernating {
-			// Explicit Kill consumes the queue that idle shutdown preserved.
+			// Hibernation may have stopped the projector before it could settle in-flight work.
 			err = errors.Join(err, controller.cleanupOwnedControllerWork(ctx, s.now()))
 		}
 		s.mu.Lock()

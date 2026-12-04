@@ -1172,9 +1172,13 @@ func TestReviewNoticeChatDeliveryDistinguishesOrphanedTurns(t *testing.T) {
 			if err := s.SettleOrphanedTurns(ctx, session, histClock.Add(time.Minute)); err != nil {
 				t.Fatal(err)
 			}
+			wantState, wantFailure := domain.TurnStateQueued, ""
+			if tc.started {
+				wantState, wantFailure = domain.TurnStateFailed, "controller ended before the turn completed"
+			}
 			state, failure, started, found, err := s.ReviewNoticeChatDelivery(ctx, session, clientID)
-			if err != nil || !found || state != domain.TurnStateFailed || failure != "controller ended before the turn completed" || started != tc.started {
-				t.Fatalf("orphaned relay: state=%q failure=%q started=%v want=%v found=%v err=%v", state, failure, started, tc.started, found, err)
+			if err != nil || !found || state != wantState || failure != wantFailure || started != tc.started {
+				t.Fatalf("orphaned relay: state=%q want=%q failure=%q want=%q started=%v want=%v found=%v err=%v", state, wantState, failure, wantFailure, started, tc.started, found, err)
 			}
 		})
 	}

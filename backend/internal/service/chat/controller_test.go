@@ -6672,14 +6672,12 @@ func TestInterruptReconciliationCancelsQueuedTurns(t *testing.T) {
 
 // A daemon that is killed never runs its own cleanup, so whatever the dead
 // controller left in flight is still marked live on disk. The next controller to
-// come up has to close it out: nothing else ever will, and until then the timeline
-// claims a turn is running and a queued message is waiting to be sent behind a
-// controller that no longer exists.
+// come up has to settle abandoned execution and keep undispatched input.
 func TestStartSettlesWorkLeftByAKilledController(t *testing.T) {
 	testStartSettlesWorkLeftByAKilledController(t, false)
 }
 
-func TestStartSettlesQueuedWorkLeftByAKilledController(t *testing.T) {
+func TestStartDrainsQueuedWorkLeftByAKilledController(t *testing.T) {
 	testStartSettlesWorkLeftByAKilledController(t, true)
 }
 
@@ -6714,10 +6712,12 @@ func testStartSettlesWorkLeftByAKilledController(t *testing.T, queuedOnly bool) 
 	// the next controller comes up in a NEW service over the SAME store. Building
 	// it that way rather than reusing this one is the point: nothing in the old
 	// process gets a chance to clean up.
+	resumed := newFakeConversation()
+	resumed.turnSeq = 1
 	next := chatsvc.New(chatsvc.Options{
 		Store:    h.st,
 		Sessions: h.st,
-		Drivers:  fakeRegistry{driver: fakeDriver{conv: newFakeConversation()}},
+		Drivers:  fakeRegistry{driver: fakeDriver{conv: resumed}},
 		Log:      slog.New(slog.DiscardHandler),
 		NewID:    func() string { return "next-" + fmt.Sprint(time.Now().UnixNano()) },
 		Now:      h.now,
@@ -6741,21 +6741,18 @@ func testStartSettlesWorkLeftByAKilledController(t *testing.T, queuedOnly bool) 
 		t.Fatalf("Start after crash: %v", err)
 	}
 
-	snapshot := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		for _, turn := range s.Turns {
-			if !turn.State.Terminal() {
-				return false
-			}
-		}
-		return len(s.Turns) == 2
-	})
+	snapshot, err := h.st.LoadConversationSnapshot(ctx, h.ctrl.ConversationID())
+	if err != nil {
+		t.Fatal(err)
+	}
 	states := turnStateByText(t, snapshot)
 	if states["running"] != domain.TurnStateFailed {
 		t.Errorf("turn abandoned mid-flight = %q, want failed", states["running"])
 	}
-	if states["queued"] != domain.TurnStateFailed {
-		t.Errorf("message left queued by a dead controller = %q; nothing would ever send it",
-			states["queued"])
+	if queuedOnly {
+		awaitSent(t, resumed, []string{"queued"})
+	} else if states["queued"] != domain.TurnStateQueued {
+		t.Errorf("message left queued by a dead controller = %q, want queued", states["queued"])
 	}
 	if got := snapshot.Activities[0].Status; got == domain.ActivityStatusPending {
 		t.Error("approval left pending by a dead controller; the user can never answer it")

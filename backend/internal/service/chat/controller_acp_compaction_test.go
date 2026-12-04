@@ -206,7 +206,7 @@ func runACPUnknownCompactionRecovery(t *testing.T, failAttention bool) {
 		t.Fatalf("explicit Exit left its attention open: %+v %v", page, err)
 	}
 	retained, err := st.TurnByID(ctx, queued.ID)
-	if err != nil || retained.State != domain.TurnStateFailed || retained.ID != queued.ID {
+	if err != nil || retained.State != domain.TurnStateQueued || retained.ID != queued.ID {
 		t.Fatalf("explicit Exit lost queued input: %+v %v", retained, err)
 	}
 	rows, err := st.LoadConversationSnapshot(ctx, first.ConversationID())
@@ -222,23 +222,15 @@ func runACPUnknownCompactionRecovery(t *testing.T, failAttention bool) {
 	}
 	thirdService := newService()
 	start.ReconnectOnly = false
-	third, err := thirdService.Start(ctx, start)
-	if err != nil {
+	if _, err := thirdService.Start(ctx, start); err != nil {
 		t.Fatalf("explicit user Resume: %v", err)
 	}
-	if content, _ := os.ReadFile(requests); string(content) != "compact\n" {
-		t.Fatalf("Exit/Resume automatically replayed work: %s", content)
-	}
-	turn, err := third.Send(ctx, ports.ChatUserMessage{Text: "new question after explicit Exit and Resume"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	awaitACPReplay(ctx, t, "new explicitly submitted input completed", func() bool {
-		row, err := st.TurnByID(ctx, turn.ID)
+	awaitACPReplay(ctx, t, "queued input completed after explicit Resume", func() bool {
+		row, err := st.TurnByID(ctx, queued.ID)
 		return err == nil && row.State == domain.TurnStateCompleted
 	})
 	if content, _ := os.ReadFile(requests); string(content) != "compact\ninput\n" {
-		t.Fatalf("unknown compact or queued input was replayed: %s", content)
+		t.Fatalf("Exit/Resume provider requests = %q, want one compact and one queued input", content)
 	}
 	events, err = st.ProviderEventsSince(ctx, first.ConversationID(), 0, 100)
 	if err != nil {

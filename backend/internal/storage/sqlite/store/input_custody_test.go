@@ -196,7 +196,7 @@ func TestInputCustodyLegacySQLCannotMutateHeldButOrdinaryQueueWorks(t *testing.T
 	if err := s.SettleOrphanedTurns(ctx, rec.ID, testNow); err != nil {
 		t.Fatalf("held guard poisoned ordinary batch cleanup: %v", err)
 	}
-	for id, state := range map[string]domain.TurnState{"held": domain.TurnStateHeld, "ordinary": domain.TurnStateFailed} {
+	for id, state := range map[string]domain.TurnState{"held": domain.TurnStateHeld, "ordinary": domain.TurnStateQueued} {
 		turn, err := s.TurnByID(ctx, id)
 		if err != nil || turn.State != state {
 			t.Fatalf("legacy cleanup %s: %+v %v", id, turn, err)

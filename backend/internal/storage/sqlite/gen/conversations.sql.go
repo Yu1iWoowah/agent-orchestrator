@@ -765,20 +765,22 @@ WHERE status = 'running'
   AND turn_id IN (
       SELECT id FROM conversation_turns
       WHERE handled_by_session_id = ?2
-        AND state IN ('queued', 'running')
+        AND (state = 'running' OR (state = 'queued' AND
+             (promotion_started_at IS NOT NULL OR CAST(?3 AS BOOLEAN))))
   )
 `
 
 type FailOrphanedConversationActivitiesParams struct {
 	UpdatedAt          time.Time
 	HandledBySessionID domain.SessionID
+	RetireQueue        bool
 }
 
 // The same invariant applies when startup discovers work abandoned by a dead
 // controller. This runs before SettleOrphanedConversationTurns while their turn
 // states still identify the affected rows.
 func (q *Queries) FailOrphanedConversationActivities(ctx context.Context, arg FailOrphanedConversationActivitiesParams) error {
-	_, err := q.db.ExecContext(ctx, failOrphanedConversationActivities, arg.UpdatedAt, arg.HandledBySessionID)
+	_, err := q.db.ExecContext(ctx, failOrphanedConversationActivities, arg.UpdatedAt, arg.HandledBySessionID, arg.RetireQueue)
 	return err
 }
 
@@ -5826,44 +5828,23 @@ const settleOrphanedConversationTurns = `-- name: SettleOrphanedConversationTurn
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
-    completed_at = ?
-WHERE handled_by_session_id = ? AND state IN ('queued', 'running')
+    completed_at = ?1
+WHERE handled_by_session_id = ?2
+  AND (state = 'running' OR (state = 'queued' AND
+       (promotion_started_at IS NOT NULL OR CAST(?3 AS BOOLEAN))))
   AND NOT EXISTS (SELECT 1 FROM orchestrator_replacement_held_turns h WHERE h.turn_id = conversation_turns.id)
 `
 
 type SettleOrphanedConversationTurnsParams struct {
 	CompletedAt        sql.NullTime
 	HandledBySessionID domain.SessionID
+	RetireQueue        bool
 }
 
-// Restart reconciliation: a turn left running by a dead controller is not
-// evidence the work finished, so it is settled honestly rather than silently
-// completed.
+// Running turns and reserved queue members may have reached the provider.
+// Only a permanent handoff also settles the retired owner's undispatched queue.
 func (q *Queries) SettleOrphanedConversationTurns(ctx context.Context, arg SettleOrphanedConversationTurnsParams) error {
-	_, err := q.db.ExecContext(ctx, settleOrphanedConversationTurns, arg.CompletedAt, arg.HandledBySessionID)
-	return err
-}
-
-const settleOrphanedConversationTurnsBefore = `-- name: SettleOrphanedConversationTurnsBefore :exec
-UPDATE conversation_turns
-SET state = 'failed',
-    error_message = 'controller ended before the turn completed',
-    completed_at = ?1
-WHERE handled_by_session_id = ?2
-  AND (state = 'running' OR (state = 'queued' AND requested_at < ?3))
-  AND NOT EXISTS (SELECT 1 FROM orchestrator_replacement_held_turns h WHERE h.turn_id = conversation_turns.id)
-`
-
-type SettleOrphanedConversationTurnsBeforeParams struct {
-	CompletedAt        sql.NullTime
-	HandledBySessionID domain.SessionID
-	QueuedBefore       time.Time
-}
-
-// Same settlement for a start that accepted input while it was starting: input
-// queued since that start began is not orphaned and stays for its drain.
-func (q *Queries) SettleOrphanedConversationTurnsBefore(ctx context.Context, arg SettleOrphanedConversationTurnsBeforeParams) error {
-	_, err := q.db.ExecContext(ctx, settleOrphanedConversationTurnsBefore, arg.CompletedAt, arg.HandledBySessionID, arg.QueuedBefore)
+	_, err := q.db.ExecContext(ctx, settleOrphanedConversationTurns, arg.CompletedAt, arg.HandledBySessionID, arg.RetireQueue)
 	return err
 }
 
