@@ -240,8 +240,9 @@ func (c *Control) change(ctx context.Context, caller Caller, id domain.SessionID
 		return err
 	}
 	err = validate()
-	if errors.Is(err, errCatalogEvidenceUnavailable) && accepted.Actor.Kind == domain.AgentSettingsActorLocal &&
-		rec.Mode == domain.SessionModeChat && rec.Harness == domain.HarnessClaudeCode && in.Settings.Model != nil &&
+	if errors.Is(err, errCatalogEvidenceUnavailable) && !ports.IsRemoteAccountRequest(ctx) &&
+		accepted.Actor.Kind == domain.AgentSettingsActorLocal && rec.Mode == domain.SessionModeChat &&
+		rec.Harness == domain.HarnessClaudeCode && in.Settings.Model != nil &&
 		c.core.refreshAccountCatalog(ctx, current) {
 		err = validate()
 	}

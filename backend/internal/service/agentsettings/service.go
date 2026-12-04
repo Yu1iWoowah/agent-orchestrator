@@ -98,10 +98,11 @@ func (s *Service) refreshAccountCatalog(ctx context.Context, settings domain.Ses
 	catalog, ok := s.catalogInputs.(interface {
 		ModelCatalog(context.Context, string, string, bool) (ports.AgentModelCatalog, error)
 	})
-	if !ok || settings.AccountID == "" {
+	scope := ports.AccountModelCatalogScope(settings.AccountID)
+	if !ok || scope == "" {
 		return false
 	}
-	_, err := catalog.ModelCatalog(ctx, string(settings.Harness), ports.AccountModelCatalogScope(settings.AccountID), true)
+	_, err := catalog.ModelCatalog(ctx, string(settings.Harness), scope, true)
 	return err == nil
 }
 
