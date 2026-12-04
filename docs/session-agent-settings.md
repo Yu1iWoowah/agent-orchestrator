@@ -115,7 +115,7 @@ must keep its draft and show the conflict rather than assume it was saved.
 Managed callers may cancel only their own unstarted operations, using the
 operation version CAS.
 
-If Codex cannot confirm readiness or the current settings within its
+If Codex or Claude cannot confirm readiness or the current settings within its
 read-only reconciliation budget, `AGENT_SETTINGS_READ_TIMEOUT` ends the
 unstarted operation. The previous preference stays committed and queued
 messages return to the ordinary delivery checks. When a provider effect
