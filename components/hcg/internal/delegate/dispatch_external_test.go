@@ -33,7 +33,7 @@ func TestDispatchRevalidatesSameDescriptorExternalSpend(t *testing.T) {
 			calls := 0
 			var c *Coordinator
 			id := Identity{DataRoot: root, ProjectID: "p", SessionID: "s", Role: "worker", Mode: "chat", Harness: "codex", Worktree: worktree}
-			c = NewCoordinator(root, sink, func(d Deployment) Transport {
+			c = newCoordinatorFixture(root, sink, func(d Deployment) Transport {
 				return transportFunc(func(context.Context, WireRequest) (WireResponse, error) {
 					calls++
 					return providerFixtureReply(d.Profile.Model, validProposal()), nil
@@ -49,7 +49,7 @@ func TestDispatchRevalidatesSameDescriptorExternalSpend(t *testing.T) {
 				if c.PolicyRevision(id) != before {
 					t.Fatal("fixture changed descriptor/revision instead of external knowledge only")
 				}
-			}, nil)
+			})
 			defer c.Close()
 			if err := c.Register(t.Context(), Registration{Deployment: deployment, ExternalSpend: spend(tc.beforeOpenAI, tc.beforeAnthropic, false)}); err != nil {
 				t.Fatal(err)

@@ -6,8 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
+	"time"
 )
+
+func newCoordinatorFixture(root string, canonical Recorder, provider func(Deployment) Transport, checkpoint func(context.Context, string)) *Coordinator {
+	c := NewCoordinator(root, canonical, provider, checkpoint, nil)
+	c.budget.Now = func() time.Time { return budgetNow }
+	return c
+}
 
 func deploymentFixture(t *testing.T, provider, _, _ string) Deployment {
 	t.Helper()
@@ -39,12 +45,12 @@ func TestCoordinatorFixedRegistryPolicyAndCaller(t *testing.T) {
 			deployment := deploymentFixture(t, provider, "p", body)
 			sink := &receiptSink{}
 			calls := 0
-			c := NewCoordinator(root, sink, func(d Deployment) Transport {
+			c := newCoordinatorFixture(root, sink, func(d Deployment) Transport {
 				return transportFunc(func(ctx context.Context, r WireRequest) (WireResponse, error) {
 					calls++
 					return (&captureTransport{t: t, profile: d.Profile}).Do(ctx, r)
 				})
-			}, nil, nil)
+			}, nil)
 			defer c.Close()
 			approveFixture(t, c, deployment)
 			policy := delegationPolicy(deployment.Profile)
@@ -165,7 +171,7 @@ func TestCoordinatorStartupReceiptRecoveryNeverCallsProvider(t *testing.T) {
 					return providerFixtureReply(d.Profile.Model, validProposal()), nil
 				})
 			}
-			c := NewCoordinator(root, sink, factory, nil, nil)
+			c := newCoordinatorFixture(root, sink, factory, nil)
 			approveFixture(t, c, deployment)
 			policy := delegationPolicy(deployment.Profile)
 			c.ProjectPolicyChanged("p", policy)
@@ -176,7 +182,7 @@ func TestCoordinatorStartupReceiptRecoveryNeverCallsProvider(t *testing.T) {
 			}
 			c.Close()
 			sink.err = nil
-			restarted := NewCoordinator(root, sink, factory, nil, nil)
+			restarted := newCoordinatorFixture(root, sink, factory, nil)
 			defer restarted.Close()
 			if err := restarted.RecoverReceipts(t.Context()); err != nil {
 				t.Fatal(err)
