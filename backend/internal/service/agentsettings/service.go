@@ -94,6 +94,17 @@ func (s *Service) SetCatalogFingerprintSource(source CatalogFingerprintSource) {
 	s.catalogInputs = source
 }
 
+func (s *Service) refreshAccountCatalog(ctx context.Context, settings domain.SessionAgentSettings) bool {
+	catalog, ok := s.catalogInputs.(interface {
+		ModelCatalog(context.Context, string, string, bool) (ports.AgentModelCatalog, error)
+	})
+	if !ok || settings.AccountID == "" {
+		return false
+	}
+	_, err := catalog.ModelCatalog(ctx, string(settings.Harness), ports.AccountModelCatalogScope(settings.AccountID), true)
+	return err == nil
+}
+
 // Read consumes saved facts qualified by the execution account.
 func (s *Service) Read(ctx context.Context, id domain.SessionID) (Snapshot, error) {
 	result, err := s.readCapabilities(ctx, id)

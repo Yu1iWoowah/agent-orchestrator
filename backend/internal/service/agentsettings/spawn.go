@@ -9,6 +9,9 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
+// Distinguish refreshable evidence failures while preserving the public error.
+var errCatalogEvidenceUnavailable = fmt.Errorf("%w", ports.ErrAgentSettingsCapabilitiesUnavailable)
+
 // ValidateSpawn consumes the same qualified evidence exposed by Read. Clearing
 // an incompatible inherited effort is permitted only when the model changed
 // and the caller did not explicitly choose that effort.
@@ -27,17 +30,17 @@ func (s *Service) ValidateSpawn(ctx context.Context, id domain.SessionID, settin
 		return settings, fmt.Errorf("%w: fast_unsupported", ports.ErrAgentSettingsUnsupported)
 	}
 	if snapshot.Capabilities.State != CapabilitySupported {
-		return settings, fmt.Errorf("%w: %s", ports.ErrAgentSettingsCapabilitiesUnavailable, snapshot.Capabilities.Reason)
+		return settings, fmt.Errorf("%w: %s", errCatalogEvidenceUnavailable, snapshot.Capabilities.Reason)
 	}
 	if s.catalogInputs == nil || snapshot.catalogFingerprint == "" {
-		return settings, fmt.Errorf("%w: catalog_inputs_unverified", ports.ErrAgentSettingsCapabilitiesUnavailable)
+		return settings, fmt.Errorf("%w: catalog_inputs_unverified", errCatalogEvidenceUnavailable)
 	}
 	current, err := s.catalogInputs.CatalogFingerprint(ctx, string(snapshot.Harness), ports.AccountModelCatalogScope(snapshot.AccountID))
 	if err != nil || current == "" {
-		return settings, fmt.Errorf("%w: catalog_inputs_unverified", ports.ErrAgentSettingsCapabilitiesUnavailable)
+		return settings, fmt.Errorf("%w: catalog_inputs_unverified", errCatalogEvidenceUnavailable)
 	}
 	if current != snapshot.catalogFingerprint {
-		return settings, fmt.Errorf("%w: catalog_stale", ports.ErrAgentSettingsCapabilitiesUnavailable)
+		return settings, fmt.Errorf("%w: catalog_stale", errCatalogEvidenceUnavailable)
 	}
 	var selected *ModelCapabilities
 	for i := range snapshot.Capabilities.Models {

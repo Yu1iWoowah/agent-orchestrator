@@ -221,20 +221,29 @@ func (c *Control) change(ctx context.Context, caller Caller, id domain.SessionID
 	}
 	effortOnly := in.Settings.Effort != nil && in.Settings.Model == nil && in.Settings.FastMode == nil &&
 		inheritedClaudeEffortChange(rec, current.Settings, target)
-	if !effortOnly {
-		validated, err := c.core.ValidateSpawn(ctx, id, selection, in.Settings.Model != nil && in.Settings.Effort == nil && target.Model != base.Model)
-		if err != nil {
-			return empty, settingsError(err)
+	validate := func() error {
+		if !effortOnly {
+			validated, err := c.core.ValidateSpawn(ctx, id, selection, in.Settings.Model != nil && in.Settings.Effort == nil && target.Model != base.Model)
+			if err != nil {
+				return err
+			}
+			target.Effort = validated.Effort
 		}
-		target.Effort = validated.Effort
+		if _, err := c.authorizer.CheckSelection(ctx, accepted, rec, target); err != nil {
+			return err
+		}
+		if effortOnly {
+			_, err := c.effortSelectionProof(ctx, current, target.Effort)
+			return err
+		}
+		_, err := c.selectionProof(ctx, id, target, rec.Harness == domain.HarnessClaudeCode && in.Settings.FastMode == nil)
+		return err
 	}
-	if _, err := c.authorizer.CheckSelection(ctx, accepted, rec, target); err != nil {
-		return empty, err
-	}
-	if effortOnly {
-		_, err = c.effortSelectionProof(ctx, current, target.Effort)
-	} else {
-		_, err = c.selectionProof(ctx, id, target, rec.Harness == domain.HarnessClaudeCode && in.Settings.FastMode == nil)
+	err = validate()
+	if errors.Is(err, errCatalogEvidenceUnavailable) && accepted.Actor.Kind == domain.AgentSettingsActorLocal &&
+		rec.Mode == domain.SessionModeChat && rec.Harness == domain.HarnessClaudeCode && in.Settings.Model != nil &&
+		c.core.refreshAccountCatalog(ctx, current) {
+		err = validate()
 	}
 	if err != nil {
 		return empty, settingsError(err)
@@ -410,14 +419,14 @@ func (c *Control) selectionProof(ctx context.Context, id domain.SessionID, setti
 		return "", err
 	}
 	if snapshot.Capabilities.State != CapabilitySupported || c.core.catalogInputs == nil || snapshot.catalogFingerprint == "" {
-		return "", ports.ErrAgentSettingsCapabilitiesUnavailable
+		return "", errCatalogEvidenceUnavailable
 	}
 	current, err := c.core.catalogInputs.CatalogFingerprint(ctx, string(snapshot.Harness), ports.AccountModelCatalogScope(snapshot.AccountID))
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
 	if err != nil || current == "" || current != snapshot.catalogFingerprint {
-		return "", ports.ErrAgentSettingsCapabilitiesUnavailable
+		return "", errCatalogEvidenceUnavailable
 	}
 	selection := settings
 	if dormantFast {
