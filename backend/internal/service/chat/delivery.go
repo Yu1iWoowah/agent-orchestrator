@@ -776,6 +776,7 @@ func (c *Controller) monitorDeliveries(retryTurn *domain.ConversationTurn) {
 	}
 	firstSweep := true
 	journalReadFailed := false
+	resumeSettledQueue := false
 	for {
 		c.mu.Lock()
 		force, paused := c.deliveryImmediate, c.deliveryQuiescing
@@ -792,6 +793,10 @@ func (c *Controller) monitorDeliveries(retryTurn *domain.ConversationTurn) {
 			if c.deliveryMonitorStopping() {
 				c.deliveryCheckMu.Unlock()
 				return
+			}
+			if resumeSettledQueue {
+				c.queueSettingsRecheck()
+				resumeSettledQueue = false
 			}
 			ctx, cancel := c.deadlineContext(context.Background(), 10*time.Second)
 			attempts, err := journal.PendingChatDeliveries(ctx, c.sessionID)
@@ -813,8 +818,13 @@ func (c *Controller) monitorDeliveries(retryTurn *domain.ConversationTurn) {
 					settled, err := c.hasSettledACPDelivery(resolveCtx, journal, retryTurn)
 					if err == nil {
 						retryTurn = nil
-						if settled && !c.deliveryMonitorStopping() && !c.outboundQuiescing() {
-							c.queueSettingsRecheck()
+						if settled && !c.deliveryMonitorStopping() {
+							if c.outboundQuiescing() {
+								// The unpause wake can use this proof without rereading the receipt.
+								resumeSettledQueue = true
+							} else {
+								c.queueSettingsRecheck()
+							}
 						}
 					}
 				}
