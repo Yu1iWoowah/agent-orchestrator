@@ -152,7 +152,7 @@ func (c *Controller) beginSettingsAttemptLocked(ctx context.Context, journal age
 			return nil, ports.ErrAgentSettingsConflict
 		}
 		if a.HistoricalApplied == nil || a.OperationID == op.ID {
-			if a.OperationID == op.ID && c.codexSettingsReadWaiting(a) && !a.Deadline.After(c.now()) && op.Phase == domain.AgentSettingsPending && op.StartedAt == nil {
+			if a.OperationID == op.ID && c.settingsReadWaiting(a) && !a.Deadline.After(c.now()) && op.Phase == domain.AgentSettingsPending && op.StartedAt == nil {
 				if expirer, ok := c.store.(interface {
 					ExpireAgentSettingsRead(context.Context, domain.AgentSettingsReconciliation, int64, time.Time) error
 				}); ok {
@@ -299,8 +299,11 @@ func (c *Controller) settingsRetryDelayLocked() time.Duration {
 	if a == nil || a.EffectPending {
 		return 0
 	}
-	remaining := max(time.Nanosecond, a.Deadline.Sub(c.now()))
-	if c.codexSettingsReadWaiting(a) && a.Phase == "waiting_idle" {
+	remaining := a.Deadline.Sub(c.now())
+	if remaining <= 0 {
+		remaining = time.Second
+	}
+	if c.settingsReadWaiting(a) && a.Phase == "waiting_idle" {
 		return min(time.Second, remaining)
 	}
 	if a.Phase != "blocked" {
@@ -315,14 +318,17 @@ func (c *Controller) settingsRetryDelayLocked() time.Duration {
 			return delay
 		}
 	}
-	if c.codexSettingsReadWaiting(a) {
+	if c.settingsReadWaiting(a) {
 		return remaining
 	}
 	return 0
 }
 
-func (c *Controller) codexSettingsReadWaiting(a *domain.AgentSettingsReconciliation) bool {
-	if c.harness != domain.HarnessCodex || a == nil || a.EffectPending || a.HistoricalApplied != nil || a.ActionKey != "" {
+func (c *Controller) settingsReadWaiting(a *domain.AgentSettingsReconciliation) bool {
+	if c.harness != domain.HarnessCodex && c.harness != domain.HarnessClaudeCode {
+		return false
+	}
+	if a == nil || a.EffectPending || a.HistoricalApplied != nil || a.ActionKey != "" {
 		return false
 	}
 	return a.Phase == "waiting_idle" && a.Step == "waiting_idle" ||

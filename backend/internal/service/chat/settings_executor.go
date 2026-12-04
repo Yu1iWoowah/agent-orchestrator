@@ -360,7 +360,7 @@ func (c *Controller) reconcileAgentSettingsLocked(ctx context.Context) (bool, er
 }
 
 func (c *Controller) scheduleSettingsRecheckLocked(blocked bool, err error) {
-	if (blocked || err != nil) && c.codexSettingsReadWaiting(c.settingsAttempt) && c.settingsRetryDelayLocked() > 0 {
+	if (blocked || err != nil) && c.settingsReadWaiting(c.settingsAttempt) && c.settingsRetryDelayLocked() > 0 {
 		c.mu.Lock()
 		scheduled := c.settingsRecheckQueued
 		c.mu.Unlock()
