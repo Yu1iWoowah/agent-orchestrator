@@ -33,12 +33,13 @@ cd "$AO_DATA_DIR/artifacts/$AO_SESSION_ID/handoff" && \
 
 新主控依序做下面四步（前三步依使用者 2026-11-23 manual-handoff-trim-1＝three；第 4 步依使用者 2026-11-23 補換手缺口的指示）。任何一步失敗就停下，回報失敗的步驟與錯誤，不做後面的步驟。
 
-1. 用 `cp -a` 把舊主控 artifact 複製到自己的 artifact。
+1. 需要舊主控的 artifact 時，直接從 `$AO_DATA_DIR/artifacts/<舊主控 id>/` 讀取。交接時只複製看門狗的忽略清單 `tools/session_watch.ignore`。
+   來源檔存在時，先建立 `$AO_DATA_DIR/artifacts/$AO_SESSION_ID/tools/`，再把忽略清單複製到該目錄。來源檔不存在時，直接進入第 2 步。
 2. 用 `ao project documents read … --json` 讀交接文件，以回應的 `.file.content` 擬草稿，把 §A 更新為由自己接手，再以自己的身分用 `ao project documents write handoff/orchestrator-handoff.md --file <草稿> --project <專案> --expected-hash <.file.hash>` 寫回。寫入成功即取得共用資料夾 lease，此時才向使用者回報已接手與現況，再繼續第 3、4 步。寫入被拒時，向使用者回報失敗並停下。
 3. 依交接文件親自通知存活 worker；因本次換手而暫停的 worker，一併告知恢復原工作。
 4. 同一回合依交接文件 §A 執行使用者已核准的新主控待辦，不等與其無關的題目。
 
-複製由新主控自己做，所以不必等腳本放行。腳本只負責 kill 與 spawn，換手過程沒有固定等待，也沒有輪詢。
+新主控負責複製忽略清單。腳本只負責 kill 與 spawn，換手過程沒有固定等待，也沒有輪詢。
 
 ## 失敗時
 
