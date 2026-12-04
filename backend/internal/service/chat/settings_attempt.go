@@ -11,8 +11,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-var errSettingsReadSettlementTimeout = errors.New("settings read settlement timed out")
-
 type settingsReconciliationJournal interface {
 	BeginAgentSettingsReconciliation(context.Context, domain.AgentSettingsReconciliation) (domain.AgentSettingsReconciliation, error)
 	SaveAgentSettingsReconciliation(context.Context, domain.AgentSettingsReconciliation, int64, string) (domain.AgentSettingsReconciliation, error)
@@ -159,10 +157,6 @@ func (c *Controller) beginSettingsAttemptLocked(ctx context.Context, journal age
 					ExpireAgentSettingsRead(context.Context, domain.AgentSettingsReconciliation, int64, time.Time) error
 				}); ok {
 					if err := expirer.ExpireAgentSettingsRead(ctx, *a, op.Version, c.now()); err != nil {
-						if errors.Is(err, context.DeadlineExceeded) ||
-							errors.Is(err, context.Canceled) && errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
-							return nil, errors.Join(err, errSettingsReadSettlementTimeout)
-						}
 						return nil, err
 					}
 					c.settingsAttempt = nil
@@ -305,7 +299,10 @@ func (c *Controller) settingsRetryDelayLocked() time.Duration {
 	if a == nil || a.EffectPending {
 		return 0
 	}
-	remaining := max(time.Nanosecond, a.Deadline.Sub(c.now()))
+	remaining := a.Deadline.Sub(c.now())
+	if remaining <= 0 {
+		remaining = time.Second
+	}
 	if c.settingsReadWaiting(a) && a.Phase == "waiting_idle" {
 		return min(time.Second, remaining)
 	}
@@ -348,7 +345,6 @@ func (c *Controller) waitSettingsRetry(delay time.Duration) bool {
 }
 
 func (c *Controller) runSettingsRechecks() {
-	var retrySettlement *domain.AgentSettingsReconciliation
 	for {
 		c.sendMu.Lock()
 		c.mu.Lock()
@@ -361,9 +357,6 @@ func (c *Controller) runSettingsRechecks() {
 			return
 		}
 		if delay := c.settingsRetryDelayLocked(); delay > 0 {
-			if c.settingsAttempt == retrySettlement {
-				delay = time.Second
-			}
 			id, version := c.settingsAttempt.ID, c.settingsAttempt.Version
 			c.sendMu.Unlock()
 			if !c.waitSettingsRetry(delay) {
@@ -389,17 +382,12 @@ func (c *Controller) runSettingsRechecks() {
 			}
 		}
 		ctx, cancel := c.deadlineContext(context.Background(), 30*time.Second)
-		previous := c.settingsAttempt
 		blocked, err := c.reconcileAgentSettingsLocked(ctx)
 		if err == nil && !blocked {
 			err = c.drainLocked(ctx, true)
 		}
 		cancel()
-		retrySettlement = nil
-		if errors.Is(err, errSettingsReadSettlementTimeout) {
-			retrySettlement = c.settingsAttempt
-		}
-		retry := (c.settingsAttempt != previous || retrySettlement != nil) && c.settingsRetryDelayLocked() > 0
+		retry := (blocked || err != nil) && c.settingsRetryDelayLocked() > 0
 		c.sendMu.Unlock()
 		if !retry {
 			return
