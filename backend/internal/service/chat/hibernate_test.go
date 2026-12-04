@@ -1055,7 +1055,7 @@ func TestFailedHibernateCanBeKilledThroughHostShutdown(t *testing.T) {
 		t.Fatalf("queue during failed shutdown = %+v, %v", turn, err)
 	}
 	conv.hostShutdownErr = nil
-	if err := h.svc.Stop(ctx, testSession); err != nil {
+	if err := h.svc.RetireChat(ctx, testSession); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.st.NextQueuedTurn(ctx, h.ctrl.ConversationID()); !errors.Is(err, domain.ErrNoQueuedTurn) {

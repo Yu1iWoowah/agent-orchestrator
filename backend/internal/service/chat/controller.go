@@ -90,6 +90,7 @@ type Store interface {
 	SettleTurnWithFailureCode(ctx context.Context, conversationID, providerTurnID string, state domain.TurnState, errMessage string, failureCode domain.ConversationFailureCode, historical bool, usageLimitResetsAt time.Time, now time.Time) error
 	SettleTurnByID(ctx context.Context, turnID string, state domain.TurnState, errMessage string, now time.Time) error
 	SettleOrphanedTurns(ctx context.Context, session domain.SessionID, now time.Time) error
+	SettleRetiredControllerTurns(ctx context.Context, session domain.SessionID, now time.Time) error
 	SettleUnboundRunningTurn(ctx context.Context, conversationID string, session domain.SessionID, turnID string, now time.Time) error
 	CleanupOwnedControllerWork(ctx context.Context, session domain.SessionID, conversationID, generation string, now time.Time) (bool, error)
 	CleanupOwnedReviewControllerWork(ctx context.Context, reviewID, conversationID, generation string, now time.Time) (bool, error)
@@ -2671,9 +2672,13 @@ func (c *Controller) drain(ctx context.Context) error {
 	return c.drainLocked(ctx, true)
 }
 
-func (c *Controller) drainOne(ctx context.Context) error {
+func (c *Controller) drainOne(ctx context.Context, afterStart bool) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
+	if afterStart && c.settingsInitializationError != nil {
+		// The settings recheck drains when initialization succeeds.
+		return nil
+	}
 	_, err := c.drainLockedWithLimit(ctx, true, 1)
 	return err
 }

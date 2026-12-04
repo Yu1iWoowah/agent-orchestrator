@@ -210,6 +210,12 @@ func (s *Store) createConversation(
 					return fmt.Errorf("bind project conversation %s to %s: %w", existing.ID, options.session, err)
 				}
 				if existing.CurrentSessionID == nil || *existing.CurrentSessionID != options.session {
+					// A new native context must never drain the previous session's queue.
+					if options.contextReset != nil && existing.CurrentSessionID != nil {
+						if err := settleControllerTurns(ctx, q, *existing.CurrentSessionID, options.now, true); err != nil {
+							return err
+						}
+					}
 					// The previous owner's reserved provider id dies with that owner.
 					// While the conversation is untouched, release it so the new owner
 					// starts on the same root instead of a child provider boundary.
@@ -1956,16 +1962,30 @@ func terminalActivityStatus(state domain.TurnState) domain.ActivityStatus {
 	}
 }
 
-// SettleOrphanedTurns marks anything a dead controller left in flight. A turn the
-// controller was running is not evidence the work finished, so it settles as
-// failed rather than silently completing.
+// SettleOrphanedTurns fails work that may have reached the provider and leaves
+// undispatched input for the next controller's drain.
 func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionID, now time.Time) error {
+	return s.settleOrphanedTurns(ctx, session, now, false)
+}
+
+// SettleRetiredControllerTurns also closes the retired session's queue so it
+// cannot drain into a different owner's native conversation.
+func (s *Store) SettleRetiredControllerTurns(ctx context.Context, session domain.SessionID, now time.Time) error {
+	return s.settleOrphanedTurns(ctx, session, now, true)
+}
+
+func (s *Store) settleOrphanedTurns(ctx context.Context, session domain.SessionID, now time.Time, retireQueue bool) error {
 	q, unlock := s.conversationWriter(ctx)
 	defer unlock()
+	return settleControllerTurns(ctx, q, session, now, retireQueue)
+}
+
+func settleControllerTurns(ctx context.Context, q *gen.Queries, session domain.SessionID, now time.Time, retireQueue bool) error {
 	if err := q.FailOrphanedConversationActivities(ctx,
 		gen.FailOrphanedConversationActivitiesParams{
 			UpdatedAt:          now,
 			HandledBySessionID: session,
+			RetireQueue:        retireQueue,
 		}); err != nil {
 		return fmt.Errorf("settle orphaned activities for %s: %w", session, err)
 	}
@@ -1973,30 +1993,7 @@ func (s *Store) SettleOrphanedTurns(ctx context.Context, session domain.SessionI
 		gen.SettleOrphanedConversationTurnsParams{
 			CompletedAt:        sql.NullTime{Time: now, Valid: true},
 			HandledBySessionID: session,
-		}); err != nil {
-		return fmt.Errorf("settle orphaned turns for %s: %w", session, err)
-	}
-	return nil
-}
-
-// SettleOrphanedTurnsBefore is SettleOrphanedTurns for a start that accepted
-// input while it was starting: queued turns requested at or after queuedBefore
-// are kept for that start to deliver.
-func (s *Store) SettleOrphanedTurnsBefore(ctx context.Context, session domain.SessionID, queuedBefore, now time.Time) error {
-	q, unlock := s.conversationWriter(ctx)
-	defer unlock()
-	if err := q.FailOrphanedConversationActivities(ctx,
-		gen.FailOrphanedConversationActivitiesParams{
-			UpdatedAt:          now,
-			HandledBySessionID: session,
-		}); err != nil {
-		return fmt.Errorf("settle orphaned activities for %s: %w", session, err)
-	}
-	if err := q.SettleOrphanedConversationTurnsBefore(ctx,
-		gen.SettleOrphanedConversationTurnsBeforeParams{
-			CompletedAt:        sql.NullTime{Time: now, Valid: true},
-			HandledBySessionID: session,
-			QueuedBefore:       queuedBefore,
+			RetireQueue:        retireQueue,
 		}); err != nil {
 		return fmt.Errorf("settle orphaned turns for %s: %w", session, err)
 	}
@@ -2005,7 +2002,7 @@ func (s *Store) SettleOrphanedTurnsBefore(ctx context.Context, session domain.Se
 
 const reconnectUnconfirmedDelivery = "provider delivery unconfirmed after reconnect"
 
-// Written by SettleOrphanedConversationTurns and its queued-before variant.
+// Written by SettleOrphanedConversationTurns.
 const orphanedTurnFailure = "controller ended before the turn completed"
 
 // SettleUnboundRunningTurn closes an ambiguous dispatch after live reconnect.
@@ -2079,18 +2076,8 @@ func cleanupOwnedControllerWork(
 	if owner.ControllerGeneration != generation {
 		return false, nil
 	}
-	if err := q.FailOrphanedConversationActivities(ctx,
-		gen.FailOrphanedConversationActivitiesParams{
-			UpdatedAt: now, HandledBySessionID: session,
-		}); err != nil {
-		return false, fmt.Errorf("settle orphaned activities for %s: %w", session, err)
-	}
-	if err := q.SettleOrphanedConversationTurns(ctx,
-		gen.SettleOrphanedConversationTurnsParams{
-			CompletedAt:        sql.NullTime{Time: now, Valid: true},
-			HandledBySessionID: session,
-		}); err != nil {
-		return false, fmt.Errorf("settle orphaned turns for %s: %w", session, err)
+	if err := settleControllerTurns(ctx, q, session, now, false); err != nil {
+		return false, err
 	}
 	if err := q.FailPendingConversationRequestsForSession(ctx,
 		gen.FailPendingConversationRequestsForSessionParams{

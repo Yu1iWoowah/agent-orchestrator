@@ -374,6 +374,7 @@ func TestStartAfterCrashDeliversInputQueuedWhileStarting(t *testing.T) {
 
 	// The next daemon resumes the session while the user types.
 	svc, held := newHeldService(st, first, "restarted")
+	held.conv.turnSeq = 1
 	t.Cleanup(func() { _ = svc.Stop(context.Background(), testSession) })
 	done := resume(t, svc, held, workspace)
 	intake, err := svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "typed while starting", ClientMessageID: "msg-intake", Origin: domain.MessageOriginHuman})
@@ -384,22 +385,21 @@ func TestStartAfterCrashDeliversInputQueuedWhileStarting(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("resume: %v", err)
 	}
-	awaitSent(t, held.conv, []string{"typed while starting"})
-	// What the crash left behind is settled as before.
+	awaitSent(t, held.conv, []string{"queued before the crash"})
 	awaitTurnState(t, st, running.ID, domain.TurnStateFailed)
-	awaitTurnState(t, st, queuedBefore.ID, domain.TurnStateFailed)
+	finishProviderTurn(held.conv, "provider-turn-2")
+	awaitSent(t, held.conv, []string{"queued before the crash", "typed while starting"})
 }
 
 func TestInputQueuedAsAStartSettlesIsDelivered(t *testing.T) {
 	svc, st, held, workspace := startingService(t)
 	ctx := context.Background()
-	// Nothing was queued before the start read its cutoff; a send arrives
-	// before it settles.
+	// A send arrives while the start is settling orphaned work.
 	var typed domain.ConversationTurn
 	var typedErr error
 	sent := make(chan struct{})
-	svc.SetAfterSettleCutoffForTest(func() {
-		svc.SetAfterSettleCutoffForTest(nil)
+	svc.SetBeforeOrphanSettlementForTest(func() {
+		svc.SetBeforeOrphanSettlementForTest(nil)
 		go func() {
 			defer close(sent)
 			typed, typedErr = svc.Send(ctx, testSession, ports.ChatUserMessage{Text: "typed as it settles", ClientMessageID: "msg-settle", Origin: domain.MessageOriginHuman})

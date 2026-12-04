@@ -81,9 +81,8 @@ func (s *Service) WaitBackgroundWakeForTest(id domain.SessionID) bool {
 	}
 }
 
-// SetAfterSettleCutoffForTest runs hook after a start reads its settlement
-// cutoff and before it settles what an earlier controller left behind.
-func (s *Service) SetAfterSettleCutoffForTest(hook func()) { s.afterSettleCutoff = hook }
+// SetBeforeOrphanSettlementForTest runs hook before a start settles orphaned work.
+func (s *Service) SetBeforeOrphanSettlementForTest(hook func()) { s.beforeOrphanSettlement = hook }
 
 // RecordDeliveryReceiptForTest feeds a host receipt through the native path.
 func (c *Controller) RecordDeliveryReceiptForTest(ctx context.Context, r domain.ChatDeliveryReceipt) (domain.ChatDeliveryAttempt, error) {

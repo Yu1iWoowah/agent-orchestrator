@@ -829,29 +829,20 @@ WHERE status = 'running'
   AND turn_id IN (
       SELECT id FROM conversation_turns
       WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
-        AND state IN ('queued', 'running')
+        AND (state = 'running' OR (state = 'queued' AND
+             (promotion_started_at IS NOT NULL OR CAST(sqlc.arg(retire_queue) AS BOOLEAN))))
   );
 
--- Restart reconciliation: a turn left running by a dead controller is not
--- evidence the work finished, so it is settled honestly rather than silently
--- completed.
+-- Running turns and reserved queue members may have reached the provider.
+-- Only a permanent handoff also settles the retired owner's undispatched queue.
 -- name: SettleOrphanedConversationTurns :exec
-UPDATE conversation_turns
-SET state = 'failed',
-    error_message = 'controller ended before the turn completed',
-    completed_at = ?
-WHERE handled_by_session_id = ? AND state IN ('queued', 'running')
-  AND NOT EXISTS (SELECT 1 FROM orchestrator_replacement_held_turns h WHERE h.turn_id = conversation_turns.id);
-
--- Same settlement for a start that accepted input while it was starting: input
--- queued since that start began is not orphaned and stays for its drain.
--- name: SettleOrphanedConversationTurnsBefore :exec
 UPDATE conversation_turns
 SET state = 'failed',
     error_message = 'controller ended before the turn completed',
     completed_at = sqlc.arg(completed_at)
 WHERE handled_by_session_id = sqlc.arg(handled_by_session_id)
-  AND (state = 'running' OR (state = 'queued' AND requested_at < sqlc.arg(queued_before)))
+  AND (state = 'running' OR (state = 'queued' AND
+       (promotion_started_at IS NOT NULL OR CAST(sqlc.arg(retire_queue) AS BOOLEAN))))
   AND NOT EXISTS (SELECT 1 FROM orchestrator_replacement_held_turns h WHERE h.turn_id = conversation_turns.id);
 
 -- Reviewer Chat has its own controller generation on review, separate from
