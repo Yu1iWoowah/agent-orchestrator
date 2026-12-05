@@ -1,7 +1,10 @@
 import { isAuditResponse, isConsentAck, sameConsentIdentity, type DiagnosticAudit, isConsentRequest, isEnableRequest, isDiagnosticConsent, isEnableResult, type ConsentRequest, type EnableRequest, type EnableResult, type DiagnosticConsent, DIAGNOSTIC_CHANNEL, isCollectorReply, isCollectorRequest, isDiagnosticDocument, isDiagnosticsStatus, isDiagnosticCancellation, type CollectorRequest, type DiagnosticDocument, type DiagnosticsStatus } from "./shared/app-diagnostics";
+import type { GitHubIssueArtifact, GitHubIssueArtifactResult, GitHubIssueChoice } from "./shared/github-issue-artifact";
+import type { VaultListResult } from "./main/browser-vault-ipc";
+import type { VaultAuditEntry, VaultItemInput, VaultItemSummary } from "./main/browser-vault-store";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import { installRendererErrorHandlers } from "./shared/renderer-error-handlers";
-import { DOCUMENT_ESCAPE_CHANNEL, APP_MENU_ACTION_CHANNEL, SET_APP_MENU_AVAILABILITY_CHANNEL, type AppMenuActionId, type AppMenuAvailability, APP_SHORTCUT_CHANNEL, CLOSE_SHELL_TERMINAL_SHORTCUT_CHANNEL, KEYBOARD_SHORTCUTS_HELP_CHANNEL, NEXT_SESSION_SHORTCUT_CHANNEL, NEXT_TAB_SHORTCUT_CHANNEL, NEW_SESSION_SHORTCUT_CHANNEL, NEW_SHELL_TERMINAL_SHORTCUT_CHANNEL, OPEN_SETTINGS_SHORTCUT_CHANNEL, PREVIOUS_SESSION_SHORTCUT_CHANNEL, PREVIOUS_TAB_SHORTCUT_CHANNEL, QUIT_CONFIRM_REQUEST_CHANNEL, QUIT_CONFIRM_RESULT_CHANNEL, SET_CLOSE_SHELL_TERMINAL_SHORTCUT_ENABLED_CHANNEL, SET_TERMINAL_FOCUSED_CHANNEL, TERMINAL_FONT_SIZE_SHORTCUT_CHANNEL, SET_ARTIFACT_ZOOM_ENGAGED_CHANNEL, ARTIFACT_ZOOM_SHORTCUT_CHANNEL, type ArtifactZoomAction, type AppShortcutEvent, type KeybindingOverrides, type QuitConfirmRequest } from "./shared/shortcuts";
+import { DOCUMENT_ESCAPE_CHANNEL, APP_MENU_ACTION_CHANNEL, SET_APP_MENU_AVAILABILITY_CHANNEL, type AppMenuActionId, type AppMenuAvailability, APP_SHORTCUT_CHANNEL, CLOSE_SHELL_TERMINAL_SHORTCUT_CHANNEL, KEYBOARD_SHORTCUTS_HELP_CHANNEL, NEXT_SESSION_SHORTCUT_CHANNEL, NEXT_TAB_SHORTCUT_CHANNEL, NEW_SESSION_SHORTCUT_CHANNEL, NEW_SHELL_TERMINAL_SHORTCUT_CHANNEL, OPEN_SETTINGS_SHORTCUT_CHANNEL, PREVIOUS_SESSION_SHORTCUT_CHANNEL, PREVIOUS_TAB_SHORTCUT_CHANNEL, QUIT_CONFIRM_REQUEST_CHANNEL, QUIT_CONFIRM_RESULT_CHANNEL, SET_CLOSE_SHELL_TERMINAL_SHORTCUT_ENABLED_CHANNEL, SET_TERMINAL_FOCUSED_CHANNEL, TERMINAL_FONT_SIZE_SHORTCUT_CHANNEL, SET_ARTIFACT_ZOOM_ENGAGED_CHANNEL, ARTIFACT_ZOOM_SHORTCUT_CHANNEL, type ArtifactZoomAction, type AppShortcutEvent, type KeybindingOverrides, type QuitConfirmRequest, APP_SHORTCUT_PRESSED_CHANNEL, type AppShortcutId, SET_ARTIFACT_ESCAPE_ARMED_CHANNEL, ARTIFACT_ESCAPE_CHANNEL } from "./shared/shortcuts";
 import { SCROLL_PHASE_CHANNEL, type ScrollPhase } from "./shared/scroll-phase";
 import { SIDE_CLOSE_PROTOCOL_VERSION, type SideCloseRequest, type SideCloseState } from "./shared/side-close";
 import {
@@ -30,7 +33,7 @@ import {
 } from "./shared/tray";
 import type { DaemonStatus } from "./shared/daemon-status";
 import type { AgentLoginRequest, AgentLoginResponse } from "./main/agent-login-ipc";
-import type { DictationEvent } from "./shared/dictation";
+import { dictationIpc } from "./shared/dictation-ipc";
 import { OPEN_SESSION_DEEP_LINK_CHANNEL } from "./shared/deep-links";
 import type { RemoteHostView } from "./main/remotes-ipc";
 import type { ConnectedHostView } from "./main/remote-registry";
@@ -47,6 +50,7 @@ import type {
 	OpenSessionTargetResult,
 } from "./shared/editor-handoff";
 import type { TelemetryBootstrap } from "./shared/telemetry";
+import type { LaunchSteps, LaunchTimingStart, ResourceSummary } from "./shared/performance-telemetry";
 import {
 	TELEMETRY_CLEAR_RENDERER_QUEUES_CHANNEL,
 	TELEMETRY_POLICY_CHANGED_CHANNEL,
@@ -57,6 +61,7 @@ import {
 } from "./shared/telemetry-policy";
 import type { MigrationState } from "./main/app-state";
 import type { PrivacyGuideRequest, PrivacyPane } from "./main/privacy-guide";
+import { EXIT_FEEDBACK_EVENT_CHANNEL, EXIT_FEEDBACK_REQUEST_CHANNEL, EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, EXIT_FEEDBACK_STATE_CHANNEL, isExitFeedbackVersion, type ExitFeedbackRequest, type ExitFeedbackState } from "./shared/exit-feedback";
 import type { UpdateSettings, UpdateStatus, UpdateInstallResult } from "./main/update-settings";
 import type { CloudAccount, CloudPendingSignIn } from "./shared/cloud-account";
 import {
@@ -146,6 +151,7 @@ export type BrowserBoundsApplied = BrowserBoundsInput;
 export type BrowserNavigateInput = {
 	viewId: string;
 	url: string;
+	preview?: boolean;
 };
 
 export type ImportFolderMode = "project" | "workspace";
@@ -269,18 +275,7 @@ function isRendererQueuePurgeRequest(value: unknown): value is RendererTelemetry
 const binaryRequestsInFlight = new Set<string>();
 
 const api = {
-	dictation: {
-		start: () => ipcRenderer.invoke("dictation:start") as Promise<void>,
-		stop: () => ipcRenderer.invoke("dictation:stop") as Promise<void>,
-		cancel: () => ipcRenderer.invoke("dictation:cancel") as Promise<void>,
-		onEvent: (listener: (event: DictationEvent) => void) => {
-			const handler = (_event: Electron.IpcRendererEvent, message: DictationEvent) => listener(message);
-			ipcRenderer.on("dictation:event", handler);
-			return () => {
-				ipcRenderer.removeListener("dictation:event", handler);
-			};
-		},
-	},
+	dictation: dictationIpc(ipcRenderer),
 	app: {
 		getVersion: () => ipcRenderer.invoke("app:getVersion") as Promise<string>,
 		chooseDirectory: (input?: string | { title?: string; defaultPath?: string }) => ipcRenderer.invoke("app:chooseDirectory", input) as Promise<string | null>,
@@ -297,6 +292,8 @@ const api = {
 		getRepositoryBranch: (path: string) =>
 			ipcRenderer.invoke("app:getRepositoryBranch", path) as Promise<string | undefined>,
 		getGitHubLogin: (repoPath?: string) => ipcRenderer.invoke("app:getGitHubLogin", repoPath) as Promise<string>,
+		findArtifactIssues: (repo: string, query: string) => ipcRenderer.invoke("app:findArtifactIssues", repo, query) as Promise<GitHubIssueChoice[]>,
+		publishIssueArtifact: (input: GitHubIssueArtifact) => ipcRenderer.invoke("app:publishIssueArtifact", input) as Promise<GitHubIssueArtifactResult>,
 		listGitHubRepos: (query: string) =>
 			ipcRenderer.invoke("app:listGitHubRepos", query) as Promise<Array<{ fullName: string; description: string; isPrivate: boolean; url: string; avatarUrl: string }>>,
 		getCachedGitHubOwners: () => ipcRenderer.invoke("app:getCachedGitHubOwners") as Promise<Array<{ login: string; avatarUrl: string }>>,
@@ -361,6 +358,24 @@ const api = {
 			};
 		},
 		resolveQuitConfirm: (confirmed: boolean) => ipcRenderer.send(QUIT_CONFIRM_RESULT_CHANNEL, confirmed),
+		// First-day exit feedback: main holds the quit until reportExitFeedback("done").
+		onExitFeedbackRequest: (listener: (request: ExitFeedbackRequest) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, request?: Partial<ExitFeedbackRequest>) => {
+				if (isExitFeedbackVersion(request?.version)) listener({ version: request.version });
+			};
+			ipcRenderer.on(EXIT_FEEDBACK_REQUEST_CHANNEL, wrapped);
+			return () => {
+				ipcRenderer.off(EXIT_FEEDBACK_REQUEST_CHANNEL, wrapped);
+			};
+		},
+		onExitFeedbackSecondClose: (listener: () => void) => {
+			const wrapped = () => listener();
+			ipcRenderer.on(EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, wrapped);
+			return () => {
+				ipcRenderer.off(EXIT_FEEDBACK_SECOND_CLOSE_CHANNEL, wrapped);
+			};
+		},
+		reportExitFeedback: (state: ExitFeedbackState) => ipcRenderer.send(EXIT_FEEDBACK_STATE_CHANNEL, state),
 		// Fired by the main process when ⌘T / Ctrl+T is pressed in any web contents,
 		// including while focus is inside a terminal pane.
 		onNewShellTerminalShortcut: (listener: () => void) => {
@@ -435,6 +450,14 @@ const api = {
 				ipcRenderer.off(APP_SHORTCUT_CHANNEL, wrapped);
 			};
 		},
+		// Each app shortcut chord main claimed, by id, for the usage counts.
+		onShortcutPressed: (listener: (id: AppShortcutId) => void) => {
+			const wrapped = (_event: unknown, id: AppShortcutId) => listener(id);
+			ipcRenderer.on(APP_SHORTCUT_PRESSED_CHANNEL, wrapped);
+			return () => {
+				ipcRenderer.off(APP_SHORTCUT_PRESSED_CHANNEL, wrapped);
+			};
+		},
 		// Tells main the first frame that shows the workspace is on screen.
 		reportSessionsShown: () => ipcRenderer.send("app:sessionsShown"),
 		setMenuAvailability: (availability: AppMenuAvailability) => {
@@ -479,6 +502,17 @@ const api = {
 			};
 		},
 	},
+	artifactEscape: {
+		/** Whether a full-screen artifact viewer or artifact preview is open; main then reports Escape, also from inside a framed page. */
+		setArmed: (armed: boolean) => ipcRenderer.send(SET_ARTIFACT_ESCAPE_ARMED_CHANNEL, armed),
+		onEscape: (listener: () => void) => {
+			const wrapped = () => listener();
+			ipcRenderer.on(ARTIFACT_ESCAPE_CHANNEL, wrapped);
+			return () => {
+				ipcRenderer.off(ARTIFACT_ESCAPE_CHANNEL, wrapped);
+			};
+		},
+	},
 	window: {
 		getZoomFactor: () => ipcRenderer.invoke("window:getZoomFactor") as Promise<number>,
 		onZoomFactor: (listener: (zoomFactor: number) => void) => {
@@ -519,6 +553,9 @@ const api = {
 		// the translucent shell blurs the desktop behind it.
 		setWindowTranslucent: (enabled: boolean) =>
 			ipcRenderer.invoke("theme:set-window-translucent", enabled) as Promise<void>,
+		// macOS only: Interface v2 moves the native window buttons with its wider
+		// edge spacing.
+		setInterfaceV2: (enabled: boolean) => ipcRenderer.invoke("theme:set-interface-v2", enabled) as Promise<void>,
 	},
 	menu: {
 		action: (action: string) => ipcRenderer.invoke("menu:action", action) as Promise<void>,
@@ -731,7 +768,12 @@ const api = {
 		setCloudUser: (userId: string | null) => ipcRenderer.invoke("telemetry:setCloudUser", userId) as Promise<boolean | "unsupported">,
 		getGithubLogin: () => ipcRenderer.invoke("telemetry:getGithubLogin") as Promise<string | null>,
 		getLifetimeSessions: () => ipcRenderer.invoke("telemetry:getLifetimeSessions") as Promise<number | null>,
+		takeLaunchStart: () => ipcRenderer.invoke("telemetry:takeLaunchStart") as Promise<LaunchTimingStart | null>,
+		takeResourceSummary: () => ipcRenderer.invoke("telemetry:takeResourceSummary") as Promise<ResourceSummary | null>,
+		launchSteps: () => ipcRenderer.invoke("telemetry:launchSteps") as Promise<LaunchSteps | null>,
 		claimFirstOpen: () => ipcRenderer.invoke("telemetry:claimFirstOpen") as Promise<"claimed" | "ineligible" | "unknown">,
+		// A finished exit feedback event, posted by main so it survives the quit.
+		sendExitFeedbackEvent: (event: Record<string, unknown>) => ipcRenderer.send(EXIT_FEEDBACK_EVENT_CHANNEL, event),
 		getPolicy: async () => {
 			const view = await ipcRenderer.invoke("telemetry:getPolicy") as TelemetryPolicyView;
 			applyTelemetryPolicy(view);
@@ -798,7 +840,9 @@ const api = {
 			ipcRenderer.invoke("browser:selectTab", input) as Promise<BrowserTabsState>,
 		closeTab: (input: { viewId: string; tabId: string }) =>
 			ipcRenderer.invoke("browser:closeTab", input) as Promise<BrowserTabsState>,
-		openTab: (input: { viewId: string; url?: string }) =>
+		muteTab: (input: { viewId: string; tabId: string; muted: boolean }) =>
+			ipcRenderer.invoke("browser:muteTab", input) as Promise<BrowserTabsState>,
+		openTab: (input: { viewId: string; url?: string; preview?: boolean }) =>
 			ipcRenderer.invoke("browser:openTab", input) as Promise<BrowserTabsState>,
 		getProfile: (viewId: string) =>
 			ipcRenderer.invoke("browser:profile:get", viewId) as Promise<BrowserProfileViewState>,
@@ -934,6 +978,14 @@ const api = {
 			};
 		},
 	},
+	// Saved site passwords. Write-only for secrets: nothing here returns one.
+	vault: {
+		list: () => ipcRenderer.invoke("vault:list") as Promise<VaultListResult>,
+		save: (input: VaultItemInput) => ipcRenderer.invoke("vault:save", input) as Promise<VaultItemSummary>,
+		delete: (id: string) => ipcRenderer.invoke("vault:delete", { id }) as Promise<void>,
+		audit: () => ipcRenderer.invoke("vault:audit") as Promise<VaultAuditEntry[]>,
+		reset: () => ipcRenderer.invoke("vault:reset") as Promise<void>,
+	},
 	browserProfiles: {
 		list: () => ipcRenderer.invoke("browserProfiles:list") as Promise<BrowserProfileListState>,
 		create: (name: string) => ipcRenderer.invoke("browserProfiles:create", { name }) as Promise<BrowserProfile>,
@@ -958,9 +1010,13 @@ const api = {
 		},
 	},
 	notifications: {
-		show: (notification: { id: string; title: string; body?: string; type?: string; watched?: boolean }) =>
+		show: (notification: { id: string; title: string; body?: string; type?: string; watched?: boolean; tag?: string; alertWhenFocused?: boolean }) =>
 			ipcRenderer.invoke("notifications:show", notification) as Promise<void>,
 		setBadge: (count: number) => ipcRenderer.invoke("notifications:setBadge", count) as Promise<void>,
+		// While on, the window's timers keep their pace when it is hidden, so an
+		// alert that matters most then is not throttled to once a minute.
+		keepAlertingInBackground: (enabled: boolean) =>
+			ipcRenderer.invoke("notifications:keepAlertingInBackground", enabled) as Promise<void>,
 		devBounce: () => ipcRenderer.invoke("notifications:devBounce") as Promise<void>,
 		onClick: (listener: (id: string) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, id: string) => listener(id);
@@ -999,12 +1055,12 @@ const api = {
 		markFirstRunProjectPromptSeen: () => ipcRenderer.invoke("appState:markFirstRunProjectPromptSeen") as Promise<void>,
 	},
 	cliLink: {
-		setEnabled: (enabled: boolean) => ipcRenderer.invoke("cliLink:setEnabled", enabled) as Promise<void>,
 		inspect: () => ipcRenderer.invoke("cliLink:inspect") as Promise<import("./shared/cli-link").CliLinkView>,
 		link: (confirmReplacement: boolean, expectedTarget?: string | null) =>
 			ipcRenderer.invoke("cliLink:link", confirmReplacement, expectedTarget) as Promise<import("./shared/cli-link").CliLinkResult>,
 		unlink: (confirmReplacement: boolean, expectedTarget?: string | null) =>
 			ipcRenderer.invoke("cliLink:unlink", confirmReplacement, expectedTarget) as Promise<import("./shared/cli-link").CliLinkResult>,
+		addToPath: () => ipcRenderer.invoke("cliLink:addToPath") as Promise<import("./shared/cli-link").CliLinkView>,
 	},
 	cliShadow: {
 		inspect: (identity?: string) => ipcRenderer.invoke("cliShadow:inspect", identity) as Promise<import("./shared/cli-shadow").CliShadowStatus>,
@@ -1027,6 +1083,19 @@ const api = {
 			ipcRenderer.invoke("keybindings:set", overrides) as Promise<KeybindingOverrides>,
 		setRecording: (active: boolean) => ipcRenderer.invoke("keybindings:setRecording", active) as Promise<void>,
 	},
+	awake: {
+		// Main pushes Stay Awake changes on this bridge; stubs set false and keep polling.
+		pushes: true,
+		// Main reads the daemon's Stay Awake state every 5 s for the menu bar and
+		// forwards each change here, so the sidebar need not poll the same endpoint.
+		onState: (listener: (state: unknown) => void) => {
+			const wrapped = (_event: Electron.IpcRendererEvent, state: unknown) => listener(state);
+			ipcRenderer.on("awake:state", wrapped);
+			return () => {
+				ipcRenderer.off("awake:state", wrapped);
+			};
+		},
+	},
 	updates: {
 		getStatus: () => ipcRenderer.invoke("updates:getStatus") as Promise<UpdateStatus>,
 		check: (options?: UpdateCheckOptions) => ipcRenderer.invoke("updates:check", options) as Promise<void>,
@@ -1037,6 +1106,7 @@ const api = {
 		// startup loader swap "Connecting" copy for "Updating / Restarting".
 		isPostUpdateRelaunch: () => ipcRenderer.invoke("updates:isPostUpdateRelaunch") as Promise<boolean>,
 		relaunch: () => ipcRenderer.invoke("updates:relaunch") as Promise<void>,
+		shellShown: () => ipcRenderer.send("updates:shellShown"),
 		onStatus: (listener: (status: UpdateStatus) => void) => {
 			const wrapped = (_event: Electron.IpcRendererEvent, status: UpdateStatus) => listener(status);
 			ipcRenderer.on("updates:status", wrapped);
