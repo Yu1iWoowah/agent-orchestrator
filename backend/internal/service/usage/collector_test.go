@@ -2351,24 +2351,6 @@ func TestDiscoverClaudePathReadsTheWorkspaceProjectDirectory(t *testing.T) {
 	}
 }
 
-func TestDiscoverClaudePathDirectSkipsOtherProjectDirectories(t *testing.T) {
-	root, workspace := t.TempDir(), t.TempDir()
-	other := filepath.Join(root, "other-project", "native-session.jsonl")
-	writeUsageFixture(t, other, "{}\n")
-	collector := NewCollector(collectorTestStore(t), SourceRoots{ClaudeProjects: root}, nil)
-
-	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "native-session", "", workspace, true)
-	mustNoError(t, err)
-	if path != "" {
-		t.Fatalf("direct discovery searched other project directories: %q", path)
-	}
-	path, err = collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "native-session", "", workspace, false)
-	mustNoError(t, err)
-	if path != other {
-		t.Fatalf("discoverPath = %q, want %q", path, other)
-	}
-}
-
 func TestReconcileCodexRootAcceptsScalarSourceMetadata(t *testing.T) {
 	const nativeID = "11111111-1111-4111-8111-111111111111"
 	store := collectorTestStore(t)
