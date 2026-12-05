@@ -23,6 +23,7 @@ func safeAccountProviderError(err error) error {
 		ports.ErrAgentAccountStorageUnavailable,
 		ports.ErrAgentAccountStorageUnsupported,
 		ports.ErrAgentAccountUnshared,
+		ports.ErrAgentAccountRenewalPending,
 		context.Canceled,
 		context.DeadlineExceeded,
 	} {

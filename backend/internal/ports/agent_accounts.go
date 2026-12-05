@@ -65,6 +65,11 @@ var (
 	ErrAgentAccountDefaultUnusable    = errors.New("the default account is signed out or now holds another login")
 )
 
+// ErrAgentAccountRenewalPending skips a check of a stored login whose access
+// token expired and is renewed by the agent's next run. The login is still
+// signed in; asking the CLI would try the renewal itself.
+var ErrAgentAccountRenewalPending = errors.New("the saved login token expired")
+
 // AgentAccountUnavailableHomeOccupiedMessage identifies the reserved namespace
 // without exposing an absolute account path or suggesting deletion of user data.
 const AgentAccountUnavailableHomeOccupiedMessage = "AO's reserved unavailable account directory is occupied or cannot be safely inspected. Stop related child tools, review and move any data out of .unavailable under AO account storage, then retry. AO only removes empty reserved folders automatically."
