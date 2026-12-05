@@ -1984,7 +1984,7 @@ func TestCollectorDiscoversAccountHistory(t *testing.T) {
 				store := collectorTestStore(t)
 				session := collectorTestSession(t, store, source.harness, nativeID, false)
 				collector := NewCollector(store, roots, nil)
-				found, err := collector.discoverPath(ctx, source.harness, nativeID, session.ID, "")
+				found, err := collector.discoverPath(ctx, source.harness, nativeID, session.ID, "", false)
 				mustNoError(t, err)
 				if found != path {
 					t.Fatalf("discovered %q, want account history %q", found, path)
@@ -2057,7 +2057,7 @@ func TestCollectorRejectsAccountHistoryRootSymlinkEscape(t *testing.T) {
 			if _, _, _, err := collector.validateSourcePath(ctx, harness, "", path); err == nil {
 				t.Error("accepted account history root outside StateDir")
 			}
-			found, err := collector.discoverPath(ctx, harness, nativeID, "", "")
+			found, err := collector.discoverPath(ctx, harness, nativeID, "", "", false)
 			mustNoError(t, err)
 			if found != "" {
 				t.Error("discovered account history outside StateDir")
@@ -2325,7 +2325,7 @@ func TestDiscoverClaudePathRejectsGlobMetadata(t *testing.T) {
 	writeUsageFixture(t, filepath.Join(root, "project", "native-session.jsonl"), "{}\n")
 	collector := NewCollector(collectorTestStore(t), SourceRoots{ClaudeProjects: root}, nil)
 
-	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "*", "", "")
+	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "*", "", "", false)
 	mustNoError(t, err)
 	if path != "" {
 		t.Fatalf("invalid Claude native ID discovered %q", path)
@@ -2344,10 +2344,28 @@ func TestDiscoverClaudePathReadsTheWorkspaceProjectDirectory(t *testing.T) {
 	mustNoError(t, os.Chtimes(other, later, later))
 	collector := NewCollector(collectorTestStore(t), SourceRoots{ClaudeProjects: root}, nil)
 
-	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "native-session", "", workspace)
+	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "native-session", "", workspace, false)
 	mustNoError(t, err)
 	if path != want {
 		t.Fatalf("discoverPath = %q, want %q", path, want)
+	}
+}
+
+func TestDiscoverClaudePathDirectSkipsOtherProjectDirectories(t *testing.T) {
+	root, workspace := t.TempDir(), t.TempDir()
+	other := filepath.Join(root, "other-project", "native-session.jsonl")
+	writeUsageFixture(t, other, "{}\n")
+	collector := NewCollector(collectorTestStore(t), SourceRoots{ClaudeProjects: root}, nil)
+
+	path, err := collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "native-session", "", workspace, true)
+	mustNoError(t, err)
+	if path != "" {
+		t.Fatalf("direct discovery searched other project directories: %q", path)
+	}
+	path, err = collector.discoverPath(context.Background(), domain.HarnessClaudeCode, "native-session", "", workspace, false)
+	mustNoError(t, err)
+	if path != other {
+		t.Fatalf("discoverPath = %q, want %q", path, other)
 	}
 }
 

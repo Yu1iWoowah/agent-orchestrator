@@ -21,8 +21,8 @@ func (q *Queries) DeleteAgentLimitReadingsBefore(ctx context.Context, readAtMs i
 
 const insertAgentLimitReading = `-- name: InsertAgentLimitReading :exec
 INSERT INTO agent_limit_readings (
-    account_id, provider, email, plan, window_id, label, duration_minutes, used_percent, resets_at_ms, read_at_ms
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    account_id, provider, email, plan, window_id, label, duration_minutes, used_percent, resets_at_ms, read_at_ms, org_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (account_id, window_id, read_at_ms) DO NOTHING
 `
 
@@ -37,6 +37,7 @@ type InsertAgentLimitReadingParams struct {
 	UsedPercent     float64
 	ResetsAtMs      sql.NullInt64
 	ReadAtMs        int64
+	OrgID           string
 }
 
 func (q *Queries) InsertAgentLimitReading(ctx context.Context, arg InsertAgentLimitReadingParams) error {
@@ -51,6 +52,7 @@ func (q *Queries) InsertAgentLimitReading(ctx context.Context, arg InsertAgentLi
 		arg.UsedPercent,
 		arg.ResetsAtMs,
 		arg.ReadAtMs,
+		arg.OrgID,
 	)
 	return err
 }
