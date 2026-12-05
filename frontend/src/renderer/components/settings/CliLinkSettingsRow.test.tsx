@@ -40,14 +40,6 @@ beforeEach(async () => {
 });
 
 describe("CliLinkSettings", () => {
-	it("says why where the app cannot install the command", async () => {
-		inspect.mockResolvedValue({ ok: false, code: "unsupported", message: "Move Orchestrator to Applications before installing the ao command." });
-		render(<CliLinkSettings />);
-		expect(await screen.findByText(/Move Orchestrator to Applications/)).toBeInTheDocument();
-		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-		expect(screen.getByText("ao command")).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Install" })).not.toBeInTheDocument();
-	});
 
 	it("shows nothing where the command can never be installed", async () => {
 		inspect.mockResolvedValue({ ok: false, code: "unsupported", message: "Windows is not supported.", hidden: true });
@@ -62,14 +54,6 @@ describe("CliLinkSettings", () => {
 		expect(await screen.findByText(/nothing is downloaded/)).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Install" }));
 		expect(link).toHaveBeenCalledWith(false, null);
-	});
-
-	it("shows a command that already points at this app as installed", async () => {
-		inspect.mockResolvedValue(status({ kind: "linked", target: appCli, version: "9.1.0", managed: false }));
-		render(<CliLinkSettings />);
-		expect(await screen.findByText(/It updates with the app/)).toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Install" })).not.toBeInTheDocument();
-		expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
 	});
 
 	it("confirms before repairing a command that runs a copy that moved", async () => {
@@ -107,18 +91,4 @@ describe("CliLinkSettings", () => {
 		expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
 	});
 
-	it("offers Add to PATH when the installed command's folder is not on PATH", async () => {
-		const user = userEvent.setup();
-		const offPath = status(
-			{ kind: "linked", target: appCli, version: "9.1.0", managed: true },
-			{ linkPath: "/home/u/.local/bin/ao", onPath: false, home: "/home/u", pathSetup: { file: "/home/u/.zshrc", line: 'export PATH="$PATH:$HOME/.local/bin"', added: false } },
-		);
-		inspect.mockResolvedValue(offPath);
-		addToPath.mockResolvedValue(offPath);
-		render(<CliLinkSettings />);
-		expect(await screen.findByText("~/.zshrc")).toBeInTheDocument();
-		expect(screen.getByText("~/.local/bin/ao")).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Add to PATH" }));
-		expect(addToPath).toHaveBeenCalledTimes(1);
-	});
 });

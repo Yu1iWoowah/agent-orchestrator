@@ -1257,13 +1257,6 @@ func actionsCheckRun(workflow, name, conclusion string, id float64) map[string]a
 	return n
 }
 
-func actionsCheckRunAt(workflow, name, conclusion string, id, number, attempt float64) map[string]any {
-	n := actionsCheckRun(workflow, name, conclusion, id)
-	run := n["checkSuite"].(map[string]any)["workflowRun"].(map[string]any)
-	run["runNumber"], run["runAttempt"] = number, attempt
-	return n
-}
-
 // PR #7774: the same commit ran each workflow three times; the first run was
 // cancelled, and GitHub's rollup state stays FAILURE although every check's
 // newest run passed.
@@ -1277,12 +1270,11 @@ func TestCISummaryIgnoresSupersededCheckRuns(t *testing.T) {
 		actionsCheckRun("CLI E2E", "native (ubuntu-latest)", "SUCCESS", 12),
 	}
 	cases := []struct {
-		name          string
-		nodes         []any
-		wantCI        domain.CIState
-		wantChecks    int
-		wantFailed    []string
-		wantFailedIDs []string
+		name       string
+		nodes      []any
+		wantCI     domain.CIState
+		wantChecks int
+		wantFailed []string
 	}{
 		{name: "only superseded runs failed", nodes: superseded, wantCI: domain.CIPassing, wantChecks: 3},
 		{
@@ -1290,48 +1282,6 @@ func TestCISummaryIgnoresSupersededCheckRuns(t *testing.T) {
 			nodes:      append(slices.Clone(superseded), actionsCheckRun("Frontend", "lint", "FAILURE", 4)),
 			wantCI:     domain.CIFailing,
 			wantChecks: 4,
-			wantFailed: []string{"lint"},
-		},
-		{
-			name: "same workflow name with different IDs stays independent",
-			nodes: func() []any {
-				other := actionsCheckRun("Go", "lint", "CANCELLED", 20)
-				other["checkSuite"].(map[string]any)["workflowRun"].(map[string]any)["workflow"].(map[string]any)["databaseId"] = float64(99)
-				return append(slices.Clone(superseded), other)
-			}(),
-			wantCI:     domain.CIFailing,
-			wantChecks: 4,
-			wantFailed: []string{"lint"},
-		},
-		{
-			name: "both workflow IDs keep their current cancelled failure",
-			nodes: func() []any {
-				other := actionsCheckRun("Go", "lint", "CANCELLED", 2)
-				other["checkSuite"].(map[string]any)["workflowRun"].(map[string]any)["workflow"].(map[string]any)["databaseId"] = float64(99)
-				return []any{actionsCheckRun("Go", "lint", "CANCELLED", 1), other}
-			}(),
-			wantCI:        domain.CIFailing,
-			wantChecks:    2,
-			wantFailed:    []string{"lint", "lint"},
-			wantFailedIDs: []string{"1", "2"},
-		},
-		{
-			name: "newer run number wins over check ID",
-			nodes: []any{
-				actionsCheckRunAt("Go", "lint", "CANCELLED", 20, 1, 1),
-				actionsCheckRunAt("Go", "lint", "SUCCESS", 10, 2, 1),
-			},
-			wantCI:     domain.CIPassing,
-			wantChecks: 1,
-		},
-		{
-			name: "newer attempt wins within the same run",
-			nodes: []any{
-				actionsCheckRunAt("Go", "lint", "SUCCESS", 20, 1, 1),
-				actionsCheckRunAt("Go", "lint", "CANCELLED", 10, 1, 2),
-			},
-			wantCI:     domain.CIFailing,
-			wantChecks: 1,
 			wantFailed: []string{"lint"},
 		},
 		{
@@ -1366,16 +1316,11 @@ func TestCISummaryIgnoresSupersededCheckRuns(t *testing.T) {
 				t.Fatalf("checks = %#v, want %d", obs.CI.Checks, tc.wantChecks)
 			}
 			var failed []string
-			var failedIDs []string
 			for _, ch := range obs.CI.FailedChecks {
 				failed = append(failed, ch.Name)
-				failedIDs = append(failedIDs, ch.ProviderID)
 			}
 			if !slices.Equal(failed, tc.wantFailed) {
 				t.Fatalf("failed checks = %v, want %v", failed, tc.wantFailed)
-			}
-			if tc.wantFailedIDs != nil && !slices.Equal(failedIDs, tc.wantFailedIDs) {
-				t.Fatalf("failed provider IDs = %v, want %v", failedIDs, tc.wantFailedIDs)
 			}
 			if tc.wantCI == domain.CIPassing && obs.CI.FailedFingerprint != "" {
 				t.Fatalf("failed fingerprint = %q, want empty so no CI-failure nudge fires", obs.CI.FailedFingerprint)

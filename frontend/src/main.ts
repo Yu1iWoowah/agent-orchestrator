@@ -625,7 +625,11 @@ const exitFeedbackSender = createExitFeedbackSender({
 function exitFeedbackAnalyticsOn(): boolean {
 	return telemetryPolicyController !== null && !telemetryIdentity.isOptedOut() && rendererTelemetryEnabled(process.env, app.isPackaged);
 }
+// No renderer screen answers EXIT_FEEDBACK_REQUEST_CHANNEL yet, so a held quit
+// would only wait out the paint timer. Turn this on with the feedback screen.
+const exitFeedbackRendererReady = false;
 function decideExitFeedbackNow() {
+	if (!exitFeedbackRendererReady) return null;
 	if (systemSessionEnding || isUpdateRestartRequested() || browserQuitRequested) return null;
 	// Cached facts count only while the daemon that reported them is still up.
 	if (daemonStatus.state !== "ready") return null;

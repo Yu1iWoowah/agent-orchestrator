@@ -430,10 +430,6 @@ const REQUEST_TIMEOUT_MS = 12000;
 const DISCONNECT_REQUEST_TIMEOUT_MS = 2000;
 // The daemon gives attachment uploads 10 minutes; allow time for its response.
 export const ATTACHMENT_REQUEST_TIMEOUT_MS = 11 * 60_000;
-// Opening a device can boot it after shutting idle ones down to make room:
-// outlast the daemon's 4 min cap on a boot, so a slow cold boot is not read
-// as a failure.
-export const DEVICE_OPEN_TIMEOUT_MS = 5 * 60_000;
 // A spawn, an orchestrator start, a restore and a resume run the project's
 // Setup inside the request, and the daemon bounds them by Setup's own step
 // limits (30 minutes each by default) on top of a 2-minute base. Hanging up
@@ -787,77 +783,6 @@ export async function getArchivedSessions(
  */
 export function previewFilePath(sessionId: string, path: string): string {
 	return `${API}/sessions/${encodeURIComponent(sessionId)}/preview/files/${path.split("/").map(encodeURIComponent).join("/")}`;
-}
-
-export type SessionDeviceLease = {
-	sessionId: string;
-	provider: string;
-	reason: string;
-	device: { id: string; name: string; platform: "ios" | "android"; version?: string; booted: boolean };
-	/** The device was shut down after going unused; the lease still holds it, and opening it starts it again. */
-	suspended?: boolean;
-	/** AO is booting the device now. */
-	starting?: boolean;
-};
-
-export type DeviceSummary = SessionDeviceLease["device"];
-
-/** The machine's device support: whether it is on, its devices, and which sessions hold which. */
-export type DeviceStatus = {
-	/** False while the desktop app's Developer mode is off: devices are a Developer mode preview. */
-	available: boolean;
-	enabled: boolean;
-	state: "off" | "installing" | "ready" | "error";
-	error?: string;
-	platforms: { platform: "ios" | "android"; available: boolean; reason?: string }[];
-	devices: DeviceSummary[];
-	leases: { sessionId: string; device: { id: string } }[];
-};
-
-export async function getDeviceStatus(cfg: ServerConfig, init?: Pick<RequestInit, "signal">): Promise<DeviceStatus> {
-	const res = await req(cfg, `${API}/devices`, init);
-	return (await res.json()) as DeviceStatus;
-}
-
-/** The simulator or emulator this session holds, or null. */
-export async function getSessionDevice(cfg: ServerConfig, id: string, init?: Pick<RequestInit, "signal">): Promise<SessionDeviceLease | null> {
-	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device`, init);
-	const data = await res.json();
-	return (data?.lease ?? null) as SessionDeviceLease | null;
-}
-
-/** Leases (and boots, when it is off) a device for the session. */
-export async function openSessionDevice(cfg: ServerConfig, id: string, device: { deviceId: string; platform: "ios" | "android" }): Promise<SessionDeviceLease | null> {
-	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/open`, { method: "POST", body: JSON.stringify(device) }, DEVICE_OPEN_TIMEOUT_MS, { priority: "long" });
-	const data = await res.json();
-	return (data?.lease ?? null) as SessionDeviceLease | null;
-}
-
-/** Releases the session's device; it keeps running unless `shutdown` powers it off too. */
-export async function closeSessionDevice(cfg: ServerConfig, id: string, options: { shutdown?: boolean } = {}): Promise<void> {
-	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/close`, { method: "POST", body: JSON.stringify({ shutdown: Boolean(options.shutdown) }) });
-}
-
-/**
- * Presses a device button through the daemon's own driver. False when the
- * provider leaves that button to the input socket (the daemon answers 409
- * DEVICE_BUTTON_UNSUPPORTED), so the caller sends it there instead.
- */
-export async function pressSessionDeviceButton(cfg: ServerConfig, id: string, button: "home" | "back" | "recents"): Promise<boolean> {
-	try {
-		await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/button`, { method: "POST", body: JSON.stringify({ button }) });
-		return true;
-	} catch (cause) {
-		if (cause instanceof ApiError && cause.code === "DEVICE_BUTTON_UNSUPPORTED") return false;
-		throw cause;
-	}
-}
-
-export type DeviceStreamQuality = "high" | "balanced" | "low";
-
-/** Sets how much the session's device stream costs the link; the daemon resets it when the lease ends. */
-export async function setSessionDeviceQuality(cfg: ServerConfig, id: string, quality: DeviceStreamQuality): Promise<void> {
-	await req(cfg, `${API}/sessions/${encodeURIComponent(id)}/device/quality`, { method: "POST", body: JSON.stringify({ quality }) });
 }
 
 /** The daemon's route for a file in a session's artifact folder, each segment escaped. */

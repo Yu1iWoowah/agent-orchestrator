@@ -66,7 +66,9 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 // account-management routes under /api/v1/agents/accounts,
 // /api/v1/agents/codex/accounts and
 // /api/v1/agents/codex/account-switches (the harmless read-only Codex model
-// routes stay reachable so mobile can pick a model). Some routes
+// routes stay reachable so mobile can pick a model), and the bot folder
+// writes that init a host folder, set its remote or run repo setup with the
+// host's gh login. Some routes
 // are gated in the shared router by localControlRequest, which trusts the
 // client-supplied Host header. That header is spoofable by any LAN client. The
 // LAN listener is the one thing a caller cannot spoof: it is the physical socket
@@ -91,6 +93,9 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/agents/accounts",
 	"/api/v1/agents/codex/accounts",
 	"/api/v1/agents/codex/account-switches",
+	"/api/v1/bots/folders/init",
+	"/api/v1/bots/folders/remote",
+	"/api/v1/bots/repos/apply",
 }
 
 // lanControlBlock returns 404 for any request whose path is, or is nested

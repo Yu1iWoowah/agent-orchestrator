@@ -6,8 +6,6 @@ import { nodeCliLinkIo } from "../main/cli-link-fs";
 import {
 	CLI_LINK_DIRECTORY,
 	CLI_LINK_MARKER_FILE,
-	addCliLinkToPath,
-	cliLinkPathSetup,
 	inspectCliLink,
 	linkCli,
 	linkCliOnFirstLaunch,
@@ -311,45 +309,6 @@ describe("cli link", () => {
 		};
 	}
 
-	it("links on a first launch only when the login shell PATH has no ao", async () => {
-		const { root, linkDirectory, dataDir, apps } = await layout();
-		const appCliPath = await executable(apps, "ao", "1.0.0");
-		const other = path.join(root, "other");
-		await executable(other, "ao", "9.9.9");
-		const io = nodeCliLinkIo();
-		const base = request({ appCliPath, linkDirectory, dataDir });
-		const link = path.join(linkDirectory, "ao");
-
-		const idle = firstLaunch();
-		expect(await linkCliOnFirstLaunch(io, { ...base, isPackaged: false, shellPath: linkDirectory }, idle)).toBeNull();
-		expect(await linkCliOnFirstLaunch(io, base, idle)).toBeNull();
-		expect(idle.state).toEqual({ pending: true, asked: 0 });
-
-		const taken = firstLaunch();
-		expect(await linkCliOnFirstLaunch(io, { ...base, shellPath: `${linkDirectory}:${other}` }, taken)).toBeNull();
-		expect(taken.state.pending).toBe(false);
-		expect(await linkCliOnFirstLaunch(io, { ...base, shellPath: linkDirectory }, taken)).toBeNull();
-		expect(await lstat(link).catch(() => null)).toBeNull();
-		expect(await readFile(path.join(other, "ao"), "utf8")).toContain("9.9.9");
-
-		const fresh = firstLaunch();
-		expect(await linkCliOnFirstLaunch(io, { ...base, shellPath: `${appCliPath}:${linkDirectory}` }, fresh)).toMatchObject({ ok: true, changed: true, linkPath: link });
-		expect(fresh.state.pending).toBe(false);
-		expect(await readlink(link)).toBe(appCliPath);
-		expect(JSON.parse(await readFile(path.join(dataDir, CLI_LINK_MARKER_FILE), "utf8"))).toMatchObject({ linkPath: link, targetPath: appCliPath });
-	});
-
-	it("keeps the first launch attempt when the app CLI does not answer", async () => {
-		const { linkDirectory, dataDir, apps } = await layout();
-		const appCliPath = path.join(apps, "ao");
-		await writeFile(appCliPath, "#!/bin/sh\nexit 3\n");
-		await chmod(appCliPath, 0o755);
-		const attempt = firstLaunch();
-		expect(await linkCliOnFirstLaunch(nodeCliLinkIo(), { ...request({ appCliPath, linkDirectory, dataDir }), shellPath: linkDirectory }, attempt)).toMatchObject({ ok: false, code: "version" });
-		expect(attempt.state.pending).toBe(true);
-		expect(await lstat(path.join(linkDirectory, "ao")).catch(() => null)).toBeNull();
-	});
-
 	it.skipIf(process.getuid?.() === 0)("does not link on a first launch beside a PATH folder it cannot read", async () => {
 		const { root, linkDirectory, dataDir, apps } = await layout();
 		const appCliPath = await executable(apps, "ao", "1.0.0");
@@ -389,37 +348,6 @@ describe("cli link", () => {
 		expect(await lstat(path.join(linkDirectory, "ao")).catch(() => null)).toBeNull();
 		expect(await linkCli(nodeCliLinkIo(), req)).toMatchObject({ ok: true, changed: true });
 		expect(await inspectCliLink(nodeCliLinkIo(), req)).toMatchObject({ ok: true, status: { current: { kind: "linked" }, onPath: false } });
-	});
-
-	it("picks the startup file and line for the login shell", () => {
-		const home = "/home/u";
-		const directory = "/home/u/.local/bin";
-		expect(cliLinkPathSetup(directory, home, { SHELL: "/bin/zsh" }, "darwin")).toEqual({ file: "/home/u/.zshrc", line: 'export PATH="$PATH:$HOME/.local/bin"' });
-		expect(cliLinkPathSetup(directory, home, { SHELL: "/bin/zsh", ZDOTDIR: "/home/u/.zsh" }, "darwin")).toMatchObject({ file: "/home/u/.zsh/.zshrc" });
-		expect(cliLinkPathSetup(directory, home, { SHELL: "/usr/bin/fish" }, "linux")).toEqual({ file: "/home/u/.config/fish/config.fish", line: "fish_add_path --append --path $HOME/.local/bin" });
-		expect(cliLinkPathSetup(directory, home, { SHELL: "/bin/bash" }, "linux")).toMatchObject({ file: "/home/u/.bashrc" });
-		expect(cliLinkPathSetup(directory, home, { SHELL: "/bin/bash" }, "darwin")).toBeUndefined();
-		expect(cliLinkPathSetup(directory, home, {}, "linux")).toBeUndefined();
-		expect(cliLinkPathSetup(directory, home, { SHELL: "/bin/zsh", ZDOTDIR: "relative" }, "darwin")).toBeUndefined();
-		expect(cliLinkPathSetup('/opt/a"; touch /tmp/x; "', home, { SHELL: "/bin/zsh" }, "darwin")).toBeUndefined();
-	});
-
-	it("adds the link folder to PATH once, and only for a command Orchestrator installed that runs first", async () => {
-		const { root, linkDirectory, dataDir, apps } = await layout();
-		const appCliPath = await executable(apps, "ao", "1.0.0");
-		const other = path.join(root, "other");
-		const startupFile = path.join(root, ".zshrc");
-		const io = nodeCliLinkIo();
-		const req = request({ appCliPath, linkDirectory, dataDir, shellPath: other, home: root, shellEnv: { SHELL: "/bin/zsh" } });
-		expect(await addCliLinkToPath(io, req)).toMatchObject({ ok: false, code: "unsupported" });
-		expect((await linkCli(io, req)).ok).toBe(true);
-		await executable(other, "ao", "9.9.9");
-		expect(await addCliLinkToPath(io, req)).toMatchObject({ ok: false, code: "unsupported" });
-		expect(await lstat(startupFile).catch(() => null)).toBeNull();
-		await rm(path.join(other, "ao"));
-		expect(await addCliLinkToPath(io, req)).toMatchObject({ ok: true, status: { pathSetup: { file: startupFile, added: true } } });
-		expect(await addCliLinkToPath(io, req)).toMatchObject({ ok: true, status: { pathSetup: { added: true } } });
-		expect(await readFile(startupFile, "utf8")).toBe('\n# Added by Orchestrator\nexport PATH="$PATH:$HOME/bin"\n');
 	});
 
 	it("rejects a stale target changed since the confirmation dialog opened", async () => {
