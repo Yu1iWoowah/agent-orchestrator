@@ -474,7 +474,7 @@ func TestDoctorTextOutputIsGrouped(t *testing.T) {
 			return []byte("git version 2.43.0\n"), nil
 		},
 		ProcessAlive: func(int) bool { return false },
-	}, "doctor")
+	}, "doctor", "--verbose")
 	if err != nil {
 		t.Fatalf("doctor failed: %v\nstderr=%s\nstdout=%s", err, errOut, out)
 	}

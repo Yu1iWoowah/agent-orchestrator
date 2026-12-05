@@ -83,6 +83,34 @@ func (q *Queries) SetAccountHandoff(ctx context.Context, arg SetAccountHandoffPa
 	return err
 }
 
+const setBotsExperience = `-- name: SetBotsExperience :exec
+UPDATE app_settings SET bots_experience = ?, updated_at = ? WHERE id = 1
+`
+
+type SetBotsExperienceParams struct {
+	BotsExperience bool
+	UpdatedAt      time.Time
+}
+
+func (q *Queries) SetBotsExperience(ctx context.Context, arg SetBotsExperienceParams) error {
+	_, err := q.db.ExecContext(ctx, setBotsExperience, arg.BotsExperience, arg.UpdatedAt)
+	return err
+}
+
+const setCommitAttribution = `-- name: SetCommitAttribution :exec
+UPDATE app_settings SET commit_attribution = ?, updated_at = ? WHERE id = 1
+`
+
+type SetCommitAttributionParams struct {
+	CommitAttribution bool
+	UpdatedAt         time.Time
+}
+
+func (q *Queries) SetCommitAttribution(ctx context.Context, arg SetCommitAttributionParams) error {
+	_, err := q.db.ExecContext(ctx, setCommitAttribution, arg.CommitAttribution, arg.UpdatedAt)
+	return err
+}
+
 const setComputerUse = `-- name: SetComputerUse :exec
 UPDATE app_settings SET computer_use = ?, updated_at = ? WHERE id = 1
 `
@@ -168,6 +196,20 @@ type SetSessionRetentionDaysParams struct {
 
 func (q *Queries) SetSessionRetentionDays(ctx context.Context, arg SetSessionRetentionDaysParams) error {
 	_, err := q.db.ExecContext(ctx, setSessionRetentionDays, arg.SessionRetentionDays, arg.UpdatedAt)
+	return err
+}
+
+const setSkillSharing = `-- name: SetSkillSharing :exec
+UPDATE app_settings SET skill_sharing = ?, updated_at = ? WHERE id = 1
+`
+
+type SetSkillSharingParams struct {
+	SkillSharing bool
+	UpdatedAt    time.Time
+}
+
+func (q *Queries) SetSkillSharing(ctx context.Context, arg SetSkillSharingParams) error {
+	_, err := q.db.ExecContext(ctx, setSkillSharing, arg.SkillSharing, arg.UpdatedAt)
 	return err
 }
 

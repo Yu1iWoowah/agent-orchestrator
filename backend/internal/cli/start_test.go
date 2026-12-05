@@ -324,7 +324,7 @@ func TestOpenApp_ArgConstruction(t *testing.T) {
 		},
 	}.withDefaults())
 
-	opened, err := c.openApp(context.Background(), "/Applications/Agent Orchestrator.app")
+	opened, err := c.openApp(context.Background(), "/Applications/Agent Orchestrator.app", "npm-bootstrap")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,6 +337,15 @@ func TestOpenApp_ArgConstruction(t *testing.T) {
 	wantArgs := []string{"/Applications/Agent Orchestrator.app", "--args", "--installed-via=npm-bootstrap"}
 	if !reflect.DeepEqual(gotArgs, wantArgs) {
 		t.Fatalf("args = %v, want %v", gotArgs, wantArgs)
+	}
+
+	// An app that was already installed is opened without an install source,
+	// so it records the one it detects (brew-cask, dmg) instead of npm.
+	if _, err := c.openApp(context.Background(), "/Applications/Agent Orchestrator.app", ""); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/Applications/Agent Orchestrator.app"}; !reflect.DeepEqual(gotArgs, want) {
+		t.Fatalf("args without install source = %v, want %v", gotArgs, want)
 	}
 }
 
@@ -353,7 +362,7 @@ func TestOpenApp_DetachedSpawnOnWinLinux(t *testing.T) {
 	}.withDefaults())
 
 	appPath := "/some/agent-orchestrator.AppImage"
-	opened, err := c.openApp(context.Background(), appPath)
+	opened, err := c.openApp(context.Background(), appPath, "npm-bootstrap")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +386,7 @@ func TestOpenApp_SpawnFailureFallsBackToManual(t *testing.T) {
 		StartProcess: func(processStartConfig) error { return os.ErrNotExist },
 	}.withDefaults())
 
-	opened, err := c.openApp(context.Background(), "/some/app")
+	opened, err := c.openApp(context.Background(), "/some/app", "")
 	if err != nil {
 		t.Fatalf("openApp should swallow spawn errors, got %v", err)
 	}

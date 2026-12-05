@@ -63,11 +63,33 @@ func (e usageError) Unwrap() error { return e.err }
 // start can succeed once that process exits.
 const exitDataDirLocked = 75
 
-// ExitCode maps a CLI error to a process exit code: 2 for usage errors, 75 when
-// another AO process owns the data dir, 1 for any other failure, 0 for success.
+const (
+	exitNeedsInput = 3
+	exitTimedOut   = 4
+)
+
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e exitError) Error() string { return e.err.Error() }
+func (e exitError) Unwrap() error { return e.err }
+
+// ExitCode maps a CLI error to a process exit code: 0 done, 1 failed, 2 wrong
+// usage, 3 a person must act, 4 still going when the wait ended, 10 not set
+// up (`ao setup`), 75 another AO process owns the data dir.
 func ExitCode(err error) int {
 	if err == nil {
 		return 0
+	}
+	var ee exitError
+	if errors.As(err, &ee) {
+		return ee.code
+	}
+	var te taskExitError
+	if errors.As(err, &te) {
+		return te.code
 	}
 	var ue usageError
 	if errors.As(err, &ue) {
@@ -89,6 +111,7 @@ type Deps struct {
 	HTTPClient            *http.Client
 	Executable            func() (string, error)
 	StartProcess          func(processStartConfig) error
+	StartDetached         func(processStartConfig) (startedProcess, error)
 	ProcessAlive          func(pid int) bool
 	LookPath              func(file string) (string, error)
 	ResolveAgentBinary    func(context.Context, string) (string, error)
@@ -122,6 +145,7 @@ func DefaultDeps() Deps {
 		HTTPClient:            &http.Client{Timeout: 2 * time.Second},
 		Executable:            os.Executable,
 		StartProcess:          startProcess,
+		StartDetached:         startDetachedProcess,
 		ProcessAlive:          processalive.Alive,
 		PIDMayBeHidden:        pidMayBeHidden,
 		LookPath:              exec.LookPath,
@@ -177,6 +201,9 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.StartProcess == nil {
 		d.StartProcess = def.StartProcess
+	}
+	if d.StartDetached == nil {
+		d.StartDetached = def.StartDetached
 	}
 	if d.ProcessAlive == nil {
 		d.ProcessAlive = def.ProcessAlive
@@ -251,12 +278,16 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newStopCommand(ctx))
 	root.AddCommand(newStatusCommand(ctx))
 	root.AddCommand(newRemoteHostCommand(ctx))
+	root.AddCommand(newServeCommand(ctx))
+	root.AddCommand(newServiceCommand(ctx))
+	root.AddCommand(newSetupCommand(ctx))
 	root.AddCommand(newDoctorCommand(ctx))
 	root.AddCommand(newAgentCommand(ctx))
 	root.AddCommand(newAccountCommand(ctx))
 	root.AddCommand(newUsageCommand(ctx))
 	root.AddCommand(newSpawnCommand(ctx))
 	root.AddCommand(newSendCommand(ctx))
+	root.AddCommand(newTaskCommand(ctx))
 	root.AddCommand(newReportCommand(ctx))
 	root.AddCommand(newAskCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
@@ -285,6 +316,7 @@ func NewRootCommand(deps Deps) *cobra.Command {
 	root.AddCommand(newAutomationCommand(ctx))
 	root.AddCommand(newCueCommand(ctx))
 	root.AddCommand(newSearchCommand(ctx))
+	root.AddCommand(newBotCommand(ctx))
 	root.AddCommand(newCompletionCommand())
 	root.AddCommand(newVersionCommand())
 
@@ -293,6 +325,9 @@ func NewRootCommand(deps Deps) *cobra.Command {
 
 type commandContext struct {
 	deps Deps
+	// browserResultObserver, when set, receives each successful browser
+	// command's structured result; `ao browser batch` uses it to judge steps.
+	browserResultObserver func(action string, result map[string]any)
 }
 
 func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
@@ -301,11 +336,11 @@ func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
 		return false
 	}
 	switch commandPath {
-	// "ao daemon"/"ao start" are supervisor-driven bootstrapping, and
+	// "ao daemon"/"ao start"/"ao serve" are supervisor-driven bootstrapping, and
 	// "ao completion"/"ao help" are shell setup and self-documentation.
 	// "ao pty-host", "ao browser-host", "ao agent-process", and "ao mcp" are internal runtime
 	// processes. None reflect user activity.
-	case "ao daemon", "ao start", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao codex-login", "ao claude-login", "ao agent-process", "ao agent-process supervise", "ao mcp":
+	case "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao codex-login", "ao claude-login", "ao agent-process", "ao agent-process supervise", "ao mcp":
 		return false
 	default:
 		return true

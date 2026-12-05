@@ -287,6 +287,12 @@ func Read(ctx context.Context, root, path string) (Archive, error) {
 	return archive, err
 }
 
+// ReadImport additionally refuses snapshots depending on old execution state.
+func ReadImport(ctx context.Context, root, path string) (Archive, error) {
+	archive, _, err := read(ctx, root, path, true)
+	return archive, err
+}
+
 // Copy creates a private native conversation with a stable worktree-specific
 // identity. Native --resume keeps that id; the shared S2 seam adopts it in AO.
 func Copy(ctx context.Context, root, path, launchCWD string) (Archive, string, error) {

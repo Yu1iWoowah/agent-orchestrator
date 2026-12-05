@@ -10,6 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
@@ -60,6 +61,18 @@ type APIDeps struct {
 	UsageEvents       controllers.UsageEventsService
 	UsageComposition  controllers.UsageCompositionService
 	HCGDelegation     controllers.HCGDelegationService
+
+	Bots       controllers.BotService
+	BotFolders controllers.BotFolderService
+	// LifetimeWork counts worker and standalone sessions ever started.
+	LifetimeWork func(context.Context) (int64, error)
+	// DaemonVersion is this daemon's release, reported to a paired phone.
+	DaemonVersion string
+	// Approvals is the gate that holds consequential agent actions for the user.
+	Approvals controllers.ApprovalService
+	// PRPreview reads any GitHub pull request a chat links to; nil leaves
+	// the route answering 501.
+	PRPreview controllers.PRPreviewService
 
 	UsageReport        controllers.UsageReportService
 	UsageLimitHistory  controllers.UsageLimitHistoryService
@@ -216,6 +229,10 @@ type API struct {
 	telemetryID   *controllers.TelemetryIdentityController
 	systemInstall *controllers.SystemInstallController
 	computerUse   *controllers.ComputerUseController
+	bots          *controllers.BotsController
+	botFolders    *controllers.BotFoldersController
+	approvals     *controllers.ApprovalsController
+	prPreview     *controllers.PRPreviewController
 	agentAuth     *controllers.AgentAuthController
 	linkPreview   *controllers.LinkPreviewController
 	sessionSearch *controllers.SessionSearchController
@@ -238,7 +255,8 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		cfg:           cfg,
 		deps:          deps,
 		agents: &controllers.AgentsController{
-			Catalog: deps.Agents,
+			Catalog:  deps.Agents,
+			Projects: deps.Projects,
 		},
 		codexAccounts:    &controllers.CodexAccountsController{Svc: deps.CodexAccounts},
 		agentAccounts:    newAgentAccountsController(deps),
@@ -291,9 +309,13 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		system:        &controllers.SystemController{Checks: deps.SystemChecks},
 		identity:      &controllers.IdentityController{HostID: deps.HostID},
 		endpoints:     &controllers.EndpointsController{Source: deps.Endpoints},
-		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions},
+		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, LifetimeWork: deps.LifetimeWork, DaemonVersion: deps.DaemonVersion},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
 		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse},
+		bots:          &controllers.BotsController{Svc: deps.Bots},
+		botFolders:    &controllers.BotFoldersController{Svc: deps.BotFolders},
+		approvals:     &controllers.ApprovalsController{Svc: deps.Approvals},
+		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
@@ -361,11 +383,14 @@ func (a *API) Register(root chi.Router) {
 				clone := middleware.Timeout(max(timeout, 30*time.Minute))(next)
 				computerUse := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				stackMerge := middleware.Timeout(max(timeout, 3*time.Minute))(next)
+				browserCommand := middleware.Timeout(max(timeout, browserCommandBudget))(next)
 				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 					// A clone downloads the whole repository inside the request,
 					// which takes minutes for a large repository.
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/projects/clone" ||
-						pattern == "/api/v1/projects/clone/prepare" || pattern == "/api/v1/projects/clone/prepare/stream" {
+						pattern == "/api/v1/projects/clone/prepare" || pattern == "/api/v1/projects/clone/prepare/stream" ||
+						// Setting up a bot repo pushes the whole folder to GitHub.
+						pattern == "/api/v1/bots/repos/apply" || pattern == "/api/v1/bots/repos/apply/stream" {
 						clone.ServeHTTP(w, req)
 						return
 					}
@@ -379,6 +404,12 @@ func (a *API) Register(root chi.Router) {
 					// A stack merge waits up to two minutes for the provider to land
 					// it (stackMergeWait in the GitHub adapter), after the layers'
 					// own readiness reads.
+					// A consequential browser action waits for the user's approval
+					// (browsersvc.DefaultApprovalTimeout) before it runs.
+					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/browser/commands" || pattern == "/api/v1/browser/remote-commands" {
+						browserCommand.ServeHTTP(w, req)
+						return
+					}
 					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/prs/{id}/stack/merge" {
 						stackMerge.ServeHTTP(w, req)
 						return
@@ -460,15 +491,24 @@ func (a *API) Register(root chi.Router) {
 			a.linkPreview.Register(r)
 			a.sessionSearch.Register(r)
 			a.github.Register(r)
+			a.bots.Register(r)
+			a.botFolders.Register(r)
+			a.approvals.Register(r)
+			a.prPreview.Register(r)
 			// Sibling REST controllers plug in here.
 		})
 		// Long-lived streams intentionally bypass the REST timeout middleware.
 		a.notifications.RegisterStream(r)
+		a.approvals.RegisterStream(r)
 		a.codexAccounts.RegisterStreams(r)
 		a.sessions.RegisterStreams(r)
 		a.events.Register(r)
 	})
 }
+
+// browserCommandBudget covers a command's own run plus the time it may wait
+// for the user to approve it.
+const browserCommandBudget = approval.BrowserCommandBudget
 
 // sessionImportRoute covers the scan and the import: both read every chosen history.
 func sessionImportRoute(req *http.Request) bool {

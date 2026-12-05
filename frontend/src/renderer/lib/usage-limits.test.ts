@@ -3,7 +3,7 @@ import type { AgentAccount } from "../hooks/useAgentAccounts";
 import { formatCountdown, groupAccounts, limitWindowPace, spanPace, usedPercent, type UsageLimitSpan } from "./usage-limits";
 
 function account(overrides: Partial<AgentAccount>): AgentAccount {
-	return { id: "a", provider: "codex", default: false, device: false, signedIn: true, loggedIn: true, ...overrides };
+	return { id: "a", provider: "codex", kind: "subscription", default: false, device: false, signedIn: true, loggedIn: true, ...overrides };
 }
 
 describe("groupAccounts", () => {

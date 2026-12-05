@@ -47,6 +47,7 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 		Effort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Effort))),
 		FastMode: req.FastMode, Ultracode: req.Ultracode, AutoCompactWindow: req.AutoCompactWindow,
 		PermissionMode: domain.PermissionMode(strings.TrimSpace(req.PermissionMode)), Force: req.Force,
+		ResumeTurnID: strings.TrimSpace(req.ResumeTurnID),
 	}
 	if !request.PermissionMode.Valid() {
 		writeProviderSwitchError(w, r, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported,

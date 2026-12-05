@@ -108,7 +108,7 @@ describe("macOS differential update policy", () => {
     const restore = stubProcess(platform, process.execPath);
     try {
       const { module, autoUpdater } = await importAutoUpdater(nightly);
-      expect(autoUpdater.disableDifferentialDownload).toBe(false);
+      expect(autoUpdater.disableDifferentialDownload).toBe(platform === "linux");
       for (const disabled of [false, true]) {
         autoUpdater.disableDifferentialDownload = disabled;
         await module.setMacDifferentialUpdates(stateDir, true);
@@ -4746,24 +4746,12 @@ describe("channel downgrade safety", () => {
     expect(h.module.getUpdateStatus().state).toBe("not-available");
   });
 
-  it("keeps first-run nightly on nightly when automatic downloads are declined", async () => {
+  it("silently keeps a first-run nightly install on Nightly with automatic downloads on", async () => {
     const h = await importAutoUpdater(stable, { version: running });
-    h.dialog.showMessageBox.mockResolvedValue({ response: 1 });
     await h.module.ensureUpdatePrefs(stateDir);
-    expect(h.writeUpdateSettings).toHaveBeenCalledWith(stateDir, nightly);
-  });
-
-  it("preselects nightly for the first-run channel choice on a nightly install", async () => {
-    const h = await importAutoUpdater(stable, { version: running });
-    h.dialog.showMessageBox
-      .mockResolvedValueOnce({ response: 0 })
-      .mockResolvedValueOnce({ response: 1 })
-      .mockResolvedValueOnce({ response: 0 });
-    await h.module.ensureUpdatePrefs(stateDir);
-    expect(h.dialog.showMessageBox.mock.calls[1]?.[0]).toMatchObject({ defaultId: 1, cancelId: 1 });
+    expect(h.dialog.showMessageBox).not.toHaveBeenCalled();
     expect(h.writeUpdateSettings).toHaveBeenCalledWith(stateDir, { ...nightly, enabled: true });
   });
-
   it("preserves existing explicit stable preferences on a nightly install", async () => {
     const h = await importAutoUpdater(stable, { version: running });
     writeFileSync(nodePath.join(stateDir, "update-settings.json"), JSON.stringify(stable));
@@ -5717,5 +5705,11 @@ it("keeps expected update outages out of handled captures and reports genuine fa
     expect(sink).toHaveBeenCalledWith(expect.objectContaining({ category: "update", reason: "stage", detail: "kind:invalid-signature" }));
     module.reportUpdateFailure(new Error("unexpected staging failure"), "install");
     expect(sink).toHaveBeenCalledTimes(2);
+    expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({ detail: "kind:other" }));
+    module.reportUpdateFailure(Object.assign(new Error("updater request failed"), { statusCode: 403 }), "check");
+    expect(sink).toHaveBeenLastCalledWith(expect.objectContaining({ category: "update", reason: "check", detail: "code:403:http_error" }));
+    // The deadline error rethrown after a timed-out check is a timeout.
+    module.reportUpdateFailure(new Error("Update check timed out. The update service did not respond in time. Try again."), "check");
+    expect(sink).toHaveBeenCalledTimes(3);
   } finally { resetMainErrorCaptureForTests(); }
 });

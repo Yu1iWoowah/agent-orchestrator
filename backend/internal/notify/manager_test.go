@@ -40,6 +40,15 @@ func (f *fakeStore) ResolveSessionNotifications(
 	}), nil
 }
 
+func (f *fakeStore) ResolveNotificationBySourceKey(_ context.Context, sourceKey string, at time.Time) ([]domain.NotificationRecord, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.resolveMatching(at, func(rec domain.NotificationRecord) bool {
+		return rec.SourceKey == sourceKey
+	}), nil
+}
+
 func (f *fakeStore) ResolvePRNotifications(
 	_ context.Context,
 	prURL string,

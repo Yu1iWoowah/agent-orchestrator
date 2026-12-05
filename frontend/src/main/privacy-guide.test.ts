@@ -167,7 +167,7 @@ describe("renderPrivacyGuideHtml", () => {
 		expect(dark).toContain("color-scheme: dark; --bg: oklch(0.3 0.002 250); --fg: #fafafa; --muted: rgb(180 180 180)");
 		expect(dark).not.toContain("prefers-color-scheme");
 		const light = renderPrivacyGuideHtml({ ...request, appearance: { scheme: "light", colors: {} } });
-		expect(light).toContain("color-scheme: light; --bg: oklch(1 0 0); --fg: oklch(0.18 0 0)");
+		expect(light).toContain("color-scheme: light; --bg: oklch(1 0 0); --fg: oklch(0.18 0.002 70)");
 	});
 
 	it("shows a spinning gear while the icon loads and a still gear when there is none", () => {

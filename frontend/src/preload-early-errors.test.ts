@@ -1,8 +1,10 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { sanitizeRendererCapture } from "./main/sentry-main";
 import { DesktopTelemetryController } from "./main/desktop-telemetry-controller";
 import type { RendererTelemetryCapture, TelemetryPolicyView } from "./shared/telemetry-policy";
 
 const mocks = vi.hoisted(() => ({ invoke: vi.fn(), listeners: new Map<string, (...args: unknown[]) => void>() }));
+vi.mock("@sentry/electron/main", () => ({}));
 vi.mock("electron", () => ({
 	contextBridge: {
 		exposeInMainWorld: (key: string, value: unknown) => Object.defineProperty(window, key, { value, configurable: true }),
@@ -37,7 +39,7 @@ async function setup(enabled: boolean) {
 	await controller.initialize();
 	let resolvePolicy!: (view: TelemetryPolicyView) => void;
 	const policy = new Promise<TelemetryPolicyView>((resolve) => { resolvePolicy = resolve; });
-	mocks.invoke.mockImplementation(async (channel: string, input: RendererTelemetryCapture) => channel === "telemetry:getPolicy" ? policy : channel === "telemetry:capture" ? controller.capture(input) : null);
+	mocks.invoke.mockImplementation(async (channel: string, input: RendererTelemetryCapture) => channel === "telemetry:getPolicy" ? policy : channel === "telemetry:capture" ? controller.capture(sanitizeRendererCapture(input)!) : null);
 	await import("./preload");
 	return { controller, capture, resolvePolicy };
 }
@@ -47,15 +49,15 @@ function fail(error = new TypeError("private error, token and project")): Error 
 	return error;
 }
 
-it("captures an entry-module failure before the renderer runs, using main-owned consent and no private text", async () => {
+it("captures an entry-module failure before the renderer runs, using main-owned consent and bounded message text", async () => {
 	const { controller, capture, resolvePolicy } = await setup(true);
 	const error = fail();
 	expect(capture).not.toHaveBeenCalled();
 	expect(mocks.invoke).toHaveBeenCalledWith("telemetry:getPolicy");
 	resolvePolicy(controller.snapshot());
 	await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce());
-	expect(capture.mock.calls[0][0]).toMatchObject({ consentGeneration: "generation-1", kind: "exception", message: "Renderer startup error", exception: { type: "TypeError" } });
-	expect(JSON.stringify(capture.mock.calls)).not.toMatch(/private|token|project|Users/);
+	expect(capture.mock.calls[0][0]).toMatchObject({ consentGeneration: "generation-1", kind: "exception", message: error.message, tags: { category: "renderer_exception", code: "WINDOW_ERROR" }, exception: { type: "TypeError" } });
+	expect(JSON.stringify(capture.mock.calls[0][0].exception)).not.toContain("Users");
 	// Runtime and preload use one listener. Re-observing the same early error
 	// through another boundary cannot send it a second time.
 	const { bindRendererErrorHandlers, captureRendererException } = await import("./renderer/lib/telemetry");
@@ -103,3 +105,4 @@ it("does not let a late initial policy response replace a newer opt-out broadcas
 	await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("telemetry:capture", expect.objectContaining({ consentGeneration: disabled.consentGeneration })));
 	expect(capture).not.toHaveBeenCalled();
 });
+

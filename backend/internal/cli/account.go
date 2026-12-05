@@ -25,6 +25,10 @@ type accountInfo struct {
 	CreatedAt         *time.Time                 `json:"createdAt,omitempty"`
 	ID                string                     `json:"id"`
 	Provider          string                     `json:"provider"`
+	Kind              string                     `json:"kind,omitempty"`
+	Name              string                     `json:"name,omitempty"`
+	KeyHint           string                     `json:"keyHint,omitempty"`
+	Color             string                     `json:"color,omitempty"`
 	Email             string                     `json:"email"`
 	Plan              string                     `json:"plan"`
 	Device            bool                       `json:"device"`
@@ -96,7 +100,7 @@ func newAccountListCommand(c *commandContext) *cobra.Command {
 		}
 		return writeAccountList(cmd, result.Accounts)
 	}}
-	cmd.Flags().StringVar(&agent, "agent", "", "Filter claude-code or codex")
+	cmd.Flags().StringVar(&agent, "agent", "", "Filter claude-code, codex, or agy")
 	cmd.Flags().StringVar(&provider, "provider", "", "Filter claude or codex")
 	cmd.Flags().BoolVar(&refresh, "refresh", false, "Refresh native identity and limits")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Output non-secret account JSON")
@@ -279,8 +283,10 @@ func accountProvider(agent string) (string, error) {
 		return "claude", nil
 	case "codex":
 		return "codex", nil
+	case "agy":
+		return "agy", nil
 	}
-	return "", usageError{fmt.Errorf("--agent must be claude-code or codex, got %q", agent)}
+	return "", usageError{fmt.Errorf("--agent must be claude-code, codex, or agy, got %q", agent)}
 }
 
 func writeAccountList(cmd *cobra.Command, accounts []accountInfo) error {
@@ -293,7 +299,13 @@ func writeAccountList(cmd *cobra.Command, accounts []accountInfo) error {
 	_, _ = fmt.Fprintln(tw, "ID\tAGENT\tACCOUNT\tORG\tPLAN\tSTATE")
 	for _, account := range accounts {
 		state := "signed in"
-		if !account.SignedIn {
+		plan := account.Plan
+		switch {
+		case account.Kind == "api_key" && account.LoggedIn:
+			state, plan = "key saved", "API key"
+		case account.Kind == "api_key":
+			state, plan = "key missing", "API key"
+		case !account.SignedIn:
 			state = "signed out"
 		}
 		if account.Default {
@@ -302,7 +314,7 @@ func writeAccountList(cmd *cobra.Command, accounts []accountInfo) error {
 		if account.Problem != "" {
 			state += " (" + account.Problem + ")"
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", account.ID, accountAgentLabel(account.Provider), accountLabel(account), accountOrg(account, accounts), dash(account.Plan), state)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", account.ID, accountAgentLabel(account.Provider), accountLabel(account), accountOrg(account, accounts), dash(plan), state)
 	}
 	return tw.Flush()
 }
@@ -315,6 +327,16 @@ func accountAgentLabel(provider string) string {
 }
 
 func accountLabel(account accountInfo) string {
+	if account.Kind == "api_key" {
+		label := account.Name
+		if label == "" {
+			label = "Anthropic API key"
+		}
+		if account.KeyHint != "" {
+			label += " (key ending " + account.KeyHint + ")"
+		}
+		return label
+	}
 	label := account.Email
 	if label == "" {
 		label = "(no email)"

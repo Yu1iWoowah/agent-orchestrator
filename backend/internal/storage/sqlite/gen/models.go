@@ -240,9 +240,9 @@ type AppSetting struct {
 	SessionRetentionDays int64
 	AccountHandoff       bool
 	LimitHistory         bool
-	CommitAttribution    int64
-	SkillSharing         int64
-	BotsExperience       int64
+	CommitAttribution    bool
+	SkillSharing         bool
+	BotsExperience       bool
 }
 
 type AttentionAnswer struct {

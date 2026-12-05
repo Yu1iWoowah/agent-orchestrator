@@ -340,7 +340,8 @@ describe("mobile Chat API boundaries", () => {
 		vi.useFakeTimers();
 		try {
 			let reply!: (res: Response) => void;
-			vi.mocked(fetch).mockResolvedValue(response({ session: { id: "w-1", projectId: "p-1" } }));
+			// A fresh answer per call: the liveness check reads its own.
+			vi.mocked(fetch).mockImplementation(async () => response({ session: { id: "w-1", projectId: "p-1" } }));
 			vi.mocked(fetch).mockImplementationOnce(() => new Promise<Response>((resolve) => { reply = resolve; }));
 			const pending = request();
 			const [, init] = vi.mocked(fetch).mock.calls[0];

@@ -101,6 +101,11 @@ function setupBridge() {
 				},
 			],
 		})),
+		muteTab: vi.fn(async ({ viewId }: { viewId: string; tabId: string; muted: boolean }) => ({
+			viewId,
+			activeTabId: "t1",
+			tabs: [],
+		})),
 		openTab: vi.fn(async ({ viewId }: { viewId: string; url?: string }) => ({
 			viewId,
 			activeTabId: "t2",
