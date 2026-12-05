@@ -421,7 +421,8 @@ func (c *Controller) PromoteQueuedTurn(
 		release()
 		return PromoteQueuedTurnResult{}, ports.ErrChatShutdownNotSettled
 	}
-	ref, err := steerer.Steer(ctx, target, excerptDeliveryMessage(msg))
+	providerMessage := c.withSharedSkillInstructions(ctx, msg)
+	ref, err := steerer.Steer(ctx, target, excerptDeliveryMessage(providerMessage))
 	if err != nil {
 		classified := classify(err)
 		switch {
@@ -448,7 +449,7 @@ func (c *Controller) PromoteQueuedTurn(
 	}
 	activityID := c.newID()
 	activity, err := makeSteerActivity(activityID, msg, turnID, steerProviderInput{
-		Text: msg.Text, Content: msg.Content, SourceTurnIDs: []string{turnID},
+		Text: providerMessage.Text, Content: providerMessage.Content, SourceTurnIDs: []string{turnID},
 	})
 	if err != nil {
 		return PromoteQueuedTurnResult{}, settleUncertain(err)
@@ -582,13 +583,20 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 			return replaySteerDelivery(delivery, requestJSON)
 		}
 	}
-	batch, err := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+	held := false
+	if !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
+		held, err = c.queueHeld(ctx)
+	}
+	var batch []domain.QueuedTurn
+	if err == nil && !held {
+		batch, err = c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+	}
 	if errors.Is(err, domain.ErrNoQueuedTurn) {
 		batch = nil
 	} else if err != nil {
 		return SteerResult{}, fmt.Errorf("%w: claim pending messages: %w", ErrSteerDeliveryUncertain, err)
 	}
-	providerMessage := msg
+	providerMessage := c.withSharedSkillInstructions(ctx, msg)
 	if len(batch) > 0 {
 		providerMessage, err = c.queuedBatchInput(ctx, batch, &msg)
 		if err != nil {
@@ -716,6 +724,15 @@ func (c *Controller) SteerOrSend(
 
 	if replayed, done, err := replaySteerOrSend(ctx, c.store, c.conversation.ID, msg, recoverOnly); done {
 		return replayed, err
+	}
+
+	if !domain.UserSentMessage(normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser) {
+		if held, err := c.queueHeld(ctx); err != nil {
+			return SteerOrSendResult{}, err
+		} else if held {
+			turn, err := c.sendLocked(ctx, msg, true, nil, nil)
+			return SteerOrSendResult{Turn: turn}, err
+		}
 	}
 
 	if _, active := c.awaitAcknowledgedTurn(ctx); active {

@@ -43,13 +43,18 @@ type providerSwitchActivityDetail struct {
 	SourceModel  string `json:"sourceModel,omitempty"`
 	TargetModel  string `json:"targetModel,omitempty"`
 	TargetEffort string `json:"targetEffort,omitempty"`
-	// TargetAutoCompactWindow is the Claude Code compaction window the target started with.
+	// TargetAutoCompactWindow is the auto-compaction the target started with: Claude Code's window, or OpenCode's "off".
 	TargetAutoCompactWindow string `json:"targetAutoCompactWindow,omitempty"`
 	BranchID                string `json:"branchId"`
 	// PermissionMode is the mode the target started in. ChatPermissionMode is the
 	// chat's own when the target cannot run in it, for a later switch to go back to.
 	PermissionMode     ports.PermissionMode `json:"permissionMode,omitempty"`
 	ChatPermissionMode ports.PermissionMode `json:"chatPermissionMode,omitempty"`
+	// Silent hides the marker from the transcript when an untouched chat switched
+	// before its first message, while keeping the newest marker aligned with the
+	// current agent for permission-mode restoration.
+	Silent       bool   `json:"silent,omitempty"`
+	ResumeTurnID string `json:"resumeTurnId,omitempty"`
 }
 
 // SwitchProvider performs an idle-only Chat-to-Chat handoff. It retains the
@@ -68,6 +73,9 @@ func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID,
 	}
 	defer releaseMutation()
 
+	if strings.TrimSpace(request.ResumeTurnID) != "" {
+		return domain.ProviderSwitchResult{}, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported, Detail: "resuming on another agent requires a message sent with the switch"}
+	}
 	unlock, err := s.lockProviderSwitch(ctx, id)
 	if err != nil {
 		return domain.ProviderSwitchResult{}, err
@@ -89,27 +97,41 @@ func (s *Service) SwitchProviderReport(ctx context.Context, id domain.SessionID,
 	return result, nil
 }
 
+// ProviderSwitchSendResult describes the send and the active chat before releasing the switch lock.
+type ProviderSwitchSendResult struct {
+	Turn     domain.ConversationTurn
+	Switched bool // A failure after this point is a send failure.
+	State    *domain.ProviderSwitchState
+}
+
 // SwitchProviderAndSend switches, then sends msg to the agent it switched to:
 // no other switch runs between the two. A message already delivered is not
 // switched for again, so its retry cannot take the chat back from a later
-// switch. switched says the chat is on the target, so a failure is the send's.
-func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (turn domain.ConversationTurn, switched bool, err error) {
+// switch.
+func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID, request domain.ProviderSwitchRequest, msg ports.ChatUserMessage) (ProviderSwitchSendResult, error) {
 	if err := validateFileReferenceContent(msg, string(id)); err != nil {
-		return turn, false, err
+		return ProviderSwitchSendResult{}, err
 	}
 	ctx, releaseMutation, err := s.beginReplacementMutation(ctx, id)
 	if err != nil {
-		return turn, false, err
+		return ProviderSwitchSendResult{}, err
 	}
 	defer releaseMutation()
 	unlock, err := s.lockProviderSwitch(ctx, id)
 	if err != nil {
-		return turn, false, err
+		return ProviderSwitchSendResult{}, err
 	}
 	defer unlock()
 	delivered, err := s.messageDelivered(ctx, id, msg.ClientMessageID)
 	if err != nil {
-		return turn, false, err
+		return ProviderSwitchSendResult{}, err
+	}
+	request.ResumeTurnID = strings.TrimSpace(request.ResumeTurnID)
+	if request.ResumeTurnID != "" {
+		msg, err = s.resumeSwitchMessage(ctx, id, request, msg, delivered)
+		if err != nil {
+			return ProviderSwitchSendResult{}, err
+		}
 	}
 	if !delivered {
 		// A retry after the switch went through finds the target already active,
@@ -117,14 +139,30 @@ func (s *Service) SwitchProviderAndSend(ctx context.Context, id domain.SessionID
 		// in. Either way the message runs with what its sender picked.
 		if err := s.switchProvider(ctx, id, &request, &domain.ProviderSwitchResult{}); errors.Is(err, domain.ErrProviderAlreadyActive) {
 			if _, err := s.applyPicksToActiveTarget(ctx, id, request, &domain.ProviderSwitchResult{}); err != nil {
-				return turn, false, err
+				return ProviderSwitchSendResult{}, err
 			}
 		} else if err != nil {
-			return turn, false, err
+			return ProviderSwitchSendResult{}, err
 		}
 	}
-	turn, err = s.Send(ctx, id, msg)
-	return turn, true, err
+	turn, err := s.Send(ctx, id, msg)
+	result := ProviderSwitchSendResult{Turn: turn, Switched: true}
+	if err != nil {
+		return result, err
+	}
+	// Read the position before another switch can commit. A metadata read failure
+	// cannot change the outcome of a message the daemon has already accepted.
+	record, sessionErr := s.requireChatSession(ctx, id)
+	conversation, conversationErr := s.store.ConversationForSession(ctx, id)
+	if err := errors.Join(sessionErr, conversationErr); err != nil {
+		s.log.Warn("read accepted provider switch state", "session", id, "error", err)
+	} else {
+		result.State = &domain.ProviderSwitchState{
+			Harness: record.Harness, ConversationID: conversation.ID,
+			ActiveBranchID: conversation.ActiveBranchID, LatestSequence: conversation.LatestSequence,
+		}
+	}
+	return result, nil
 }
 
 // applyPicksToActiveTarget gives the agent already running the model, effort
@@ -365,6 +403,11 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 	if err != nil {
 		return err
 	}
+	// Read before anything stops, so a request that is no longer the chat's latest
+	// refuses the switch while the source still runs.
+	if noteInput.UnfinishedRequest, err = s.unfinishedRequest(ctx, conversation.ID, request.ResumeTurnID); err != nil {
+		return err
+	}
 	startCfg, sourceDriver, err := s.branchLaunchConfig(source)
 	if err != nil {
 		return &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalRecoveryRequired, Detail: "source launch configuration is unavailable", Cause: err}
@@ -376,8 +419,14 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 	if err != nil {
 		return err
 	}
+	hasPrior, err := s.hasPriorConversation(ctx, conversation, activeBranch, noteInput.Turns)
+	if err != nil {
+		return err
+	}
+	// Only a switch lets queued messages stay, and only those a failed turn's
+	// queue hold explains; an edit or a branch activation refuses them.
 	beginHandoff := func(ctx context.Context) (domain.ProviderSwitchResult, error) {
-		return domain.ProviderSwitchResult{}, source.BeginIdleBranchHandoff(ctx)
+		return domain.ProviderSwitchResult{}, source.BeginIdleProviderSwitchHandoff(ctx)
 	}
 	if request.Force {
 		beginHandoff = source.BeginForcedBranchHandoff
@@ -399,11 +448,15 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 	sourceModel := cmp.Or(source.Settings().Model, record.Metadata.Model)
 	operationCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
 	defer cancel()
-	// The source is idle, so list the changed files while it stops.
-	changedFiles := make(chan []string, 1)
-	go func() {
-		changedFiles <- handoffChangedFiles(operationCtx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
-	}()
+	// The source is idle, so list the changed files while it stops when there is
+	// a prior conversation to hand over.
+	var changedFiles chan []string
+	if hasPrior {
+		changedFiles = make(chan []string, 1)
+		go func() {
+			changedFiles <- handoffChangedFiles(operationCtx, record.Metadata.WorkspacePath, record.Metadata.DiffBaseSHA)
+		}()
+	}
 	// restore brings a stopped source back, or the session would sit idle with
 	// no provider behind it.
 	restore := func(err error) error {
@@ -429,8 +482,11 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 		return err
 	}
 	stopped := time.Since(stopStarted)
-	noteInput.ChangedFiles = <-changedFiles
-	handoffNote := domain.BuildHandoffNote(noteInput)
+	var handoffNote string
+	if hasPrior {
+		noteInput.ChangedFiles = <-changedFiles
+		handoffNote = domain.BuildHandoffNote(noteInput)
+	}
 	noteReady := time.Since(stopStarted)
 
 	targetCfg := cloneStartConfig(startCfg)
@@ -445,61 +501,20 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 	targetCfg.ProviderSwitch = &domain.ChatProviderSwitch{
 		ConversationID: conversation.ID, SourceBranchID: activeBranch.ID,
 		SourceSequence: conversation.LatestSequence, Bootstrap: handoffNote,
+		KeepQueue: source.queueKeptThroughHandoff(),
 	}
-	if request.TargetHarness == domain.HarnessClaudeCode {
+	if request.TargetHarness == domain.HarnessClaudeCode || domain.CanTurnOffAutoCompact(request.TargetHarness) {
 		targetCfg.ProviderSwitch.AutoCompactWindow = request.AutoCompactWindow
 	}
 	targetCfg.Model, targetCfg.Effort = request.Model, request.Effort
 	targetCfg.Permissions = permissions
-	targetCfg.ControllerReady = func(started StartResult) (ControllerCommit, error) {
-		// The target's launch wrote its browser credential to the session, and the
-		// user may have renamed or pinned it meanwhile, so the row is read again.
-		targetRecord, err := s.requireChatSession(operationCtx, id)
-		if err != nil {
-			return ControllerCommit{}, err
-		}
-		targetRecord.Harness = request.TargetHarness
-		// The source's native session belongs to the source.
-		targetRecord.Metadata.AgentSessionID = ""
-		targetRecord.Metadata.NativeTranscriptPath = ""
-		targetRecord.Metadata.NativeIdentityObservedAt = time.Time{}
-		targetRecord.Activity = domain.Activity{State: domain.ActivityIdle, LastActivityAt: s.now()}
-		targetRecord.Metadata.ProviderConversationID = started.ProviderConversationID
-		targetRecord.Metadata.ControllerGeneration = started.ControllerGeneration
-		targetRecord.Metadata.Model, targetRecord.Metadata.Effort = request.Model, request.Effort
-		targetRecord.UpdatedAt = s.now()
-		marker := providerSwitchActivityDetail{
-			Event: "provider_switch", SourceHarness: source.harness,
-			TargetHarness: request.TargetHarness, BranchID: started.ProviderBoundary.ID,
-			SourceModel: sourceModel, TargetModel: request.Model, TargetEffort: request.Effort,
-			TargetAutoCompactWindow: targetCfg.ProviderSwitch.AutoCompactWindow,
-			PermissionMode:          permissions,
-		}
-		if chatPermissions != permissions {
-			marker.ChatPermissionMode = chatPermissions
-		}
-		detail, _ := json.Marshal(marker)
-		switchActivity := domain.ConversationActivity{
-			ID: started.ProviderBoundary.ID + ":provider-switch", Kind: domain.ActivityKindSystem,
-			Status:  domain.ActivityStatusCompleted,
-			Summary: "Switched provider from " + string(source.harness) + " to " + string(request.TargetHarness),
-			Detail:  detail, RequestID: strings.TrimSpace(request.IdempotencyKey),
-			ProviderItemID: started.ProviderBoundary.ID + ":provider-switch",
-		}
-		// The target's settings are saved with the switch, so the source never
-		// resumes with them, whether the target fails or the daemon dies first.
-		if err := s.store.CommitProviderSwitch(operationCtx, targetRecord, *started.ProviderBoundary, started.ControllerGeneration, started.Conversation.Settings, switchActivity, newBinding); err != nil {
-			return ControllerCommit{}, err
-		}
-		committed := started.Conversation
-		committed.ActiveBranchID = started.ProviderBoundary.ID
-		committed.SessionID = id
-		return ControllerCommit{Conversation: committed, ControllerOwner: domain.SessionControllerOwner{
-			Harness: request.TargetHarness, Mode: domain.SessionModeChat,
-			ProviderConversationID: started.ProviderConversationID,
-			ControllerGeneration:   started.ControllerGeneration,
-		}}, nil
-	}
+	targetCfg.ControllerReady = s.commitProviderSwitch(operationCtx, id, *request, providerSwitchSource{
+		harness: source.harness, model: sourceModel,
+		autoCompactWindow: targetCfg.ProviderSwitch.AutoCompactWindow,
+		permissions:       permissions, chatPermissions: chatPermissions,
+		recordMarker: hasPrior,
+		newBinding:   newBinding,
+	})
 
 	// The context reading is the outgoing model's; the target reports its own.
 	if err := s.store.RecordUsage(operationCtx, conversation.ID, domain.ConversationUsage{}); err != nil {
@@ -543,9 +558,20 @@ func (s *Service) switchProvider(ctx context.Context, id domain.SessionID, reque
 // one it can: Kimi in its default, Pi with permissions bypassed, as the picker
 // shows beforehand.
 func (s *Service) switchPermissions(ctx context.Context, source *Controller, request domain.ProviderSwitchRequest) (start, chat ports.PermissionMode) {
-	mode := s.sourcePermissions(source)
-	if marker, ok := s.latestSwitchMarker(ctx, source.conversation.ID); ok &&
-		marker.TargetHarness == source.harness && marker.ChatPermissionMode != "" && marker.PermissionMode == mode {
+	return s.switchPermissionsFrom(ctx, source.conversation.ID, source.harness, s.sourcePermissions(source), request)
+}
+
+// switchPermissionsFrom is switchPermissions for a source whose current mode is
+// already known, including one with no running controller.
+func (s *Service) switchPermissionsFrom(
+	ctx context.Context,
+	conversationID string,
+	sourceHarness domain.AgentHarness,
+	mode ports.PermissionMode,
+	request domain.ProviderSwitchRequest,
+) (start, chat ports.PermissionMode) {
+	if marker, ok := s.latestSwitchMarker(ctx, conversationID); ok &&
+		marker.TargetHarness == sourceHarness && marker.ChatPermissionMode != "" && marker.PermissionMode == mode {
 		mode = marker.ChatPermissionMode
 	}
 	if request.PermissionMode != "" {
@@ -587,7 +613,8 @@ func (s *Service) sourcePermissions(source *Controller) ports.PermissionMode {
 
 // adoptTargetsLiveModel saves the model the target runs when its chat does not
 // offer the picked one (Claude Code's lists the newest of each family by alias),
-// or the chat would show one model and save another.
+// or the chat would show one model and save another. A pick the chat runs as a
+// base model plus a reasoning level is offered, so it stays as picked.
 func (s *Service) adoptTargetsLiveModel(ctx context.Context, id domain.SessionID, target *Controller, picked string) {
 	configurer, ok := target.conv.(ports.ChatConfigOptionController)
 	if picked == "" || !ok {
@@ -604,6 +631,14 @@ func (s *Service) adoptTargetsLiveModel(ctx context.Context, id domain.SessionID
 		live := option.Current.Select
 		if live == "" || live == picked || slices.ContainsFunc(option.Choices, func(choice ports.ChatConfigOptionChoice) bool { return choice.Value == picked }) {
 			return
+		}
+		// A pick that folds its reasoning level into the model id (Antigravity's
+		// gemini-3.8-flash-low) runs as the base model plus that level. The
+		// picked id is kept, or a restart would apply the base at its default level.
+		if resolver, ok := target.conv.(ports.ChatModelVariantResolver); ok {
+			if base, split := resolver.ModelVariantBase(picked); split && base == live {
+				return
+			}
 		}
 		settings := target.Settings()
 		settings.Model = live

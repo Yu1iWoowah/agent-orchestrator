@@ -66,9 +66,9 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 		})
 		return
 	}
-	turn, switched, err := c.Svc.SwitchProviderAndSend(ctx, sessionID, request, message)
+	result, err := c.Svc.SwitchProviderAndSend(ctx, sessionID, request, message)
 	if err != nil {
-		if switched {
+		if result.Switched {
 			// A send that fails now is not a switch failure: the header tells the
 			// client the switch went through.
 			w.Header().Set(providerSwitchedHeader, "1")
@@ -80,7 +80,7 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 		writeProviderSwitchError(w, r, err)
 		return
 	}
-	response := sendConversationMessageResponse(turn)
+	response := sendConversationMessageResponse(result.Turn)
 	envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{Status: "ok", Message: &response})
 }
 
