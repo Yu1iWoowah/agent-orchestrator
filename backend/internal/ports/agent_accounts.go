@@ -37,6 +37,10 @@ type AgentAccountReviewerInUseError struct {
 func (*AgentAccountReviewerInUseError) Error() string { return ErrAgentAccountInUse.Error() }
 func (*AgentAccountReviewerInUseError) Unwrap() error { return ErrAgentAccountInUse }
 
+// ErrAgentAccountImportPinned refuses a move of an imported conversation whose
+// agent resumes in the import's own folder, which names the login it runs on.
+var ErrAgentAccountImportPinned = errors.New("the imported conversation resumes in its own folder, not the account's")
+
 // Agent account errors the API maps to client responses.
 var (
 	ErrAgentAccountScopeInvalid               = errors.New("account_project_scope_invalid")

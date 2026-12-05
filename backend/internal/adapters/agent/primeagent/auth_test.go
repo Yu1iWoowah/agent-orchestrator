@@ -13,7 +13,7 @@ import (
 func TestPrimeLocalAuthStatusAuthorizedFromProviderEnv(t *testing.T) {
 	t.Setenv("ANTHROPIC_API_KEY", "test-key")
 
-	status, ok, err := primeLocalAuthStatus(context.Background())
+	status, ok, err := primeProfileAuthStatus(context.Background(), primeConfigDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestPrimeLocalAuthStatusAuthorizedFromAuthFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	status, ok, err := primeLocalAuthStatus(context.Background())
+	status, ok, err := primeProfileAuthStatus(context.Background(), primeConfigDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestPrimeLocalAuthStatusUnknownForEmptyAuthFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	status, ok, err := primeLocalAuthStatus(context.Background())
+	status, ok, err := primeProfileAuthStatus(context.Background(), primeConfigDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestPrimeLocalAuthStatusAuthorizedFromModelsFileCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, evidence := ports.WithAuthEvidence(context.Background())
-	status, ok, err := primeLocalAuthStatus(ctx)
+	status, ok, err := primeProfileAuthStatus(ctx, primeConfigDir())
 	if err != nil {
 		t.Fatal(err)
 	}

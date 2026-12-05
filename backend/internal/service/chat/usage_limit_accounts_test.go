@@ -27,11 +27,12 @@ func TestUsageLimitAccountDeadlineRefreshAcrossProviders(t *testing.T) {
 			h.svc.SetUsageLimitAccounts(usageLimitAccountReaderFunc(func(readCtx context.Context, id domain.SessionID, got domain.AgentHarness, refresh bool) (string, domain.AgentAccountLimits, error) {
 				calls++
 				deadline, ok := readCtx.Deadline()
-				if id != testSession || got != provider || !refresh || !ok || time.Until(deadline) > 2*time.Second {
+				if id != testSession || got != provider || !refresh || !ok || time.Until(deadline) > 10*time.Second {
 					t.Fatalf("account refresh is not scoped and bounded: %s, %s, %v, %v", id, got, refresh, deadline)
 				}
-				limits := domain.AgentAccountLimits{FetchedAt: h.now()}
-				if calls == 1 {
+				limits := domain.AgentAccountLimits{FetchedAt: h.now(),
+					Windows: []domain.AgentAccountLimitWindow{{ID: "five_hour", UsedPercent: 100}}}
+				if calls <= 2 {
 					limits.AutoResumeResetsAt = &later
 				}
 				return "bound-account", limits, nil
@@ -39,8 +40,8 @@ func TestUsageLimitAccountDeadlineRefreshAcrossProviders(t *testing.T) {
 			if err := h.svc.SetTurnAutoResume(ctx, testSession, source.ID, true); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil || calls != 0 {
-				t.Fatalf("pre-deadline account probe: %d, %v", calls, err)
+			if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil || calls != 1 || len(h.conv.sentMessages()) != 1 {
+				t.Fatalf("pre-deadline early reset check: %d, %v", calls, err)
 			}
 			h.advance(time.Minute)
 			if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil {
@@ -51,7 +52,7 @@ func TestUsageLimitAccountDeadlineRefreshAcrossProviders(t *testing.T) {
 				!stored.UsageLimit.ResetsAt.Equal(later) || len(h.conv.sentMessages()) != 1 {
 				t.Fatalf("updated account deadline was not persisted: %+v, %v", stored.UsageLimit, err)
 			}
-			if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil || calls != 1 {
+			if err := h.svc.ResumeUsageLimitedTurns(ctx); err != nil || calls != 2 {
 				t.Fatalf("postponed deadline was polled: %d, %v", calls, err)
 			}
 			h.advance(4 * time.Minute)

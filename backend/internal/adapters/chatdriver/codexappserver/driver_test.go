@@ -1622,7 +1622,14 @@ func TestCompactionReportsWhatItReclaimed(t *testing.T) {
 	srv.push(`{"method":"thread/tokenUsage/updated","params":{"threadId":"thread-1","turnId":"compact-turn","tokenUsage":{"total":{"totalTokens":15650},"last":{"totalTokens":4632},"modelContextWindow":258400}}}`)
 	srv.push(`{"method":"item/completed","params":{"item":{"type":"contextCompaction","id":"cc-1"},"threadId":"thread-1","turnId":"compact-turn"}}`)
 
+	running := nextEvent(t, conv.Events(), ports.ChatEventCompacted)
+	if running.ActivityStatus != domain.ActivityStatusRunning || running.ProviderItemID != "cc-1" {
+		t.Fatalf("first compaction event = %q on %q, want running on cc-1", running.ActivityStatus, running.ProviderItemID)
+	}
 	ev := nextEvent(t, conv.Events(), ports.ChatEventCompacted)
+	if ev.ActivityStatus == domain.ActivityStatusRunning {
+		t.Fatal("the compaction never settled")
+	}
 	if ev.ProviderItemID != "cc-1" {
 		t.Errorf("provider item id = %q, want cc-1", ev.ProviderItemID)
 	}

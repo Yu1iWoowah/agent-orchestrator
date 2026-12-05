@@ -273,7 +273,8 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source
+    runtime_released_launch_id, import_source,
+    bot_id, bot_repo_id, parent_session_id
 FROM sessions WHERE id = ?
 `
 
@@ -361,6 +362,9 @@ type GetSessionRow struct {
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -450,6 +454,9 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.ClientRequestCommitted,
 		&i.RuntimeReleasedLaunchID,
 		&i.ImportSource,
+		&i.BotID,
+		&i.BotRepoID,
+		&i.ParentSessionID,
 	)
 	return i, err
 }
@@ -473,7 +480,8 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source
+    runtime_released_launch_id, import_source,
+    bot_id, bot_repo_id, parent_session_id
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -561,6 +569,9 @@ type GetSessionByAutomationRunIDRow struct {
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -650,6 +661,9 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.ClientRequestCommitted,
 		&i.RuntimeReleasedLaunchID,
 		&i.ImportSource,
+		&i.BotID,
+		&i.BotRepoID,
+		&i.ParentSessionID,
 	)
 	return i, err
 }
@@ -681,7 +695,8 @@ INSERT INTO sessions (
     requested_output,
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
-    client_request_id, client_request_hash, import_source, display_name_explicit
+    client_request_id, client_request_hash, import_source, display_name_explicit,
+    bot_id, bot_repo_id, parent_session_id
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -689,7 +704,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -759,6 +774,9 @@ type InsertSessionParams struct {
 	ClientRequestHash                string
 	ImportSource                     string
 	DisplayNameExplicit              bool
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
@@ -828,6 +846,9 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.ClientRequestHash,
 		arg.ImportSource,
 		arg.DisplayNameExplicit,
+		arg.BotID,
+		arg.BotRepoID,
+		arg.ParentSessionID,
 	)
 	return err
 }
@@ -851,7 +872,8 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source
+    runtime_released_launch_id, import_source,
+    bot_id, bot_repo_id, parent_session_id
 FROM sessions ORDER BY project_id, num
 `
 
@@ -939,6 +961,9 @@ type ListAllSessionsRow struct {
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
@@ -1034,6 +1059,9 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.ClientRequestCommitted,
 			&i.RuntimeReleasedLaunchID,
 			&i.ImportSource,
+			&i.BotID,
+			&i.BotRepoID,
+			&i.ParentSessionID,
 		); err != nil {
 			return nil, err
 		}
@@ -1136,6 +1164,233 @@ func (q *Queries) ListReleasedArchivedSessions(ctx context.Context) ([]ListRelea
 	return items, nil
 }
 
+const listSessionsByBot = `-- name: ListSessionsByBot :many
+SELECT id, project_id, num, issue_id, kind, harness,
+    activity_state, activity_last_at, is_terminated, branch, workspace_path,
+    runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
+    created_at, updated_at, revision, display_name, display_name_explicit, first_signal_at, preview_url,
+    preview_revision, cleanup_generation, runtime_launch_id,
+    workspace_repo_path, terminate_on_pr_merge, diff_base_sha, diff_base_ref,
+    reviewer_harness, reviewer_agent_config, is_pinned, pinned_at,
+    session_mode, provider_conversation_id, controller_generation, agent_settings_launch_id, browser_capability_verifier,
+    artifact_dir, session_output_type,
+    latest_user_prompt, latest_user_prompt_at, latest_interaction_at, latest_assistant_update, latest_assistant_update_at,
+    conversation_checkpoint_state, conversation_checkpoint_generation, conversation_checkpoint_native_id,
+    conversation_checkpoint_unsettled, conversation_checkpoint_turn_id, native_checkpoint_evidence,
+    native_transcript_path, auto_inject_review, auto_inject_ci, auto_review_enabled, model, effort, session_permissions, agent_fast_mode, spawn_agent_settings_json,
+    requested_output,
+    provision_state, provision_error, provision_steps, branch_state, branch_naming, temporary_branch, is_task_preparation, automation_run_id, automation_launch_completed,
+    claude_activity_facts, codex_activity_facts,
+    hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
+    client_request_id, client_request_hash, client_request_committed,
+    runtime_released_launch_id, import_source,
+    bot_id, bot_repo_id, parent_session_id
+FROM sessions
+WHERE bot_id = ?1 AND is_task_preparation = 0
+ORDER BY created_at, id
+`
+
+type ListSessionsByBotRow struct {
+	ID                               domain.SessionID
+	ProjectID                        *domain.ProjectID
+	Num                              int64
+	IssueID                          domain.IssueID
+	Kind                             domain.SessionKind
+	Harness                          domain.AgentHarness
+	ActivityState                    domain.ActivityState
+	ActivityLastAt                   time.Time
+	IsTerminated                     bool
+	Branch                           string
+	WorkspacePath                    string
+	RuntimeHandleID                  string
+	AgentSessionID                   string
+	AgentSessionIDLaunchID           string
+	NativeIdentityObservedAt         sql.NullTime
+	Prompt                           string
+	CreatedAt                        time.Time
+	UpdatedAt                        time.Time
+	Revision                         int64
+	DisplayName                      string
+	DisplayNameExplicit              bool
+	FirstSignalAt                    sql.NullTime
+	PreviewURL                       string
+	PreviewRevision                  int64
+	CleanupGeneration                int64
+	RuntimeLaunchID                  string
+	WorkspaceRepoPath                string
+	TerminateOnPRMerge               bool
+	DiffBaseSha                      string
+	DiffBaseRef                      string
+	ReviewerHarness                  domain.ReviewerHarness
+	ReviewerAgentConfig              string
+	IsPinned                         bool
+	PinnedAt                         sql.NullTime
+	SessionMode                      domain.SessionMode
+	ProviderConversationID           string
+	ControllerGeneration             string
+	AgentSettingsLaunchID            string
+	BrowserCapabilityVerifier        string
+	ArtifactDir                      string
+	SessionOutputType                string
+	LatestUserPrompt                 string
+	LatestUserPromptAt               sql.NullTime
+	LatestInteractionAt              sql.NullTime
+	LatestAssistantUpdate            string
+	LatestAssistantUpdateAt          sql.NullTime
+	ConversationCheckpointState      domain.ConversationCheckpointState
+	ConversationCheckpointGeneration string
+	ConversationCheckpointNativeID   string
+	ConversationCheckpointUnsettled  bool
+	ConversationCheckpointTurnID     string
+	NativeCheckpointEvidence         string
+	NativeTranscriptPath             string
+	AutoInjectReview                 bool
+	AutoInjectCI                     bool
+	AutoReviewEnabled                bool
+	Model                            string
+	Effort                           string
+	SessionPermissions               string
+	AgentFastMode                    string
+	SpawnAgentSettingsJson           string
+	RequestedOutput                  string
+	ProvisionState                   domain.SessionProvisionState
+	ProvisionError                   string
+	ProvisionSteps                   string
+	BranchState                      string
+	BranchNaming                     bool
+	TemporaryBranch                  string
+	IsTaskPreparation                bool
+	AutomationRunID                  *domain.AutomationRunID
+	AutomationLaunchCompleted        bool
+	ClaudeActivityFacts              string
+	CodexActivityFacts               string
+	HibernatedAt                     sql.NullTime
+	StaleBinarySince                 sql.NullTime
+	StaleBinaryVersion               string
+	StaleBinaryLaunch                string
+	StaleBinarySwitchFailedAt        sql.NullTime
+	ClientRequestID                  string
+	ClientRequestHash                string
+	ClientRequestCommitted           bool
+	RuntimeReleasedLaunchID          string
+	ImportSource                     string
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
+}
+
+// Every session one bot started, including its home session, oldest first.
+// Hidden task-preparation rows are never a bot's.
+func (q *Queries) ListSessionsByBot(ctx context.Context, botID *domain.BotID) ([]ListSessionsByBotRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSessionsByBot, botID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSessionsByBotRow{}
+	for rows.Next() {
+		var i ListSessionsByBotRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ProjectID,
+			&i.Num,
+			&i.IssueID,
+			&i.Kind,
+			&i.Harness,
+			&i.ActivityState,
+			&i.ActivityLastAt,
+			&i.IsTerminated,
+			&i.Branch,
+			&i.WorkspacePath,
+			&i.RuntimeHandleID,
+			&i.AgentSessionID,
+			&i.AgentSessionIDLaunchID,
+			&i.NativeIdentityObservedAt,
+			&i.Prompt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Revision,
+			&i.DisplayName,
+			&i.DisplayNameExplicit,
+			&i.FirstSignalAt,
+			&i.PreviewURL,
+			&i.PreviewRevision,
+			&i.CleanupGeneration,
+			&i.RuntimeLaunchID,
+			&i.WorkspaceRepoPath,
+			&i.TerminateOnPRMerge,
+			&i.DiffBaseSha,
+			&i.DiffBaseRef,
+			&i.ReviewerHarness,
+			&i.ReviewerAgentConfig,
+			&i.IsPinned,
+			&i.PinnedAt,
+			&i.SessionMode,
+			&i.ProviderConversationID,
+			&i.ControllerGeneration,
+			&i.AgentSettingsLaunchID,
+			&i.BrowserCapabilityVerifier,
+			&i.ArtifactDir,
+			&i.SessionOutputType,
+			&i.LatestUserPrompt,
+			&i.LatestUserPromptAt,
+			&i.LatestInteractionAt,
+			&i.LatestAssistantUpdate,
+			&i.LatestAssistantUpdateAt,
+			&i.ConversationCheckpointState,
+			&i.ConversationCheckpointGeneration,
+			&i.ConversationCheckpointNativeID,
+			&i.ConversationCheckpointUnsettled,
+			&i.ConversationCheckpointTurnID,
+			&i.NativeCheckpointEvidence,
+			&i.NativeTranscriptPath,
+			&i.AutoInjectReview,
+			&i.AutoInjectCI,
+			&i.AutoReviewEnabled,
+			&i.Model,
+			&i.Effort,
+			&i.SessionPermissions,
+			&i.AgentFastMode,
+			&i.SpawnAgentSettingsJson,
+			&i.RequestedOutput,
+			&i.ProvisionState,
+			&i.ProvisionError,
+			&i.ProvisionSteps,
+			&i.BranchState,
+			&i.BranchNaming,
+			&i.TemporaryBranch,
+			&i.IsTaskPreparation,
+			&i.AutomationRunID,
+			&i.AutomationLaunchCompleted,
+			&i.ClaudeActivityFacts,
+			&i.CodexActivityFacts,
+			&i.HibernatedAt,
+			&i.StaleBinarySince,
+			&i.StaleBinaryVersion,
+			&i.StaleBinaryLaunch,
+			&i.StaleBinarySwitchFailedAt,
+			&i.ClientRequestID,
+			&i.ClientRequestHash,
+			&i.ClientRequestCommitted,
+			&i.RuntimeReleasedLaunchID,
+			&i.ImportSource,
+			&i.BotID,
+			&i.BotRepoID,
+			&i.ParentSessionID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessionsByProject = `-- name: ListSessionsByProject :many
 SELECT id, project_id, num, issue_id, kind, harness,
     activity_state, activity_last_at, is_terminated, branch, workspace_path,
@@ -1155,7 +1410,8 @@ SELECT id, project_id, num, issue_id, kind, harness,
     claude_activity_facts, codex_activity_facts,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
-    runtime_released_launch_id, import_source
+    runtime_released_launch_id, import_source,
+    bot_id, bot_repo_id, parent_session_id
 FROM sessions WHERE project_id IS ? ORDER BY num
 `
 
@@ -1243,6 +1499,9 @@ type ListSessionsByProjectRow struct {
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1338,6 +1597,9 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.ClientRequestCommitted,
 			&i.RuntimeReleasedLaunchID,
 			&i.ImportSource,
+			&i.BotID,
+			&i.BotRepoID,
+			&i.ParentSessionID,
 		); err != nil {
 			return nil, err
 		}
@@ -1416,6 +1678,7 @@ WHERE session_mode = 'chat' AND is_terminated = 0 AND is_task_preparation = 0
     AND trim(provider_conversation_id) <> ''
     AND stale_binary_since IS NOT NULL AND stale_binary_switch_failed_at IS NULL
     AND stale_binary_launch = controller_generation
+    AND NOT EXISTS (SELECT 1 FROM session_version_moves m WHERE m.session_id = sessions.id)
 `
 
 // Idle Chat sessions whose current launch still runs a replaced release.
@@ -1452,6 +1715,7 @@ WHERE session_mode = 'tui' AND is_terminated = 0 AND is_task_preparation = 0
     AND trim(agent_session_id) <> '' AND trim(runtime_handle_id) <> ''
     AND stale_binary_since IS NOT NULL AND stale_binary_switch_failed_at IS NULL
     AND stale_binary_launch = runtime_launch_id
+    AND NOT EXISTS (SELECT 1 FROM session_version_moves m WHERE m.session_id = sessions.id)
 `
 
 // Idle terminal sessions whose current launch still runs a replaced release
@@ -1550,12 +1814,13 @@ UPDATE sessions SET
     updated_at = ?15,
     auto_inject_review = ?16,
     auto_inject_ci = ?17,
-    provision_state = ?18,
+    terminate_on_pr_merge = ?18,
+    provision_state = ?19,
     provision_error = '',
-    client_request_id = ?19,
-    client_request_hash = ?20,
+    client_request_id = ?20,
+    client_request_hash = ?21,
     is_task_preparation = 0
-WHERE id = ?21 AND is_task_preparation = 1
+WHERE id = ?22 AND is_task_preparation = 1
 `
 
 type PromoteTaskPreparationParams struct {
@@ -1576,6 +1841,7 @@ type PromoteTaskPreparationParams struct {
 	UpdatedAt           time.Time
 	AutoInjectReview    bool
 	AutoInjectCI        bool
+	TerminateOnPRMerge  bool
 	ProvisionState      domain.SessionProvisionState
 	ClientRequestID     string
 	ClientRequestHash   string
@@ -1603,6 +1869,7 @@ func (q *Queries) PromoteTaskPreparation(ctx context.Context, arg PromoteTaskPre
 		arg.UpdatedAt,
 		arg.AutoInjectReview,
 		arg.AutoInjectCI,
+		arg.TerminateOnPRMerge,
 		arg.ProvisionState,
 		arg.ClientRequestID,
 		arg.ClientRequestHash,
@@ -2482,6 +2749,25 @@ type UpdateSessionArtifactOutputParams struct {
 // names them.
 func (q *Queries) UpdateSessionArtifactOutput(ctx context.Context, arg UpdateSessionArtifactOutputParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, updateSessionArtifactOutput, arg.ArtifactDir, arg.SessionOutputType, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const updateSessionEffort = `-- name: UpdateSessionEffort :execrows
+UPDATE sessions
+SET effort = ?1
+WHERE id = ?2
+`
+
+type UpdateSessionEffortParams struct {
+	Effort string
+	ID     domain.SessionID
+}
+
+func (q *Queries) UpdateSessionEffort(ctx context.Context, arg UpdateSessionEffortParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateSessionEffort, arg.Effort, arg.ID)
 	if err != nil {
 		return 0, err
 	}

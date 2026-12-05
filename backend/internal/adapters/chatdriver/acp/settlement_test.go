@@ -26,7 +26,7 @@ func TestSettlementKeepsItemsStableWhileProviderUpdates(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c.settleOpenItems("turn")
+		c.settleOpenItems("turn", nil)
 	}()
 
 	// Receiving the first item proves settlement has taken its snapshot. The

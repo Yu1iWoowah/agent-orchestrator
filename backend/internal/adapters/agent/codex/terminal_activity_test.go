@@ -24,14 +24,26 @@ func TestDetectTerminalActivity(t *testing.T) {
 		{
 			name:   "working composer",
 			output: "• Working (2m 10s • esc to interrupt)\n› Add tests\n\ngpt-5.6-sol low · ~/project\n",
+			want:   domain.ActivityActive,
+			ok:     true,
 		},
 		{
 			name:   "approval picker",
 			output: "› 1. Approve once\n  2. Deny\nPress enter to confirm or esc to go back\n",
+			want:   domain.ActivityWaitingInput,
+			ok:     true,
 		},
 		{
 			name:   "assistant text",
 			output: "The symbol is:\n›\nnot a composer footer\n",
+		},
+		{
+			name:   "empty pane output",
+			output: "",
+		},
+		{
+			name:   "single line pane output",
+			output: "› ",
 		},
 	}
 	for _, tt := range tests {

@@ -19,7 +19,7 @@ func (o *delegationMountObserver) DelegationMountRequested(m ports.HCGDelegation
 
 func TestHCGDelegationChatMountFreshAndRestore(t *testing.T) {
 	launcher := &recordingLauncher{}
-	mgr, store, _ := newChatManager(launcher)
+	mgr, store, _ := newChatManager(t, launcher)
 	mgr.dataDir = t.TempDir()
 	ext := ""
 	if runtime.GOOS == "windows" {

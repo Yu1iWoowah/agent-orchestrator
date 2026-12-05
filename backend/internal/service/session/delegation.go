@@ -2,8 +2,6 @@ package session
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -11,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -42,6 +41,9 @@ type DelegateTaskInput struct {
 	TaskPreparation   domain.TaskPreparationToken
 	ClientRequestID   string
 	ClientRequestHash string
+	// FastMode and AutoCompactWindow are a Chat worker's starting choices.
+	FastMode          bool
+	AutoCompactWindow string
 }
 
 // DelegateTaskOutcome identifies the spawned worker. OrchestratorID remains
@@ -97,7 +99,7 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 	}
 
 	effort, effortOverride := optionalTuningValue(in.Effort)
-	worker, _, _, err := s.spawnWithTelemetry(ctx, ports.SpawnConfig{
+	spawnCfg := ports.SpawnConfig{
 		AgentAccountID:    in.AgentAccountID,
 		ClientRequestID:   in.ClientRequestID,
 		ClientRequestHash: in.ClientRequestHash,
@@ -114,6 +116,7 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 			Model:       strings.TrimSpace(in.Model),
 			Effort:      effort,
 			Permissions: in.ApprovalMode,
+			FastMode:    delegatedFastMode(in.FastMode),
 		},
 		EffortOverride: effortOverride,
 		RequestedMode:  in.RequestedMode,
@@ -121,9 +124,15 @@ func (s *Service) DelegateTask(ctx context.Context, in DelegateTaskInput) (Deleg
 		// This is the desktop's new-task path: there is a UI waiting to navigate
 		// to the session. A Chat worker answers as soon as it is addressable and
 		// finishes starting in the background.
-		Async:           true,
-		TaskPreparation: in.TaskPreparation,
-	}, project)
+		Async:             true,
+		TaskPreparation:   in.TaskPreparation,
+		AutoCompactWindow: in.AutoCompactWindow,
+	}
+	// This path does not go through spawn, so it runs the same check itself.
+	if err := refuseUnsupportedStartSettings(spawnCfg, project); err != nil {
+		return DelegateTaskOutcome{}, err
+	}
+	worker, _, _, err := s.spawnWithTelemetry(ctx, spawnCfg, project)
 	if err != nil {
 		return DelegateTaskOutcome{}, toSpawnAPIError(err)
 	}
@@ -153,7 +162,7 @@ func (s *Service) requireUnusedTaskBranch(ctx context.Context, project domain.Pr
 	for _, path := range paths {
 		refs, err := gitWorkspaceOutput(ctx, path, "for-each-ref", "--format=%(refname)", "refs/heads/", "refs/remotes/")
 		if err != nil {
-			return fmt.Errorf("check task branch in %q: %w", path, err)
+			return errors.Errorf("check task branch in %q: %w", path, err)
 		}
 		for _, ref := range strings.Fields(refs) {
 			if ref == "refs/heads/"+branch || strings.HasPrefix(ref, "refs/remotes/") && strings.HasSuffix(ref, "/"+branch) {
@@ -215,7 +224,7 @@ func (s *Service) refineDelegatedTaskTitleInBackground(workerID domain.SessionID
 func (s *Service) refineDelegatedTaskTitle(ctx context.Context, workerID domain.SessionID, in DelegateTaskInput) error {
 	raw, err := s.manager.RunBackgroundTask(ctx, workerID, delegatedTaskTitleSystemPrompt, in.Brief)
 	if err != nil {
-		return fmt.Errorf("generate title with worker harness: %w", err)
+		return errors.Errorf("generate title with worker harness: %w", err)
 	}
 	title := generatedTaskTitle(raw)
 	if title == "" {
@@ -225,7 +234,7 @@ func (s *Service) refineDelegatedTaskTitle(ctx context.Context, workerID domain.
 		ctx, workerID, delegatedTaskDisplayName(in.Brief), title, s.now(),
 	)
 	if err != nil {
-		return fmt.Errorf("apply generated title to %s: %w", workerID, err)
+		return errors.Errorf("apply generated title to %s: %w", workerID, err)
 	}
 	return nil
 }
@@ -277,4 +286,13 @@ func (s *Service) cancelTitleRefinement(id domain.SessionID) {
 	if cancel != nil {
 		cancel()
 	}
+}
+
+// delegatedFastMode maps the delegation request's Fast mode switch to the
+// durable spawn choice; off keeps the agent's default.
+func delegatedFastMode(on bool) domain.AgentFastMode {
+	if on {
+		return domain.AgentFastOn
+	}
+	return ""
 }

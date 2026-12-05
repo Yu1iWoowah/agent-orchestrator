@@ -49,8 +49,9 @@ func (r *Reviewer) ReviewChatHarness() domain.AgentHarness { return domain.Harne
 // network access for posting the review and reporting its result.
 func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation) (ports.ReviewCommandSpec, error) {
 	argv, err := r.agent.GetLaunchCommand(ctx, ports.LaunchConfig{
-		Env:              inv.Env,
+		Env:              reviewerEnv(inv),
 		Config:           inv.Config,
+		DataDir:          inv.DataDir,
 		SessionID:        inv.ReviewerID,
 		WorkspacePath:    inv.WorkspacePath,
 		Prompt:           inv.Prompt,
@@ -71,7 +72,7 @@ func (r *Reviewer) ReviewCommand(ctx context.Context, inv ports.ReviewInvocation
 // ReviewRestoreCommand resumes the reviewer Codex conversation captured from
 // Codex hooks when AO recreates the reviewer pane after worker restore.
 func (r *Reviewer) ReviewRestoreCommand(ctx context.Context, inv ports.ReviewInvocation) (ports.ReviewCommandSpec, bool, error) {
-	cmd, ok, err := agentrestore.Command(ctx, r.agent, inv, agentrestore.Options{Permissions: ports.PermissionModeAuto})
+	cmd, ok, err := agentrestore.Command(ctx, r.agent, inv, agentrestore.Options{Permissions: ports.PermissionModeAuto, Env: reviewerEnv(inv)})
 	if err != nil || !ok {
 		return cmd, ok, err
 	}
@@ -150,4 +151,20 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// reviewerEnv is the pinned reviewer credential context with the custom
+// endpoint's variables over it, so the launch command sees the endpoint.
+func reviewerEnv(inv ports.ReviewInvocation) map[string]string {
+	if len(inv.EndpointEnv) == 0 {
+		return inv.Env
+	}
+	env := make(map[string]string, len(inv.Env)+len(inv.EndpointEnv))
+	for key, value := range inv.Env {
+		env[key] = value
+	}
+	for key, value := range inv.EndpointEnv {
+		env[key] = value
+	}
+	return env
 }

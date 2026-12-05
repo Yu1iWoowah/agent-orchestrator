@@ -729,6 +729,31 @@ func (s *Service) newSessionAccount(ctx context.Context, p domain.AgentAccountPr
 	return a, nil
 }
 
+// AccountHome is the home a session of harness runs its CLI under on
+// accountID, or, when accountID is empty, on the configured default account
+// (newSessionAccount, which never selects another login). It binds nothing.
+// "" is the computer's own login.
+func (s *Service) AccountHome(ctx context.Context, harness domain.AgentHarness, accountID string) (string, error) {
+	p, ok := domain.AgentAccountProviderFor(harness)
+	if !ok || s.providers[p] == nil {
+		return "", nil
+	}
+	var account domain.AgentAccount
+	var err error
+	if id := strings.TrimSpace(accountID); id == "" {
+		account, err = s.newSessionAccount(ctx, p)
+	} else {
+		account, err = s.find(ctx, id)
+	}
+	if err != nil {
+		return "", err
+	}
+	if account.Device() {
+		return "", nil
+	}
+	return account.Home, nil
+}
+
 func (s *Service) cachedReading(id string) *reading {
 	s.mu.Lock()
 	defer s.mu.Unlock()

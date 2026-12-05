@@ -361,21 +361,21 @@ type AwakeState struct {
 }
 
 type Bot struct {
-	ID            string
+	ID            domain.BotID
 	OwnerID       string
 	Name          string
 	Color         string
 	Objective     string
 	Settings      string
-	Runtime       string
-	HomeSessionID sql.NullString
+	Runtime       domain.BotRuntime
+	HomeSessionID *domain.SessionID
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 }
 
 type BotRepo struct {
-	ID            string
-	BotID         string
+	ID            domain.BotRepoID
+	BotID         domain.BotID
 	Name          string
 	Path          string
 	OriginURL     string
@@ -1512,9 +1512,9 @@ type Session struct {
 	MovedTo                          string
 	MoveConversationPlaced           int64
 	MoveStarted                      string
-	BotID                            sql.NullString
-	BotRepoID                        sql.NullString
-	ParentSessionID                  sql.NullString
+	BotID                            *domain.BotID
+	BotRepoID                        *domain.BotRepoID
+	ParentSessionID                  *domain.SessionID
 }
 
 type SessionAgentAccount struct {
@@ -1593,8 +1593,8 @@ type SessionArtifactVersion struct {
 }
 
 type SessionBotRepo struct {
-	SessionID string
-	BotRepoID string
+	SessionID domain.SessionID
+	BotRepoID domain.BotRepoID
 	Position  int64
 }
 

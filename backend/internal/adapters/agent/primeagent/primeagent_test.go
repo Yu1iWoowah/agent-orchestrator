@@ -333,7 +333,7 @@ func TestResolvePrimeAgentBinaryNotFound(t *testing.T) {
 
 func TestGetLaunchCommandLeavesOutExtensionForABuildWithoutIt(t *testing.T) {
 	var asked []string
-	p := &Plugin{resolvedBinary: "prime-agent", runCommand: func(_ context.Context, _, _ string, _ map[string]string, args ...string) ([]byte, error) {
+	p := &Plugin{resolvedBinary: "prime-agent", daemonSocketFlag: map[string]bool{"prime-agent": false}, runCommand: func(_ context.Context, _, _ string, _ map[string]string, args ...string) ([]byte, error) {
 		asked = append(asked, strings.Join(args, " "))
 		return []byte("  --session-dir <dir>  Use a custom session directory\n"), nil
 	}}

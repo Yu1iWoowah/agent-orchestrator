@@ -348,7 +348,7 @@ func TestClaudeSessionMetaRequestsOnlyBackgroundLifecycle(t *testing.T) {
 	if meta["ao.retainUnpromptedEvents"] != true {
 		t.Fatal("host retention was not enabled")
 	}
-	want := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "result"}}
+	want := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "result"}, {"type": "system", "subtype": "init"}}
 	if got := claudeNestedMap(meta, "claudeCode")["emitRawSDKMessages"]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("SDK feed = %#v, want lifecycle only", got)
 	}
@@ -387,7 +387,7 @@ func TestClaudeSessionMetaDisablesBackgroundTools(t *testing.T) {
 func TestClaudeSessionMetaAsksForSDKSessionState(t *testing.T) {
 	for _, cfg := range []acpdriver.LaunchConfig{{}, {DisableTools: true}} {
 		got := claudeNestedMap(claudeSessionMeta(cfg), "claudeCode")["emitRawSDKMessages"]
-		want := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "result"}}
+		want := []map[string]string{{"type": "system", "subtype": "session_state_changed"}, {"type": "result"}, {"type": "system", "subtype": "init"}}
 		if !reflect.DeepEqual(got, want) {
 			t.Fatalf("emitRawSDKMessages = %#v, want session state changes and result evidence", got)
 		}
@@ -688,13 +688,15 @@ func TestClaudeServedModelOnlyReportsAliases(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(projectDir, sessionID+".jsonl"), []byte(transcript), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := acpdriver.LaunchConfig{Env: map[string]string{"CLAUDE_CONFIG_DIR": configDir}}
+	cfg := acpdriver.LaunchConfig{SessionID: "ao-1", Env: map[string]string{"CLAUDE_CONFIG_DIR": configDir}}
+	aliases := newClaudeAliasCatalog()
+	aliases.record(cfg.SessionID, []ports.AgentModelInfo{{ID: "opus"}, {ID: "claude-opus-4-8"}, {ID: "claude-opus-5-5"}})
 
-	served, reason := claudeServedModel(context.Background(), cfg, sessionID, "opus")
+	served, reason := aliases.servedModel(context.Background(), cfg, sessionID, "opus")
 	if served != "claude-opus-4-8" || !strings.Contains(reason, "opus") {
 		t.Fatalf("served = %q, reason = %q", served, reason)
 	}
-	if served, _ := claudeServedModel(context.Background(), cfg, sessionID, "claude-opus-4-8"); served != "" {
+	if served, _ := aliases.servedModel(context.Background(), cfg, sessionID, "claude-opus-4-8"); served != "" {
 		t.Fatalf("concrete model reported as rerouted to %q", served)
 	}
 }

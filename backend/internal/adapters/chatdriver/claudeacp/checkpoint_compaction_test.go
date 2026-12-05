@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -354,8 +355,8 @@ func TestClaudeLocalCommandMetadata(t *testing.T) {
 		"plain prompt":                   false,
 		"":                               false,
 	} {
-		if got := claudeLocalCommandMetadata(text); got != want {
-			t.Errorf("claudeLocalCommandMetadata(%q) = %v", text, got)
+		if got := claudecode.IsLocalCommandMetadata(text); got != want {
+			t.Errorf("claudecode.IsLocalCommandMetadata(%q) = %v", text, got)
 		}
 	}
 }
