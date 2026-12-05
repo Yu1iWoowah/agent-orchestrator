@@ -19,12 +19,36 @@ import (
 type memStore struct {
 	operations map[string]domain.AgentAccountOperation
 	accounts   []domain.AgentAccount
+	devices    map[string]domain.AgentAccountLabel
 	defaults   map[domain.AgentAccountProvider]string
 	bindings   map[domain.SessionID]string
 }
 
 func (m *memStore) ListAgentAccounts(context.Context) ([]domain.AgentAccount, error) {
 	return m.accounts, nil
+}
+func (m *memStore) ListDeviceAgentAccountIdentities(context.Context) (map[string]domain.AgentAccountLabel, error) {
+	out := make(map[string]domain.AgentAccountLabel, len(m.devices))
+	for id, label := range m.devices {
+		out[id] = label
+	}
+	return out, nil
+}
+func (m *memStore) SetDeviceAgentAccountIdentity(_ context.Context, id, name, color string) error {
+	if m.devices == nil {
+		m.devices = map[string]domain.AgentAccountLabel{}
+	}
+	m.devices[id] = domain.AgentAccountLabel{Name: name, Color: color}
+	return nil
+}
+func (m *memStore) UpdateAgentAccountIdentity(_ context.Context, id, name, color string) error {
+	for i := range m.accounts {
+		if m.accounts[i].ID == id {
+			m.accounts[i].Label, m.accounts[i].Color = name, color
+			return nil
+		}
+	}
+	return ports.ErrAgentAccountUnknown
 }
 func (m *memStore) CreateAgentAccount(_ context.Context, a domain.AgentAccount) error {
 	m.accounts = append(m.accounts, a)

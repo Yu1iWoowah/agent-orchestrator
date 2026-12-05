@@ -20,6 +20,15 @@ type launchBoundaryStore struct {
 	bound   map[domain.SessionID]string
 }
 
+func (s *launchBoundaryStore) ListDeviceAgentAccountIdentities(context.Context) (map[string]domain.AgentAccountLabel, error) {
+	return nil, nil
+}
+func (s *launchBoundaryStore) SetDeviceAgentAccountIdentity(context.Context, string, string, string) error {
+	return nil
+}
+func (s *launchBoundaryStore) UpdateAgentAccountIdentity(context.Context, string, string, string) error {
+	return nil
+}
 func (s *launchBoundaryStore) ListAgentAccounts(context.Context) ([]domain.AgentAccount, error) {
 	return []domain.AgentAccount{s.account}, nil
 }

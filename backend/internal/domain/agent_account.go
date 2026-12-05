@@ -39,6 +39,49 @@ func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
 	return "", false
 }
 
+// AgentAccountLabel is the name and color the user gave an account.
+type AgentAccountLabel struct {
+	Name  string
+	Color string
+}
+
+// AgentAccountAutoColors is the order new accounts take colors in: the first
+// one no other account of the provider uses.
+var AgentAccountAutoColors = []string{
+	AgentAccountColorBlue, AgentAccountColorViolet, AgentAccountColorTeal, AgentAccountColorGreen,
+	AgentAccountColorAmber, AgentAccountColorPink, AgentAccountColorOrange, AgentAccountColorRed,
+}
+
+// Account colors: the closed set of palette ids an account can carry. The app
+// maps each id to its own swatch, so the backend never stores a raw color value.
+const (
+	AgentAccountColorRed    = "red"
+	AgentAccountColorOrange = "orange"
+	AgentAccountColorAmber  = "amber"
+	AgentAccountColorGreen  = "green"
+	AgentAccountColorTeal   = "teal"
+	AgentAccountColorBlue   = "blue"
+	AgentAccountColorViolet = "violet"
+	AgentAccountColorPink   = "pink"
+)
+
+// AgentAccountColors lists every palette id in display order.
+var AgentAccountColors = []string{
+	AgentAccountColorRed, AgentAccountColorOrange, AgentAccountColorAmber, AgentAccountColorGreen,
+	AgentAccountColorTeal, AgentAccountColorBlue, AgentAccountColorViolet, AgentAccountColorPink,
+}
+
+// ValidAgentAccountColor reports whether color is a palette id. The empty
+// string is not one: it is how a caller asks for the first free color.
+func ValidAgentAccountColor(color string) bool {
+	for _, c := range AgentAccountColors {
+		if c == color {
+			return true
+		}
+	}
+	return false
+}
+
 // DeviceAgentAccountID is the id of a provider's "This computer" account: the
 // login the computer's own CLI uses, launched with its config folder untouched.
 func DeviceAgentAccountID(p AgentAccountProvider) string { return "device-" + string(p) }
@@ -56,14 +99,19 @@ const (
 // Home is the CLI config folder (CLAUDE_CONFIG_DIR or CODEX_HOME); it is empty
 // for the device account, whose folder is the CLI's own default.
 type AgentAccount struct {
-	ID                   string
-	Provider             AgentAccountProvider
-	Home                 string
-	Email                string
-	Plan                 string
-	CreatedAt            time.Time
-	ProfileKind          AgentAccountProfileKind
-	Label                string
+	ID          string
+	Provider    AgentAccountProvider
+	Home        string
+	Email       string
+	Plan        string
+	CreatedAt   time.Time
+	ProfileKind AgentAccountProfileKind
+	// Label is the name the user gave the account; the app falls back to its
+	// email, then to "This computer".
+	Label string
+	// Color is the palette id the app tints the account with. Every account of
+	// a provider gets its own; empty only until the service assigns one.
+	Color                string
 	LifecycleOperationID string
 	DisabledAt           *time.Time
 	RetiredAt            *time.Time

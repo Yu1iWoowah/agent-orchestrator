@@ -25,6 +25,15 @@ type providerAccountStore struct {
 	bindings map[providerAccountBinding]string
 }
 
+func (s *providerAccountStore) ListDeviceAgentAccountIdentities(context.Context) (map[string]domain.AgentAccountLabel, error) {
+	return nil, nil
+}
+func (s *providerAccountStore) SetDeviceAgentAccountIdentity(context.Context, string, string, string) error {
+	return nil
+}
+func (s *providerAccountStore) UpdateAgentAccountIdentity(context.Context, string, string, string) error {
+	return nil
+}
 func (s *providerAccountStore) ListAgentAccounts(context.Context) ([]domain.AgentAccount, error) {
 	return s.accounts, nil
 }
