@@ -559,6 +559,16 @@ func (s *Service) spawn(ctx context.Context, cfg ports.SpawnConfig) (domain.Sess
 	}
 	accountPreflight := false
 	if s.accountResolver != nil {
+		// A bot session runs the bot's agent; its account resolves for that.
+		if bots, ok := s.manager.(interface {
+			BotSpawnHarness(context.Context, ports.SpawnConfig) (domain.AgentHarness, error)
+		}); ok && cfg.Harness == "" && cfg.ProjectID == "" {
+			harness, err := bots.BotSpawnHarness(ctx, cfg)
+			if err != nil {
+				return domain.Session{}, 0, 0, toSpawnAPIError(err)
+			}
+			cfg.Harness = harness
+		}
 		if cfg.Harness == "" {
 			cfg.Harness = project.Config.Worker.Harness
 			if cfg.Kind == domain.KindOrchestrator {

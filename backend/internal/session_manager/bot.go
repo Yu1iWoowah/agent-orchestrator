@@ -148,6 +148,28 @@ func botAgent(settings domain.BotSettings, kind domain.SessionKind) domain.RoleO
 	return primary
 }
 
+// BotSpawnHarness is the agent a project-less bot spawn runs when it names
+// none, so the session service can resolve the account before the spawn.
+// It is "" for a spawn that is not a bot's.
+func (m *Manager) BotSpawnHarness(ctx context.Context, cfg ports.SpawnConfig) (domain.AgentHarness, error) {
+	isBot, err := m.isBotSpawn(ctx, &cfg)
+	if err != nil || !isBot {
+		return "", err
+	}
+	bots, ok := m.botStore()
+	if !ok {
+		return "", ErrBotsUnavailable
+	}
+	bot, found, err := bots.GetBot(ctx, cfg.BotID)
+	if err != nil {
+		return "", errors.Errorf("load bot %s: %w", cfg.BotID, err)
+	}
+	if !found {
+		return "", domain.ErrBotNotFound
+	}
+	return botAgent(bot.Settings, cfg.Kind).Harness, nil
+}
+
 // botWorkerBranch is a worker's branch, the same in each of its repos.
 func (m *Manager) botWorkerBranch(id domain.SessionID) string {
 	return aoBranch(generatedBranchNamespace(m.dataDir), string(id), "root")
