@@ -80,6 +80,10 @@ func (f *fakePRService) PostComment(_ context.Context, request prsvc.CommentRequ
 	return f.commentResult, f.commentErr
 }
 
+func (f *fakePRService) Dequeue(context.Context, string, string) (prsvc.DequeueResult, error) {
+	return prsvc.DequeueResult{}, nil
+}
+
 func (f *fakePRService) Merge(_ context.Context, request prsvc.MergeRequest) (prsvc.MergeResult, error) {
 	f.mergeRequest = request
 	return f.mergeResult, f.mergeErr

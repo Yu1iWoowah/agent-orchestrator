@@ -40,6 +40,8 @@ type ImportedSession struct {
 	Blobs                         map[string][]byte
 }
 
+func kimiSessionDirForWire(path string) string { return filepath.Dir(filepath.Dir(filepath.Dir(path))) }
+
 func readKimiFile(ctx context.Context, root *os.Root, name string, limit int64) ([]byte, error) {
 	f, err := openKimiRegularFile(ctx, root, name)
 	if err != nil {

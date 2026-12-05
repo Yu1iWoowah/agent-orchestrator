@@ -25,6 +25,12 @@ func (*hibernationSettingsStore) SetReplyLanguage(context.Context, string, time.
 func (*hibernationSettingsStore) SetVersionRefresh(context.Context, bool, time.Time) error {
 	return nil
 }
+func (*hibernationSettingsStore) SetCommitAttribution(context.Context, bool, time.Time) error {
+	return nil
+}
+func (*hibernationSettingsStore) SetSkillSharing(context.Context, bool, time.Time) error {
+	return nil
+}
 func (*hibernationSettingsStore) SetComputerUse(context.Context, bool, time.Time) error {
 	return nil
 }
