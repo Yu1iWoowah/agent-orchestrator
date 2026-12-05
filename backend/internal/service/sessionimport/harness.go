@@ -28,9 +28,7 @@ type harnessImporter struct {
 	mode domain.SessionMode
 	// Global stores can also need registered paths to resolve older metadata.
 	readWithProjects func(context.Context, string, []string, ...string) (transcript, error)
-	// A source that is not an agent sets as to the agent its chats continue
-	// on, and adopt writes a selected chat where that agent reads it.
-	as    domain.AgentHarness
+	// adopt writes a selected chat where the agent it continues on reads it.
 	adopt func(context.Context, transcript) (transcript, error)
 }
 

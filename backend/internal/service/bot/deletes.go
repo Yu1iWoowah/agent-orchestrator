@@ -273,9 +273,6 @@ func (d *Deletes) isDeleting(id domain.BotID) bool {
 	return d.deleting[id]
 }
 
-// wait blocks until no delete is running. Tests use it.
-func (d *Deletes) wait() { d.running.Wait() }
-
 // List returns the bots that are not being deleted.
 func (d *Deletes) List(ctx context.Context) ([]domain.Bot, error) {
 	bots, err := d.svc.List(ctx)

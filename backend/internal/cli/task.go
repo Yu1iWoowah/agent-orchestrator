@@ -323,17 +323,10 @@ func briefHash(canonical string) string {
 	return short(canonical) + short(head) + short(tail)
 }
 
-// turnCarriesBrief reports whether a recorded request is the complete brief:
-// the same text, or, for a brief longer than a recorder keeps, a shortened copy
-// with the same start and end. A request that only contains the brief, or extends it,
-// does not match.
-func turnCarriesBrief(request string, length int, hash string) bool {
-	_, ok := recordedBrief(request, length, hash)
-	return ok
-}
-
 // recordedBrief returns the part of a recorded request that carries the
-// brief, and whether it does (see turnCarriesBrief).
+// brief, and whether it does: the same text, or, for a brief longer than a
+// recorder keeps, a shortened copy with the same start and end. A request that
+// only contains the brief, or extends it, does not match.
 func recordedBrief(request string, length int, hash string) (string, bool) {
 	request = canonicalBrief(request)
 	if matchesBriefFingerprint(request, length, hash) {

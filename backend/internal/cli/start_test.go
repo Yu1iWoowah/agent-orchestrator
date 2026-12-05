@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
 )
 
 // writeMarker writes a ~/.ao/app-state.json marker pointing at appPath into the
@@ -538,10 +537,3 @@ func swapScanLocations(fn func() []string) func() {
 	appScanLocations = fn
 	return func() { appScanLocations = orig }
 }
-
-// startClock advances only when the code under test sleeps, so a readiness
-// wait with a 30 s budget finishes instantly.
-type startClock struct{ now time.Time }
-
-func (f *startClock) Now() time.Time        { return f.now }
-func (f *startClock) Sleep(d time.Duration) { f.now = f.now.Add(d) }

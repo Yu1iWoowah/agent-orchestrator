@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
-
 )
 
 type browserRequestCapture struct {
