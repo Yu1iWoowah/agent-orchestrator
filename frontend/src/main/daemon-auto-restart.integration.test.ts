@@ -10,6 +10,10 @@ import { daemonExitWasUngraceful, planDaemonAutoRestart } from "./daemon-auto-re
 import { keepDaemonAlive } from "./daemon-owner";
 import { DesktopShutdownTimeout } from "./desktop-shutdown";
 import { createListenPortScanner, parseRunFile } from "../shared/daemon-discovery";
+import type { DaemonProbe, DaemonProber } from "../shared/daemon-attach";
+import { daemonExitReason } from "../shared/daemon-exit-reason";
+import { bundledDaemonMissingMessage } from "../shared/daemon-launch";
+import { childStdioDrained } from "./child-stdio-drained";
 import { browserDaemonOwnershipDecision, browserRuntimeRecoveryDecision, keepAliveForReplacement, portHolderPidToReplace, shouldReplaceDaemonForStartup } from "../shared/daemon-takeover";
 
 const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts", import.meta.url), "utf8"), ts.ScriptTarget.Latest, true);
@@ -37,14 +41,14 @@ const controllerSource = source.statements.filter((node) => {
 	);
 }).map((node) => node.getText(source)).join("\n");
 const controller = ts.transpileModule(controllerSource, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-
 function deferred<T>() {
 	let resolve!: (value: T) => void;
 	const promise = new Promise<T>((done) => { resolve = done; });
 	return { promise, resolve };
 }
 
-function setup() {
+function setup(platform: "linux" | "win32" = "linux") {
+	let shellEnvReady: Promise<void> = Promise.resolve();
 	let marker: string | Error = JSON.stringify({ pid: 42, port: 3001 });
 	const read = vi.fn(async () => {
 		if (marker instanceof Error) throw marker;
@@ -64,8 +68,11 @@ function setup() {
 	const app = new EventEmitter();
 	Object.assign(app, { isPackaged: false, getAppPath: () => "/owned/lab", quit: vi.fn() });
 	const replace = vi.fn(async () => undefined);
-	const inspect = vi.fn(async (): Promise<unknown> => null);
-	const direct = vi.fn(async (): Promise<unknown> => null);
+	const inspect = vi.fn(async (_launch?: unknown, _probe?: DaemonProber): Promise<unknown> => null);
+	const direct = vi.fn(async (_deps?: { expectedPort: number; probe: DaemonProber; identityError: (probe: DaemonProbe) => string | null }): Promise<unknown> => null);
+	const probe = vi.fn(async (_port: number, _endpoint: "healthz" | "readyz", _onTimeout?: () => void): Promise<DaemonProbe | null> => null);
+	const readProcessStartMs = vi.fn(async (_pid: number): Promise<number | null> => null);
+	const kill = vi.fn();
 	const stage = vi.fn(async (): Promise<void> => undefined);
 	const supervisorDisposed = vi.fn();
 	const establishSupervisorLink = vi.fn();
@@ -79,31 +86,36 @@ function setup() {
 		lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
 		console, Date, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
 		openSync, closeSync: vi.fn(),
-		process: { env, platform: "linux", resourcesPath: "/owned/lab", kill: vi.fn() },
+		process: { env, platform, resourcesPath: "/owned/lab", kill },
 		os: { homedir: () => "/owned/home" }, app, ipcMain: { handle: (name: string, handler: () => unknown) => ipc.set(name, handler) },
 		browserQuitRequested: false, daemonOutput: "", supervisorLink: { dispose: supervisorDisposed }, appRunId: "test-app",
 		browserRuntimeRecoveryDecision, browserRuntimeRecoveryAttempted: false,
 		forceReplaceAdoptedRequested: false, cachedShellEnv: {}, earlyShellEnvProbe: null,
-		repairDevAcpRuntime: async () => undefined, ensureShellEnv: async () => undefined, retryFailedEarlyShellEnvProbe: async () => undefined,
+		repairDevAcpRuntime: async () => undefined, ensureShellEnv: () => shellEnvReady, retryFailedEarlyShellEnvProbe: async () => undefined,
 		resolveDaemonLaunch: () => ({ command: "/owned/ao", args: [], cwd: "/owned/data", source: "override", shell: false }),
 		daemonLaunchEnv: () => ({}), inspectExistingDaemon: inspect, browserDaemonOwnershipDecision,
 		shouldReplaceDaemonForStartup, keepAliveForReplacement, gracefullyReplaceDaemonForBrowser: replace,
 		shouldLinkOnAttach: () => false, establishSupervisorLink, resolveDaemonFromPort: direct,
-		resolvedDaemonPort: () => 3001, readDaemonProbe: async () => null, daemonIdentityError: () => null,
+		resolvedDaemonPort: () => 3001, readDaemonProbe: probe, daemonIdentityError: () => null,
 		runFilePath: () => "/owned/running.json", parseRunFile, readFile: read, rm: unlink,
-		portHolderPidToReplace, readProcessStartMs: async () => null, processAlive: () => false,
+		portHolderPidToReplace, readProcessStartMs, processAlive: () => false,
 		existsSync: () => true, ensureBundledTmuxStaged: stage, keepDaemonAlive,
+		waitForFile: async () => true, BUNDLED_DAEMON_WAIT_MS: 10_000, bundledDaemonMissingMessage, daemonExitReason,
+		childStdioDrained, DAEMON_EXIT_DRAIN_MS: 250,
 		spawn, daemonEnv, browserRuntimeToken: "test-only", appDiagnosticsToken: "test-diag", operatorConsentToken: "test-consent", privateRuntimeHandoff, createListenPortScanner,
-		RUN_FILE_FRESHNESS_SKEW_MS: 1000, RUN_FILE_POLL_MS: 100, PORT_DISCOVERY_TIMEOUT_MS: 5000,
+		RUN_FILE_FRESHNESS_SKEW_MS: 1000, RUN_FILE_POLL_MS: 100, PORT_DISCOVERY_TIMEOUT_MS: 5000, DAEMON_PROBE_TIMEOUT_MS: 2000,
 		DAEMON_RESTART_STOP_TIMEOUT_MS: 5000, appendDaemonOutput: vi.fn(), slowDaemonStartupStatus: () => ({ state: "starting" }),
 		planDaemonAutoRestart, daemonExitWasUngraceful, disposeBrowserRuntimeLink: vi.fn(), captureSideChatState: async () => undefined,
-		desktopQuit: { handleBeforeQuit: () => false }, chatDraftRisks: [], browserCleanupComplete: true,
-		disposeBrowserStreamLink: vi.fn(), trayLifecycle: { dispose: vi.fn() },
+		desktopQuit: { handleBeforeQuit: () => false }, exitFeedbackGate: { intercept: () => false }, chatDraftRisks: [], browserCleanupComplete: true,
+		disposeBrowserStreamLink: vi.fn(), trayLifecycle: { dispose: vi.fn() }, launchTiming: { mark: vi.fn() },
 		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, DesktopShutdownTimeout, shutdownDaemonForDesktopQuit: async () => undefined,
+		mainWindow: null, writeWindowState: vi.fn(), captureWindowState: vi.fn(),
+		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(),
 	});
 	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
 	return {
-		read, unlink, spawn, children, replace, lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj, openSync, inspect, direct, stage, supervisorDisposed, establishSupervisorLink, daemonEnv, env,
+		read, unlink, spawn, children, replace, lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj, openSync, inspect, direct, probe, readProcessStartMs, kill, stage, supervisorDisposed, establishSupervisorLink, daemonEnv, env,
+		setShellEnvReady(promise: Promise<void>) { shellEnvReady = promise; },
 		setMarker(value: string | Error) { marker = value; },
 		start: () => ipc.get("daemon:start")!(), stop: () => ipc.get("daemon:stop")!(), restart: () => ipc.get("daemon:restart")!(),
 		status: () => vm.runInContext("daemonStatus", context),
@@ -120,6 +132,7 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe("main.ts daemon lifecycle wiring with controlled I/O", () => {
+
 	it("restarts a crashed child through the actual startup path", async () => {
 		const h = setup();
 		await h.start();

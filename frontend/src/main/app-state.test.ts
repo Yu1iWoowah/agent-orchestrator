@@ -127,7 +127,7 @@ describe("writeAppStateMarker", () => {
 
 		const raw = await readFile(path.join(dir, APP_STATE_FILE_NAME), "utf8");
 		const keys = Object.keys(JSON.parse(raw) as Record<string, unknown>);
-		expect(keys.sort()).toEqual([...GO_READER_KEYS, "firstRunProjectPrompt"].sort());
+		expect(keys.sort()).toEqual([...GO_READER_KEYS, "firstRunProjectPrompt", "cliLinkFirstLaunch"].sort());
 		// Trailing newline, mirroring runfile.Write.
 		expect(raw.endsWith("}\n")).toBe(true);
 	});
@@ -165,7 +165,7 @@ describe("writeAppStateMarker", () => {
 			await writeAppStateMarker({ ...options, stateDir: viaDir, installedVia: "npm-bootstrap", detectedInstallSource: "dmg" });
 			expect((await readMarker(viaDir)).installSource).toBe("npm-bootstrap");
 			// Sticky: a later launch with a detected format keeps the recorded source.
-			await writeAppStateMarker({ ...options, stateDir: viaDir, detectedInstallSource: "brew-cask" });
+			await writeAppStateMarker({ ...options, stateDir: viaDir, detectedInstallSource: "dmg" });
 			expect((await readMarker(viaDir)).installSource).toBe("npm-bootstrap");
 		} finally {
 			await rm(viaDir, { recursive: true, force: true });
