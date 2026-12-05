@@ -961,14 +961,16 @@ func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, account
 		return domain.AgentAccount{}, ports.ErrAgentAccountStorageUnavailable
 	}
 	// The computer's own login and an API key account launch while logged in,
-	// though neither is a subscription sign-in.
-	if !r.identity.SignedIn && ((!account.Device() && !account.APIKey()) || !r.identity.LoggedIn) {
+	// though neither is a subscription sign-in. A custom endpoint sends its own
+	// key, so the account's sign-in does not block it.
+	customEndpoint := s.usesCustomEndpoint(p)
+	if !customEndpoint && !r.identity.SignedIn && ((!account.Device() && !account.APIKey()) || !r.identity.LoggedIn) {
 		return domain.AgentAccount{}, ports.ErrAgentAccountSignedOut
 	}
-	if err := s.checkLaunchCredentialStore(ctx, account); err != nil {
+	if err := s.checkLaunchCredentialStore(ctx, account); err != nil && (!customEndpoint || !errors.Is(err, ports.ErrAgentAccountSignedOut)) {
 		return domain.AgentAccount{}, err
 	}
-	if current := s.cachedReading(account.ID); current != nil && !current.identity.SignedIn && ((!account.Device() && !account.APIKey()) || !current.identity.LoggedIn) {
+	if current := s.cachedReading(account.ID); !customEndpoint && current != nil && !current.identity.SignedIn && ((!account.Device() && !account.APIKey()) || !current.identity.LoggedIn) {
 		return domain.AgentAccount{}, ports.ErrAgentAccountSignedOut
 	}
 	if err := s.prepare(s.providers[p], account.Home, account.ProfileKind); err != nil {
