@@ -1341,7 +1341,9 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, override d
 		} else {
 			validationError(p, account.ID, s.checkCredentialStore(account.Provider, account.Home))
 		}
-		if account.APIKey() {
+		// The key goes only to a launch that runs this provider's CLI as the
+		// account; another harness could read the variable as its own key.
+		if account.APIKey() && p == active {
 			accountEnv, err := s.accountLaunchEnv(provider, account)
 			if err != nil {
 				validationError(p, account.ID, err)
