@@ -655,7 +655,7 @@ func (q *Queries) ListAgentAccountUsageOwners(ctx context.Context, accountID str
 
 const listAgentAccounts = `-- name: ListAgentAccounts :many
 
-SELECT id, provider, home, email, "plan", created_at, profile_kind, label, lifecycle_operation_id, disabled_at, retired_at FROM agent_accounts ORDER BY provider, created_at, id
+SELECT id, provider, home, email, "plan", created_at, profile_kind, label, lifecycle_operation_id, disabled_at, retired_at, kind, name, key_hint, color FROM agent_accounts ORDER BY provider, created_at, id
 `
 
 // Subscription accounts AO launches Claude Code and Codex with.
@@ -680,6 +680,10 @@ func (q *Queries) ListAgentAccounts(ctx context.Context) ([]AgentAccount, error)
 			&i.LifecycleOperationID,
 			&i.DisabledAt,
 			&i.RetiredAt,
+			&i.Kind,
+			&i.Name,
+			&i.KeyHint,
+			&i.Color,
 		); err != nil {
 			return nil, err
 		}

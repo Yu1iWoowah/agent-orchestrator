@@ -56,7 +56,7 @@ func (q *Queries) InsertAgentLimitReading(ctx context.Context, arg InsertAgentLi
 }
 
 const listAgentLimitReadingsSince = `-- name: ListAgentLimitReadingsSince :many
-SELECT account_id, provider, email, "plan", window_id, label, duration_minutes, used_percent, resets_at_ms, read_at_ms FROM agent_limit_readings
+SELECT account_id, provider, email, "plan", window_id, label, duration_minutes, used_percent, resets_at_ms, read_at_ms, org_id FROM agent_limit_readings
 WHERE read_at_ms >= ?
 ORDER BY account_id, window_id, read_at_ms
 `
@@ -81,6 +81,7 @@ func (q *Queries) ListAgentLimitReadingsSince(ctx context.Context, readAtMs int6
 			&i.UsedPercent,
 			&i.ResetsAtMs,
 			&i.ReadAtMs,
+			&i.OrgID,
 		); err != nil {
 			return nil, err
 		}

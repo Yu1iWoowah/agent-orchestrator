@@ -2393,7 +2393,7 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	// CHECK. Carry the exact suffix through the historical repairs.
 	const harnessTail = "'fake'))"
 	tail := harnessTail
-	for _, harness := range []string{"tau", "open-interpreter", "minimax-code", "docker-agent", "stakpak"} {
+	for _, harness := range []string{"mastra-code", "tau", "open-interpreter", "minimax-code", "docker-agent", "stakpak"} {
 		widened := "'" + harness + "', " + tail
 		if strings.Contains(schema, widened) {
 			tail = widened
