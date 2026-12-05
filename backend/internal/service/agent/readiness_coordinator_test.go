@@ -1117,7 +1117,7 @@ func TestReadinessCoordinatorFindInstalledIsBoundedAndDoesNotWaitForAuth(t *test
 	})
 
 	found, ok := coordinator.FindInstalled(context.Background(), domain.AgentReadinessPurposeLaunch)
-	if !ok || found.ID != "codex" {
+	if ok != PresenceFound || found.ID != "codex" {
 		t.Fatalf("FindInstalled() = (%#v, %v), want Codex", found, ok)
 	}
 	if got := installed.authCalls.Load(); got != 0 {
@@ -1163,7 +1163,7 @@ func TestReadinessCoordinatorFindInstalledDoesNotStarveLaterHarnesses(t *testing
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	found, ok := coordinator.FindInstalled(ctx, domain.AgentReadinessPurposeLaunch)
-	if !ok || found.ID != "z" {
+	if ok != PresenceFound || found.ID != "z" {
 		t.Fatalf("FindInstalled() = (%#v, %v), want Z", found, ok)
 	}
 }
@@ -1198,7 +1198,7 @@ func TestReadinessCoordinatorWarmFinishesPresenceBeforeAuthentication(t *testing
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	found, ok := coordinator.FindInstalled(ctx, domain.AgentReadinessPurposeLaunch)
-	if !ok || found.ID != "codex" {
+	if ok != PresenceFound || found.ID != "codex" {
 		t.Fatalf("FindInstalled() while auth is running = (%#v, %v), want cached Codex presence", found, ok)
 	}
 	close(authRelease)

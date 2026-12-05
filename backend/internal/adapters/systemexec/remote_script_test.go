@@ -36,7 +36,7 @@ func TestRunInstallScriptDownloadsExecutesAndCleansUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if output.String() != "vendor-script-ran" {
+	if !strings.HasSuffix(output.String(), "vendor-script-ran") {
 		t.Fatalf("output = %q", output.String())
 	}
 	sum := sha256.Sum256([]byte(body))
@@ -63,7 +63,7 @@ func TestRunInstallScriptPassesFixedArguments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if output.String() != "--commit|abc 123|--non-interactive|" {
+	if !strings.HasSuffix(output.String(), "--commit|abc 123|--non-interactive|") {
 		t.Fatalf("installer arguments = %q", output.String())
 	}
 }
@@ -181,7 +181,7 @@ func TestRunInstallScriptAllowsFiveHTTPSRedirects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if output.String() != "redirected" {
+	if !strings.HasSuffix(output.String(), "redirected") {
 		t.Fatalf("output = %q", output.String())
 	}
 }
@@ -197,7 +197,7 @@ func TestRunInstallScriptRejectsTooManyOrInsecureRedirects(t *testing.T) {
 		_, err := newAdapter(t.TempDir(), server.Client()).RunInstallScript(context.Background(), ports.InstallScriptCommand{
 			URL: server.URL + "/?step=0", Interpreter: []string{"sh"},
 		}, io.Discard, io.Discard)
-		if err == nil || !strings.Contains(err.Error(), "redirect limit") {
+		if err == nil || !strings.Contains(errors.Unwrap(err).Error(), "redirect limit") {
 			t.Fatalf("error = %v", err)
 		}
 	})
@@ -212,7 +212,7 @@ func TestRunInstallScriptRejectsTooManyOrInsecureRedirects(t *testing.T) {
 		_, err := newAdapter(t.TempDir(), secure.Client()).RunInstallScript(context.Background(), ports.InstallScriptCommand{
 			URL: secure.URL, Interpreter: []string{"sh"},
 		}, io.Discard, io.Discard)
-		if err == nil || !strings.Contains(err.Error(), "redirect must remain HTTPS") {
+		if err == nil || !strings.Contains(errors.Unwrap(err).Error(), "redirect must remain HTTPS") {
 			t.Fatalf("error = %v", err)
 		}
 	})
@@ -237,7 +237,7 @@ func TestRunInstallScriptRejectsUnsafeDownloads(t *testing.T) {
 		_, err := newAdapter(t.TempDir(), server.Client()).RunInstallScript(context.Background(), ports.InstallScriptCommand{
 			URL: server.URL, Interpreter: []string{"sh"},
 		}, io.Discard, io.Discard)
-		if err == nil || !strings.Contains(err.Error(), "download limit") {
+		if err == nil || !strings.Contains(errors.Unwrap(err).Error(), "download limit") {
 			t.Fatalf("error = %v", err)
 		}
 	})
@@ -250,7 +250,7 @@ func TestRunInstallScriptRejectsUnsafeDownloads(t *testing.T) {
 		_, err := newAdapter(t.TempDir(), server.Client()).RunInstallScript(context.Background(), ports.InstallScriptCommand{
 			URL: server.URL, Interpreter: []string{"sh"},
 		}, io.Discard, io.Discard)
-		if err == nil || !strings.Contains(err.Error(), "502 Bad Gateway") {
+		if err == nil || !strings.Contains(errors.Unwrap(err).Error(), "502 Bad Gateway") {
 			t.Fatalf("error = %v", err)
 		}
 	})

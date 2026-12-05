@@ -135,7 +135,7 @@ func TestSessionOptionsSelectOnlyAChosenModel(t *testing.T) {
 	if got := sessionOptions(ports.ChatTurnSettings{}); got != nil {
 		t.Errorf("empty model options = %v", got)
 	}
-	want := []acpdriver.SessionOption{{ID: "model", Value: "gemini-3.8-flash-high"}}
+	want := []acpdriver.SessionOption{{ID: "model", Value: "gemini-3.8-flash-high", Optional: true}}
 	if got := sessionOptions(ports.ChatTurnSettings{Model: " gemini-3.8-flash-high "}); !reflect.DeepEqual(got, want) {
 		t.Errorf("options = %v, want %v", got, want)
 	}
@@ -406,7 +406,7 @@ func TestAuthBootstrapAuthenticatesOnlyAnAlreadySignedInUser(t *testing.T) {
 				writeFile(t, filepath.Join(home, "antigravity-acp", "settings.json"), tt.settings)
 			}
 			var calls []string
-			b := newAuthBootstrap(func(map[string]string) (string, error) { return home, nil })
+			b := newAuthBootstrap(func(map[string]string) (string, error) { return home, nil }, nil)
 			err := b.bootstrap(context.Background(), tt.init, nil, func(_ context.Context, method string) error {
 				calls = append(calls, method)
 				return nil
@@ -430,7 +430,7 @@ func TestAuthBootstrapChecksTheSessionGeminiHome(t *testing.T) {
 		{Agent: &acpsdk.AuthMethodAgent{Id: "oauth-personal", Name: "Log in with Google"}},
 	}}
 	calls := 0
-	b := newAuthBootstrap(agy.GeminiHome)
+	b := newAuthBootstrap(agy.GeminiHome, nil)
 	if err := b.bootstrap(context.Background(), init, map[string]string{"GEMINI_HOME": sessionHome}, func(_ context.Context, _ string) error {
 		calls++
 		return nil
@@ -448,7 +448,7 @@ func TestAuthBootstrapBoundsAndReportsAFailedAuthenticate(t *testing.T) {
 	init := acpsdk.InitializeResponse{AuthMethods: []acpsdk.AuthMethod{
 		{Agent: &acpsdk.AuthMethodAgent{Id: "oauth-personal", Name: "Log in with Google"}},
 	}}
-	b := newAuthBootstrap(func(map[string]string) (string, error) { return home, nil })
+	b := newAuthBootstrap(func(map[string]string) (string, error) { return home, nil }, nil)
 	b.timeout = 50 * time.Millisecond
 	err := b.bootstrap(context.Background(), init, nil, func(ctx context.Context, _ string) error {
 		<-ctx.Done()

@@ -58,9 +58,12 @@ func (f *fakeHarnessCatalog) RefreshFresh(context.Context) (agentsvc.Inventory, 
 	return f.inventory, f.err
 }
 
-func (f *fakeHarnessCatalog) FindInstalledBinary(context.Context) (agentsvc.Info, bool) {
+func (f *fakeHarnessCatalog) FindInstalledBinary(context.Context) (agentsvc.Info, agentsvc.Presence) {
 	f.binaryCalls++
-	return f.binary, f.binaryOK
+	if f.binaryOK {
+		return f.binary, agentsvc.PresenceFound
+	}
+	return f.binary, agentsvc.PresenceMissing
 }
 
 func lookPathFound(paths map[string]string) func(string) (string, error) {

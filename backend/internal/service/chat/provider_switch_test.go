@@ -399,6 +399,8 @@ func TestProviderSwitchQueuedBehindAnotherStartsFromItsResult(t *testing.T) {
 func TestProviderSwitchRestoredTargetKeepsItsHandoffNote(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
+	completeTurn(t, h, "prior context", "provider-turn-1")
+	awaitIdleWithMessages(t, h, 2)
 	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}); err != nil {
 		t.Fatalf("SwitchProvider: %v", err)
 	}
@@ -569,6 +571,8 @@ func TestProviderSwitchStartsATargetThatRunsOnlyBypassedWithPermissionsBypassed(
 func TestResumeStartsAnUnansweredSwitchBranchFresh(t *testing.T) {
 	h, _, _ := newEditHarness(t, false)
 	ctx := context.Background()
+	completeTurn(t, h, "prior turn", "provider-turn-1")
+	awaitIdleWithMessages(t, h, 2)
 	if err := h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}); err != nil {
 		t.Fatalf("SwitchProvider: %v", err)
 	}
@@ -703,7 +707,7 @@ func TestSwitchWithAMessageKeepsOtherSwitchesOutUntilItIsSent(t *testing.T) {
 
 	first := make(chan error, 1)
 	go func() {
-		_, _, err := h.svc.SwitchProviderAndSend(ctx, testSession,
+		_, err := h.svc.SwitchProviderAndSend(ctx, testSession,
 			domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "first"},
 			ports.ChatUserMessage{Text: "Only Claude should receive this", ClientMessageID: "first-message"})
 		first <- err
@@ -743,11 +747,11 @@ func TestNewMessageToAnAlreadyActiveTargetRunsWithItsPicks(t *testing.T) {
 		t.Fatal(err)
 	}
 	// This window still shows the source; it picks Claude with Accept edits and sends a new message.
-	if _, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{
+	if result, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{
 		TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "new-pick",
 		Model: "model-picked", PermissionMode: domain.PermissionModeAcceptEdits,
-	}, ports.ChatUserMessage{Text: "Use the selected permissions", ClientMessageID: "new-message"}); err != nil || !switched {
-		t.Fatalf("switch and send: switched %v, %v", switched, err)
+	}, ports.ChatUserMessage{Text: "Use the selected permissions", ClientMessageID: "new-message"}); err != nil || !result.Switched {
+		t.Fatalf("switch and send: switched %v, %v", result.Switched, err)
 	}
 	driver.mu.Lock()
 	claude := driver.fresh
@@ -762,7 +766,7 @@ func TestRetryOfADeliveredMessageDoesNotSwitchBack(t *testing.T) {
 	h, _, driver := newEditHarness(t, false)
 	ctx := context.Background()
 	message := ports.ChatUserMessage{Text: "First message already delivered", ClientMessageID: "replayed-message"}
-	if _, _, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "first"}, message); err != nil {
+	if _, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "first"}, message); err != nil {
 		t.Fatal(err)
 	}
 	driver.mu.Lock()
@@ -782,11 +786,29 @@ func TestRetryOfADeliveredMessageDoesNotSwitchBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The renderer sends a fresh switch key with each attempt, and the same delivery id.
-	turn, switched, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "retry"}, message)
+	result, err := h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode, IdempotencyKey: "retry"}, message)
+	turn, switched := result.Turn, result.Switched
 	if err != nil || !switched || turn.ID != "" {
 		t.Fatalf("retry = %+v, switched %v, %v; want a duplicate", turn, switched, err)
 	}
 	if rec, _, _ := h.st.GetSession(ctx, testSession); rec.Harness != domain.HarnessOpenCode {
 		t.Fatalf("harness after the retry = %q, want the later switch's opencode", rec.Harness)
+	}
+}
+
+func awaitIdleWithMessages(t *testing.T, h *harness, wantMessages int) {
+	t.Helper()
+	ctx := context.Background()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if snapshot, err := h.svc.Snapshot(ctx, testSession); err == nil &&
+			len(snapshot.Messages) >= wantMessages &&
+			snapshot.Controller == ports.ChatControllerReady {
+			return
+		}
+		if time.Now().After(deadline) {
+			snapshot, _ := h.svc.Snapshot(ctx, testSession)
+			t.Fatalf("chat never settled idle with %d messages; last had %d messages, controller=%s",
+				wantMessages, len(snapshot.Messages), snapshot.Controller)
+		}
 	}
 }

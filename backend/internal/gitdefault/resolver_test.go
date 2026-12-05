@@ -262,8 +262,9 @@ func TestResolveAOInitializedEmptyCloneBeforeAndAfterFirstPush(t *testing.T) {
 }
 
 func TestAOInitializedFallbackRejectsExistingRemoteBranches(t *testing.T) {
-	origin, repo := remoteRepo(t, "main")
-	runGit(t, repo, "config", "--local", ManagedDefaultConfigKey, "main")
+	origin, repo := remoteRepo(t, "dev")
+	runGit(t, repo, "update-ref", "refs/remotes/origin/release", "HEAD")
+	runGit(t, repo, "config", "--local", ManagedDefaultConfigKey, "dev")
 	runGit(t, repo, "symbolic-ref", "--delete", "refs/remotes/origin/HEAD")
 	runGit(t, origin, "symbolic-ref", "HEAD", "refs/heads/missing")
 	_, err := New("", nil).Resolve(context.Background(), context.Background(), repo)

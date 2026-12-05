@@ -57,9 +57,14 @@ func TestReviewCommandAppliesFinalReadOnlyAgentPermissions(t *testing.T) {
 	if slicesContain(spec.Argv, "--auto") || slicesContain(spec.Argv, "--dangerously-skip-permissions") {
 		t.Fatalf("reviewer used permissive CLI flag: %#v", spec.Argv)
 	}
-	if !slicesContain(spec.Argv, "--prompt=Review this task.") {
-		t.Fatalf("argv missing task prompt: %#v", spec.Argv)
+	// The task waits for the reviewer agent instead of racing OpenCode's config
+	// load through --prompt.
+	if argvHasPrompt(spec.Argv) || spec.InitialMessage != "Review this task." {
+		t.Fatalf("task delivery = argv %#v, InitialMessage %q; want InitialMessage only", spec.Argv, spec.InitialMessage)
 	}
+	// A release-highlights dialog would cover the agent marker and swallow
+	// the typed task.
+	assertHighlightsOff(t, spec)
 
 	content := inlineConfig(t, spec)
 	var config struct {
@@ -131,10 +136,14 @@ func TestReviewRestoreCommandReappliesReadOnlyPolicy(t *testing.T) {
 	if !spec.NativeResumed || spec.AgentSessionID != "ses_native" {
 		t.Fatalf("restore metadata = %+v", spec)
 	}
-	wantTail := []string{binary, "--standalone", "--session", "ses_native", "--prompt=Resume review."}
+	wantTail := []string{binary, "--standalone", "--session", "ses_native"}
 	if !reflect.DeepEqual(spec.Argv[len(spec.Argv)-len(wantTail):], wantTail) {
 		t.Fatalf("restore argv = %#v, want tail %#v", spec.Argv, wantTail)
 	}
+	if argvHasPrompt(spec.Argv) || spec.InitialMessage != "Resume review." {
+		t.Fatalf("restore task delivery = argv %#v, InitialMessage %q; want InitialMessage only", spec.Argv, spec.InitialMessage)
+	}
+	assertHighlightsOff(t, spec)
 	var config struct {
 		DefaultAgent string `json:"default_agent"`
 		Agents       map[string]struct {
@@ -261,9 +270,26 @@ func globMatches(pattern, value string) bool {
 func dropDataHome(argv []string) []string {
 	out := make([]string, 0, len(argv))
 	for _, arg := range argv {
-		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") {
+		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") && !strings.HasPrefix(arg, "OPENCODE_CLI_CONFIG_CONTENT=") {
 			out = append(out, arg)
 		}
 	}
 	return out
+}
+
+func argvHasPrompt(argv []string) bool {
+	for _, arg := range argv {
+		if arg == "--prompt" || strings.HasPrefix(arg, "--prompt=") {
+			return true
+		}
+	}
+	return false
+}
+
+func assertHighlightsOff(t *testing.T, spec ports.ReviewCommandSpec) {
+	t.Helper()
+	var cli map[string]any
+	if err := json.Unmarshal([]byte(spec.Env["OPENCODE_CLI_CONFIG_CONTENT"]), &cli); err != nil || cli["highlights"] != false {
+		t.Fatalf("OPENCODE_CLI_CONFIG_CONTENT = %q, want release highlights off", spec.Env["OPENCODE_CLI_CONFIG_CONTENT"])
+	}
 }

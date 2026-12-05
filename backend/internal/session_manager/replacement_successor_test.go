@@ -77,7 +77,7 @@ func (s *replacementSuccessorStore) CreateClientRequestSession(ctx context.Conte
 func replacementSuccessorFixture(t *testing.T) (*Manager, *replacementSuccessorStore, *replacementPreflightChat, *[]func()) {
 	t.Helper()
 	chat := &replacementPreflightChat{recordingLauncher: &recordingLauncher{}}
-	m, base, _ := newChatManager(chat)
+	m, base, _ := newChatManager(t, chat)
 	m.dataDir = t.TempDir()
 	m.browserCapabilities = browsersvc.NewAuthority()
 	project := base.projects["mer"]

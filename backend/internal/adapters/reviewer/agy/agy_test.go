@@ -2,6 +2,8 @@ package agy
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -34,7 +36,7 @@ func TestReviewCommandPreflightShapeOnlyResolvesBinary(t *testing.T) {
 
 func TestReviewCommandLaunchesHostTrustedInteractiveTUI(t *testing.T) {
 	dataDir := t.TempDir()
-	spec, err := testReviewer(strings.Join(requiredFlags, "\n"), "1.1.9").ReviewCommand(context.Background(), ports.ReviewInvocation{
+	spec, err := testReviewer(strings.Join(requiredFlags, "\n"), "1.5.18").ReviewCommand(context.Background(), ports.ReviewInvocation{
 		DataDir:          dataDir,
 		ReviewerID:       "review-worker-1",
 		TaskPromptRoot:   "/ao/prompts/worker/reviewer",
@@ -46,18 +48,22 @@ func TestReviewCommandLaunchesHostTrustedInteractiveTUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPrompt := "Read and follow the reviewer system instructions at `/ao/prompts/worker/reviewer/system.md`, then Read and follow `/ao/task.md`."
-	want := []string{"/opt/agy/bin/agy", "--sandbox", "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", wantPrompt}
+	want := []string{"/opt/agy/bin/agy", "--sandbox", "--mode", "auto", "--add-dir", "/worker", "--add-dir", "/ao/prompts/worker/reviewer", "--prompt-interactive", wantPrompt}
 	if !slices.Equal(spec.Argv, want) || spec.WorkingDirectory != "/worker" {
 		t.Fatalf("spec = %+v, want argv %#v", spec, want)
 	}
 	if spec.Env["HOME"] != filepath.Join(dataDir, "reviewer-runtime", "review-worker-1", "config") || spec.Env["AO_DATA_DIR"] != dataDir {
 		t.Fatalf("AO-owned environment = %#v", spec.Env)
 	}
+	assertOnboardingComplete(t, filepath.Join(spec.Env["HOME"], ".gemini", "antigravity-cli", "cache", "onboarding.json"))
+	if got := readTrusted(t, filepath.Join(spec.Env["HOME"], ".gemini", "antigravity-cli", "settings.json")); !slices.Equal(got, []string{"/worker"}) {
+		t.Fatalf("trusted workspaces = %#v, want only the reviewer workspace", got)
+	}
 }
 
 func TestInteractiveArgvIsPermanentTUIOnly(t *testing.T) {
-	argv := interactiveArgv("agy", "/worker", "/ao/prompts", "Read and follow `/ao/task.md`.")
-	want := []string{"agy", "--sandbox", "--add-dir", "/worker", "--add-dir", "/ao/prompts", "--prompt-interactive", "Read and follow `/ao/task.md`."}
+	argv := interactiveArgv("agy", "/worker", "/ao/prompts", "", "Read and follow `/ao/task.md`.")
+	want := []string{"agy", "--sandbox", "--mode", "auto", "--add-dir", "/worker", "--add-dir", "/ao/prompts", "--prompt-interactive", "Read and follow `/ao/task.md`."}
 	if !slices.Equal(argv, want) {
 		t.Fatalf("argv = %#v, want %#v", argv, want)
 	}
@@ -70,16 +76,16 @@ func TestInteractiveArgvIsPermanentTUIOnly(t *testing.T) {
 
 func TestCompatibilityProbeRequiresCurrentInteractiveSurface(t *testing.T) {
 	help := strings.Join(requiredFlags, "\n")
-	r := testReviewer(help, "1.1.9")
+	r := testReviewer(help, "1.5.18")
 	if err := r.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", map[string]string{"HOME": "/ao/profile"}); err != nil {
 		t.Fatalf("verifyCompatibility: %v", err)
 	}
 
-	missing := testReviewer(strings.Replace(help, "--prompt-interactive", "", 1), "1.1.9")
+	missing := testReviewer(strings.Replace(help, "--prompt-interactive", "", 1), "1.5.18")
 	if err := missing.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil); err == nil || !strings.Contains(err.Error(), "--prompt-interactive") {
 		t.Fatalf("missing flag err = %v", err)
 	}
-	old := testReviewer(help, "1.1.5")
+	old := testReviewer(help, "1.3.4")
 	if err := old.verifyCompatibility(context.Background(), "/opt/agy/bin/agy", nil); err == nil || !strings.Contains(err.Error(), minimumVersion) {
 		t.Fatalf("old version err = %v", err)
 	}
@@ -116,8 +122,41 @@ func TestVersionAtLeast(t *testing.T) {
 		got  string
 		want bool
 	}{{"1.1.6", true}, {"v1.1.9", true}, {"1.2.0", true}, {"2.0.0", true}, {"1.1.5", false}, {"invalid", false}} {
-		if got := versionAtLeast(tc.got, minimumVersion); got != tc.want {
+		if got := versionAtLeast(tc.got, "1.1.6"); got != tc.want {
 			t.Errorf("versionAtLeast(%q) = %v, want %v", tc.got, got, tc.want)
 		}
 	}
+}
+
+func assertOnboardingComplete(t *testing.T, path string) map[string]json.RawMessage {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read onboarding state: %v", err)
+	}
+	state := map[string]json.RawMessage{}
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatalf("decode onboarding state %q: %v", raw, err)
+	}
+	for _, key := range []string{"consumerOnboardingComplete", "enterpriseOnboardingComplete", "onboardingComplete"} {
+		if string(state[key]) != "true" {
+			t.Fatalf("%s = %s, want true (state %s)", key, state[key], raw)
+		}
+	}
+	return state
+}
+
+func readTrusted(t *testing.T, path string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read settings: %v", err)
+	}
+	var settings struct {
+		TrustedWorkspaces []string `json:"trustedWorkspaces"`
+	}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		t.Fatalf("decode settings %q: %v", raw, err)
+	}
+	return settings.TrustedWorkspaces
 }
