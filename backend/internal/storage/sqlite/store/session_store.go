@@ -144,6 +144,19 @@ func (s *Store) createSessionWithQueriesLocked(ctx context.Context, q *gen.Queri
 		}
 	}
 
+	if rec.BotRepoID != "" {
+		owner, err := q.GetBotRepoOwner(ctx, rec.BotRepoID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrInvalidBotRepo)
+		}
+		if err != nil {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, err)
+		}
+		if owner != rec.BotID {
+			return domain.SessionRecord{}, false, fmt.Errorf("create session with bot repo %s: %w", rec.BotRepoID, domain.ErrBotRepoNotOwned)
+		}
+	}
+
 	var num int64
 	var err error
 	prefix := string(rec.ProjectID)
@@ -378,6 +391,7 @@ func (s *Store) PromoteTaskPreparation(ctx context.Context, id domain.SessionID,
 		UpdatedAt:           rec.UpdatedAt,
 		AutoInjectReview:    rec.AutoInjectReview,
 		AutoInjectCI:        rec.AutoInjectCI,
+		TerminateOnPRMerge:  rec.TerminateOnPRMerge,
 		ProvisionState:      rec.ProvisionState.WithDefault(),
 		ClientRequestID:     rec.ClientRequestID,
 		ClientRequestHash:   rec.ClientRequestHash,
@@ -593,6 +607,20 @@ func (s *Store) UpdateSessionModel(ctx context.Context, id domain.SessionID, mod
 	})
 	if err != nil {
 		return false, fmt.Errorf("update session model for %s: %w", id, err)
+	}
+	return rows > 0, nil
+}
+
+// UpdateSessionEffort changes only the selected effort, leaving concurrent
+// lifecycle and controller ownership updates intact.
+func (s *Store) UpdateSessionEffort(ctx context.Context, id domain.SessionID, effort string) (bool, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	rows, err := s.qw.UpdateSessionEffort(ctx, gen.UpdateSessionEffortParams{
+		ID: id, Effort: effort,
+	})
+	if err != nil {
+		return false, fmt.Errorf("update session effort for %s: %w", id, err)
 	}
 	return rows > 0, nil
 }
@@ -1374,6 +1402,9 @@ func rowToRecord(row gen.GetSessionRow) domain.SessionRecord {
 		ClientRequestCommitted:    row.ClientRequestCommitted,
 		ProjectID:                 projectIDValue(row.ProjectID),
 		AutomationRunID:           row.AutomationRunID,
+		BotID:                     idValue(row.BotID),
+		BotRepoID:                 idValue(row.BotRepoID),
+		ParentSessionID:           idValue(row.ParentSessionID),
 		AutomationLaunchCompleted: row.AutomationLaunchCompleted,
 		IssueID:                   row.IssueID,
 		Kind:                      row.Kind,
@@ -1577,6 +1608,9 @@ func recordToInsert(rec domain.SessionRecord, num int64) gen.InsertSessionParams
 		ProvisionError:                   rec.ProvisionError,
 		IsTaskPreparation:                rec.IsTaskPreparation,
 		AutomationRunID:                  rec.AutomationRunID,
+		BotID:                            optionalID(rec.BotID),
+		BotRepoID:                        optionalID(rec.BotRepoID),
+		ParentSessionID:                  optionalID(rec.ParentSessionID),
 		AutomationLaunchCompleted:        rec.AutomationLaunchCompleted,
 		ClientRequestID:                  rec.ClientRequestID,
 		ClientRequestHash:                rec.ClientRequestHash,

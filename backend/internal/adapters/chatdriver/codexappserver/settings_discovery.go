@@ -4,8 +4,13 @@ import (
 	"context"
 	"log/slog"
 
+	codexagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
+
+func init() {
+	codexagent.RegisterSettingsPlanDiscoverer(DiscoverAgentSettingsPlan)
+}
 
 // DiscoverAgentSettingsPlan proves fresh baseline reset wire with config/read
 // and model/list. Like DiscoverModels it opens no thread and sends no turn.

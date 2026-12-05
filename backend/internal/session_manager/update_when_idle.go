@@ -2,11 +2,10 @@ package sessionmanager
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -158,7 +157,7 @@ func (m *Manager) StopHarnessSessions(ctx context.Context, harness domain.AgentH
 			ids = append(ids, rec.ID)
 		}
 		if err != nil {
-			return ids, fmt.Errorf("stop %s for update: %w", rec.ID, err)
+			return ids, errors.Errorf("stop %s for update: %w", rec.ID, err)
 		}
 	}
 	return ids, nil
@@ -181,7 +180,7 @@ func (m *Manager) stopForUpdate(ctx context.Context, rec domain.SessionRecord) (
 		}
 		stopped, err := hibernator.HibernateChatForUpdate(ctx, rec.ID)
 		if err != nil {
-			return false, err
+			return stopped, err
 		}
 		if !stopped {
 			return false, errors.New("chat has work in progress")
@@ -202,13 +201,22 @@ func (m *Manager) stopForUpdate(ctx context.Context, rec domain.SessionRecord) (
 	// recorded as released before the runtime goes, so the reaper never reads
 	// the dead runtime as a crash and terminates the session while the update
 	// installs.
+	moveRecorded, stopAttempted := false, false
+	if err == nil {
+		err = m.beginVersionMove(ctx, current)
+		moveRecorded = err == nil
+	}
 	if err == nil {
 		err = m.releaseTerminalRuntime(ctx, current)
 	}
 	if err == nil {
+		stopAttempted = true
 		err = m.stopSourceControllerConclusive(current)
 	}
 	if err != nil {
+		if moveRecorded {
+			err = errors.Join(err, m.cancelUnstartedVersionMove(ctx, current, stopAttempted))
+		}
 		if releaseInput != nil {
 			releaseInput()
 		}
@@ -220,9 +228,9 @@ func (m *Manager) stopForUpdate(ctx context.Context, rec domain.SessionRecord) (
 	// Exited, the session neither counts as live while the update installs nor
 	// is reaped; resumeAfterUpdate starts it again.
 	if err := m.recordAgentExited(ctx, current); err != nil {
-		return true, fmt.Errorf("record exit: %w", err)
+		return true, errors.Errorf("record exit: %w", err)
 	}
-	return true, nil
+	return true, m.versionMoveStage(ctx, rec.ID, domain.VersionMoveRetry)
 }
 
 // ResumeHarnessSessions starts sessions stopped for an update again on the
@@ -235,7 +243,9 @@ func (m *Manager) ResumeHarnessSessions(ctx context.Context, ids []domain.Sessio
 			// a transient failure does not leave the session stopped.
 			m.versionRetries.note(id)
 			m.logger.Warn("could not resume a session after a harness update; retrying", "sessionID", id, "error", err)
-			errs = append(errs, fmt.Errorf("resume %s after update: %w", id, err))
+			errs = append(errs, errors.Errorf("resume %s after update: %w", id, err))
+		} else if err := m.completeVersionMove(ctx, id); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	return errors.Join(errs...)

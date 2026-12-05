@@ -469,13 +469,16 @@ func (d agyUsageData) limits(now time.Time) domain.AgentAccountLimits {
 				continue
 			}
 			if bucket.RemainingFraction == nil {
+				out.Incomplete = true
 				continue
 			}
 			rem := *bucket.RemainingFraction
 			if math.IsNaN(rem) || math.IsInf(rem, 0) {
+				out.Incomplete = true
 				continue
 			}
 			if rem < 0 || rem > 1 {
+				out.Incomplete = true
 				rem = min(max(rem, 0), 1)
 			}
 			used := min(max((1-rem)*100, 0), 100)

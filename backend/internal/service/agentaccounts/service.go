@@ -76,6 +76,7 @@ type Service struct {
 	uses                map[string]*accountUseLock
 	unavailableMu       sync.Mutex
 	defaultChanged      func(domain.AgentAccountProvider)
+	customEndpoint      func(domain.AgentAccountProvider) bool
 	legacyIdentityCheck func(context.Context, domain.AgentAccountProvider, string) (bool, error)
 	limitLog            ports.AgentLimitReadingStore
 	readSeq             uint64
@@ -723,10 +724,41 @@ func (s *Service) newSessionAccount(ctx context.Context, p domain.AgentAccountPr
 	if err := accountAvailability(a); err != nil {
 		return domain.AgentAccount{}, err
 	}
+	// A custom endpoint set for the provider's harness sends the endpoint's
+	// key, not the account's sign-in: a signed-out reading neither blocks the
+	// launch nor moves it to another account.
+	if s.usesCustomEndpoint(p) {
+		return a, nil
+	}
 	if r := s.cachedReading(a.ID); r.knownUnusable() && s.now().Sub(r.at) <= freshFor {
 		return domain.AgentAccount{}, ports.ErrAgentAccountSignedOut
 	}
 	return a, nil
+}
+
+// AccountHome is the home a session of harness runs its CLI under on
+// accountID, or, when accountID is empty, on the configured default account
+// (newSessionAccount, which never selects another login). It binds nothing.
+// "" is the computer's own login.
+func (s *Service) AccountHome(ctx context.Context, harness domain.AgentHarness, accountID string) (string, error) {
+	p, ok := domain.AgentAccountProviderFor(harness)
+	if !ok || s.providers[p] == nil {
+		return "", nil
+	}
+	var account domain.AgentAccount
+	var err error
+	if id := strings.TrimSpace(accountID); id == "" {
+		account, err = s.newSessionAccount(ctx, p)
+	} else {
+		account, err = s.find(ctx, id)
+	}
+	if err != nil {
+		return "", err
+	}
+	if account.Device() {
+		return "", nil
+	}
+	return account.Home, nil
 }
 
 func (s *Service) cachedReading(id string) *reading {

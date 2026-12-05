@@ -23,6 +23,9 @@ type SpawnConfig struct {
 	// AutomationRunID makes one scheduled occurrence idempotent across daemon
 	// restarts. Ordinary interactive spawns leave this unset.
 	AutomationRunID *domain.AutomationRunID
+	// AutomationID is the schedule behind AutomationRunID. It keeps one
+	// automation's failures from pausing another's automatic starts.
+	AutomationID domain.AutomationID
 	// ClientRequestID and hash identify one optional interactive create request.
 	ClientRequestID   string
 	ClientRequestHash string
@@ -30,6 +33,13 @@ type SpawnConfig struct {
 	// through `ao spawn`. The daemon validates this reference and derives any
 	// inherited settings itself; callers never supply an inherited policy.
 	ParentSessionID domain.SessionID
+	// BotID binds the spawn to a local bot. Callers never choose it: the bot
+	// service sets it for a bot's home session, and Spawn derives it from a
+	// bot-owned parent session for everything a bot starts.
+	BotID domain.BotID
+	// BotRepoNames are the caller bot's repos the session works in
+	// (`ao spawn --repo`). Each must be one of the bot's own repos.
+	BotRepoNames []string
 	// CreatedBy names an unattended source the daemon cannot infer from the
 	// other fields (tracker intake sets automation). Empty derives it: an
 	// AutomationRunID is scheduled, a parent orchestrator is orchestrator, any
@@ -70,6 +80,9 @@ type SpawnConfig struct {
 	AgentAccountID string
 	// ResolvedAccount is internal daemon metadata, never accepted from the wire.
 	ResolvedAccount *domain.ResolvedAgentAccount
+	// TerminateOnPRMerge explicitly sets whether this session auto-terminates
+	// when its PR is merged. Nil falls back to project/global defaults.
+	TerminateOnPRMerge *bool
 
 	// RequestedMode is the caller's explicit session mode, or empty to let the
 	// daemon resolve its default. It is validated and persisted before any
@@ -112,6 +125,13 @@ type SpawnConfig struct {
 	TaskPreparation domain.TaskPreparationToken
 	// Fork makes this spawn a copy of another session. Nil for ordinary spawns.
 	Fork *SpawnFork
+	// AutoCompactWindow is a Chat session's starting auto-compaction ("200k",
+	// "500k", "1m" or "off"), saved with its new conversation. It is a chat
+	// setting, not a launch option: a spawn that asks for a terminal
+	// (RequestedMode TUI) ignores it, and any other spawn is refused when the
+	// agent it launches cannot take it. The starting Fast mode is
+	// AgentConfig.FastMode.
+	AutoCompactWindow string
 }
 
 // SpawnFork describes a fork of an existing session. The source's worktree and
