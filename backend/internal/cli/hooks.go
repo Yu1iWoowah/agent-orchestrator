@@ -647,8 +647,11 @@ type claudePreToolUseDenyOutput struct {
 
 const artifactToolName = "Artifact"
 
+// The nudge blocks only the first use, so the reason must say a retry works:
+// otherwise an agent told to make a Claude artifact reads it as a ban.
 const artifactNudgeReason = "Orchestrator does not show Claude artifacts. Write the deliverable as a file in the session artifact directory; " +
-	"in a chat session, use html_render."
+	"in a chat session, use html_render. This is a one-time reminder: if the user asked for a Claude artifact, " +
+	"call Artifact again and it will be allowed."
 
 // claimArtifactNudge reports whether this is the session's first Artifact tool
 // use, by atomically creating a marker file under AO_DATA_DIR. Any failure
@@ -736,7 +739,43 @@ func newHooksCommand(ctx *commandContext) *cobra.Command {
 	}
 }
 
+// claudeHookDeadline bounds one `ao hooks claude-code` run. Claude Code kills
+// a hook at claudecode.HookTimeoutSeconds and, for PreToolUse, warns that the
+// hook didn't check the tool call. The generic CLI commandTimeout is longer,
+// so without this a slow daemon holds every tool call until that kill (#9637).
+// Reading stdin runs inside the deadline; the margin is for process start and
+// exit only.
+var claudeHookDeadline = time.Duration(claudecode.HookTimeoutSeconds)*time.Second - 5*time.Second
+
+// claudeToolHookDeadline bounds the hooks Claude Code runs synchronously
+// around every tool call. A slow daemon would otherwise hold each tool call for
+// both hooks' full deadline; a lost activity update costs far less.
+var claudeToolHookDeadline = 5 * time.Second
+
+// claudeHookDeadlineFor returns the deadline for one Claude Code hook event.
+func claudeHookDeadlineFor(event string) time.Duration {
+	switch event {
+	case "pre-tool-use", "post-tool-use", "post-tool-use-failure":
+		return min(claudeToolHookDeadline, claudeHookDeadline)
+	default:
+		return claudeHookDeadline
+	}
+}
+
+// activityBusyRetryDelay is the wait before resending an activity report the
+// daemon refused with ACTIVITY_PROJECTION_BUSY. minActivityAttemptBudget is
+// the time a resend needs left on the hook's deadline to be worth starting.
+const (
+	activityBusyRetryDelay   = time.Second
+	minActivityAttemptBudget = 2 * time.Second
+)
+
 func (c *commandContext) runHook(ctx context.Context, agent, event string) error {
+	if domain.AgentHarness(agent) == domain.HarnessClaudeCode {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, claudeHookDeadlineFor(event))
+		defer cancel()
+	}
 	observedAt := c.deps.Now()
 	if isAgyModernHookEvent(agent, event) {
 		// AGY requires every modern hook handler to return a JSON object, even
@@ -779,12 +818,19 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	var payload []byte
 	if hookReadsStdin(agent, event) {
 		var err error
-		payload, err = io.ReadAll(c.deps.In)
+		payload, err = c.readHookPayload(ctx)
 		if err != nil {
 			// Surface read errors for parity with the daemon-error path, but keep
 			// the empty payload and exit 0: a failed hook must not break the
 			// agent. The deriver tolerates an empty payload.
 			c.reportHookFailure(agent, event, sessionID, fmt.Errorf("read stdin: %w", err))
+		}
+		select {
+		case <-ctx.Done():
+			// The hook deadline passed while reading stdin, already logged
+			// above: nothing can be delivered in time.
+			return nil
+		default:
 		}
 	}
 	if shouldEmitSessionStartContext(agent, event) {
@@ -851,6 +897,16 @@ func (c *commandContext) runHook(ctx context.Context, agent, event string) error
 	if domain.AgentHarness(agent) == domain.HarnessCopilot && event == "stop" && conversation.FinalAssistantMessage == "" {
 		// Copilot's stop hook names its event log instead of carrying the answer.
 		conversation.FinalAssistantMessage = capHookText(copilot.FinalAssistantMessage(payload), maxHookInteractionLen)
+	}
+	if domain.AgentHarness(agent) == domain.HarnessMastraCode && event == "stop" && conversation.FinalAssistantMessage == "" {
+		// Mastra's TUI Stop hook may omit the answer; the hook forwards a
+		// reply only when the payload carries one.
+		var reply struct {
+			AssistantMessage string `json:"assistant_message"`
+		}
+		if json.Unmarshal(payload, &reply) == nil {
+			conversation.FinalAssistantMessage = capHookText(strings.TrimSpace(reply.AssistantMessage), maxHookInteractionLen)
+		}
 	}
 	path := "sessions/" + url.PathEscape(sessionID) + "/activity"
 	req := setActivityAPIRequest{
@@ -932,8 +988,15 @@ func hookSemanticAcceptanceFacts(event string, payload []byte) hookConversationS
 }
 
 func (c *commandContext) postActivityHook(ctx context.Context, path string, req setActivityAPIRequest) error {
+	// busy keeps the last ACTIVITY_PROJECTION_BUSY answer. The daemon can take
+	// seconds to give it, so a resend may still end on the hook deadline; the
+	// busy answer and its request id are then the failure worth logging.
+	var busy error
 	for attempt := 0; ; attempt++ {
 		err := c.postJSON(ctx, path, req, nil)
+		if err != nil && busy != nil && ctx.Err() != nil {
+			return fmt.Errorf("%w (resend cut off by the hook deadline)", busy)
+		}
 		var response apiResponseError
 		// Only this response guarantees the signal did not commit. Retrying
 		// transport errors or generic 503s could duplicate an applied Stop.
@@ -941,11 +1004,17 @@ func (c *commandContext) postActivityHook(ctx context.Context, path string, req 
 			response.ErrorBody.Code != "ACTIVITY_PROJECTION_BUSY" {
 			return err
 		}
-		timer := time.NewTimer(time.Second)
+		// Keep the busy error, with its request id, instead of starting a
+		// resend the hook's deadline would cancel.
+		if deadline, ok := ctx.Deadline(); ok && deadline.Sub(c.deps.Now()) < activityBusyRetryDelay+minActivityAttemptBudget {
+			return err
+		}
+		busy = err
+		timer := time.NewTimer(activityBusyRetryDelay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return ctx.Err()
+			return fmt.Errorf("%w (resend cut off by the hook deadline)", busy)
 		case <-timer.C:
 		}
 	}
@@ -1010,9 +1079,16 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 	var payload []byte
 	if hookReadsStdin(agent, event) {
 		var err error
-		payload, err = io.ReadAll(c.deps.In)
+		payload, err = c.readHookPayload(ctx)
 		if err != nil {
 			c.reportHookFailure(agent, event, reviewSessionID, fmt.Errorf("read stdin: %w", err))
+		}
+		select {
+		case <-ctx.Done():
+			// The hook deadline passed while reading stdin, already logged
+			// above: nothing can be delivered in time.
+			return nil
+		default:
 		}
 	}
 	if domain.AgentHarness(agent) == domain.HarnessClaudeCode && event == "permission-request" {
@@ -1045,6 +1121,39 @@ func (c *commandContext) runReviewHook(ctx context.Context, agent, event, review
 		c.reportHookFailure(agent, event, reviewSessionID, err)
 	}
 	return nil
+}
+
+// readHookPayload reads the hook's stdin to EOF. Under a hook deadline it stops
+// waiting when the deadline expires, so a stdin the agent never closes cannot
+// outlast it. The abandoned read ends when the hook process exits. It returns
+// ctx's error once ctx is done, even after a complete read, so a caller that
+// logs the error and then stops on ctx.Done never drops a hook silently.
+func (c *commandContext) readHookPayload(ctx context.Context) ([]byte, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		payload, err := io.ReadAll(c.deps.In)
+		if err == nil {
+			err = ctx.Err()
+		}
+		return payload, err
+	}
+	type result struct {
+		payload []byte
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		payload, err := io.ReadAll(c.deps.In)
+		done <- result{payload, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err == nil {
+			r.err = ctx.Err()
+		}
+		return r.payload, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Aider's notification callback is synchronous and inherits the interactive

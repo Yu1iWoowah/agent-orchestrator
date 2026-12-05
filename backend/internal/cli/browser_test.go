@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+
 )
 
 type browserRequestCapture struct {
@@ -20,6 +21,10 @@ type browserRequestCapture struct {
 	body                   browserCommandRequestDTO
 	annotationsUnavailable bool
 	annotationsIgnored     bool
+	statusPath             string
+	profileResult          string
+	actions                []string
+	loginCandidates        bool
 }
 
 func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Server {
@@ -29,6 +34,7 @@ func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Se
 		capture.capability = r.Header.Get(browserCapabilityHeader)
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/browser/status" {
+			capture.statusPath = r.URL.RequestURI()
 			_, _ = io.WriteString(w, `{"sessionId":"ao-1","connected":true,"transport":"electron-webcontents-debugger"}`)
 			return
 		}
@@ -39,8 +45,19 @@ func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Se
 		if err := json.NewDecoder(r.Body).Decode(&capture.body); err != nil {
 			t.Fatalf("decode command: %v", err)
 		}
+		capture.actions = append(capture.actions, capture.body.Action)
 		result := `{"ok":true}`
 		switch capture.body.Action {
+		case "profile":
+			result = capture.profileResult
+			if result == "" {
+				result = `{"profileId":"11111111-1111-4111-8111-111111111111","profileName":"Personal","persistent":true}`
+			}
+			if result == "unsupported" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":{"code":"BROWSER_ACTION_UNSUPPORTED","message":"Unsupported browser action"}}`)
+				return
+			}
 		case "snapshot":
 			result = `{"text":"button Save [ref=e1]"}`
 		case "get":
@@ -55,6 +72,13 @@ func browserCLIServer(t *testing.T, capture *browserRequestCapture) *httptest.Se
 				if capture.annotationsIgnored {
 					result = `{"data":"cG5n","width":10,"height":20}`
 				}
+			}
+		case "fill-secret":
+			result = `{"filled":true,"field":"` + capture.body.Args["field"].(string) + `","itemId":"i1","origin":"http://localhost:4173","value":"••••"}`
+		case "login":
+			result = `{"filled":["username","password"],"itemId":"i1","origin":"http://localhost:4173","value":"••••"}`
+			if capture.loginCandidates {
+				result = `{"filled":[],"origin":"http://localhost:4173","candidates":[{"id":"i1","label":"Demo","username":"alice","hasTotp":true},{"id":"i2","label":"Demo 2","username":"bob","hasTotp":false}]}`
 			}
 		case "tabs":
 			result = `{"activeTabId":"t2","tabs":[{"id":"t1","title":"First","url":"http://localhost:3000/","active":false},{"id":"t2","title":"Second","url":"http://localhost:4173/","active":true}]}`
@@ -89,8 +113,8 @@ func TestBrowserStatusAndSnapshot(t *testing.T) {
 	if err != nil || !strings.Contains(out, "Browser runtime: connected") {
 		t.Fatalf("status err=%v stderr=%s stdout=%s", err, errOut, out)
 	}
-	if capture.path != "/api/v1/browser/status?sessionId=ao-1" {
-		t.Fatalf("status path = %q", capture.path)
+	if capture.statusPath != "/api/v1/browser/status?sessionId=ao-1" {
+		t.Fatalf("status path = %q", capture.statusPath)
 	}
 	if capture.capability != "capability-1" {
 		t.Fatalf("status capability = %q", capture.capability)
