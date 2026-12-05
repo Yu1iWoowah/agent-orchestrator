@@ -125,7 +125,7 @@ func (s *Service) addAPIKeyAccount(ctx context.Context, p domain.AgentAccountPro
 	if err := s.prepare(provider, home, domain.AgentAccountProfileContained); err != nil {
 		return fail(err)
 	}
-	if err := writeAPIKey(home, key); err != nil {
+	if err := s.writeAPIKey(home, key); err != nil {
 		return fail(err)
 	}
 	if err := approver.ApproveAPIKey(home, key); err != nil {
@@ -214,17 +214,20 @@ func (s *Service) replaceAPIKey(ctx context.Context, accountID string, approver 
 	if err := accountAvailability(account); err != nil {
 		return err
 	}
-	previous, previousErr := readAPIKey(account.Home)
+	if err := s.checkAccountProfile(account.Home); err != nil {
+		return err
+	}
+	previous, previousErr := s.readAPIKey(account.Home)
 	// Approving the new key first leaves the current one working if this fails.
 	if err := approver.ApproveAPIKey(account.Home, key); err != nil {
 		return fmt.Errorf("approve api key: %w", err)
 	}
-	if err := writeAPIKey(account.Home, key); err != nil {
+	if err := s.writeAPIKey(account.Home, key); err != nil {
 		return err
 	}
 	if err := s.store.UpdateAgentAccountKeyHint(ctx, account.ID, apiKeyHint(key)); err != nil {
 		if previousErr == nil {
-			if restoreErr := writeAPIKey(account.Home, previous); restoreErr != nil {
+			if restoreErr := s.writeAPIKey(account.Home, previous); restoreErr != nil {
 				s.log.Warn("restore api key after a failed replace", "account", account.ID, "reasonCode", "api_key_restore_failed")
 			}
 		}
@@ -244,7 +247,7 @@ func (s *Service) readAPIKeyAccount(ctx context.Context, account domain.AgentAcc
 	s.readSeq++
 	seq := s.readSeq
 	s.mu.Unlock()
-	_, err := readAPIKey(account.Home)
+	_, err := s.readAPIKey(account.Home)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := &reading{at: s.now(), seq: seq, identity: domain.AgentAccountIdentityCheck{LoggedIn: err == nil}}
@@ -265,7 +268,7 @@ func (s *Service) accountLaunchEnv(provider ports.AgentAccountProviderCLI, accou
 	if !account.APIKey() {
 		return env, nil
 	}
-	key, err := readAPIKey(account.Home)
+	key, err := s.readAPIKey(account.Home)
 	if err != nil {
 		return env, ports.ErrAgentAccountSignedOut
 	}
@@ -294,7 +297,13 @@ func apiKeyHint(key string) string {
 	return key[len(key)-4:]
 }
 
-func writeAPIKey(home, key string) error {
+// writeAPIKey and readAPIKey reach the key only through a profile that passes
+// the contained profile check, which also refuses a key file that is a link
+// or not the user's own private file.
+func (s *Service) writeAPIKey(home, key string) error {
+	if err := s.checkAccountProfile(home); err != nil {
+		return err
+	}
 	path := filepath.Join(home, apiKeyFile)
 	// CreateTemp makes the file readable by the user only (0600).
 	tmp, err := os.CreateTemp(home, apiKeyFile+".*")
@@ -316,9 +325,12 @@ func writeAPIKey(home, key string) error {
 	return nil
 }
 
-func readAPIKey(home string) (string, error) {
+func (s *Service) readAPIKey(home string) (string, error) {
 	if strings.TrimSpace(home) == "" {
 		return "", errors.New("read api key: no account folder")
+	}
+	if err := s.checkAccountProfile(home); err != nil {
+		return "", err
 	}
 	data, err := os.ReadFile(filepath.Join(home, apiKeyFile))
 	if err != nil {
