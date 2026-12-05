@@ -67,6 +67,15 @@ type boundReviewerStore struct {
 	binding domain.ResolvedAgentAccount
 }
 
+func (s *boundReviewerStore) ListDeviceAgentAccountIdentities(context.Context) (map[string]domain.AgentAccountLabel, error) {
+	return nil, nil
+}
+func (s *boundReviewerStore) SetDeviceAgentAccountIdentity(context.Context, string, string, string) error {
+	return nil
+}
+func (s *boundReviewerStore) UpdateAgentAccountIdentity(context.Context, string, string, string) error {
+	return nil
+}
 func (s *boundReviewerStore) ListAgentAccounts(context.Context) ([]domain.AgentAccount, error) {
 	return []domain.AgentAccount{s.account}, nil
 }

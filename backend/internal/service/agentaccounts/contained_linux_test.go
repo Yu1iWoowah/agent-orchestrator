@@ -15,6 +15,9 @@ import (
 
 func TestNewProfilesUseContainedPreparation(t *testing.T) {
 	for _, p := range domain.AgentAccountProviders {
+		if !p.MultiAccount() {
+			continue
+		}
 		t.Run(string(p), func(t *testing.T) {
 			root, device := filepath.Join(t.TempDir(), "accounts"), t.TempDir()
 			settings := filepath.Join(device, "settings.json")

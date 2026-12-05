@@ -34,7 +34,7 @@ func (q *Queries) DeletePRReviewThreads(ctx context.Context, prUrl string) error
 }
 
 const listPRReviewThreads = `-- name: ListPRReviewThreads :many
-SELECT pr_url, thread_id, path, line, resolved, is_bot, semantic_hash, updated_at
+SELECT pr_url, thread_id, path, line, resolved, is_bot, semantic_hash, updated_at, side
 FROM pr_review_threads WHERE pr_url = ? ORDER BY updated_at, thread_id
 `
 
@@ -56,6 +56,7 @@ func (q *Queries) ListPRReviewThreads(ctx context.Context, prUrl string) ([]PRRe
 			&i.IsBot,
 			&i.SemanticHash,
 			&i.UpdatedAt,
+			&i.Side,
 		); err != nil {
 			return nil, err
 		}

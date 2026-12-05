@@ -13,10 +13,19 @@ type AgentAccountProvider string
 const (
 	AgentAccountProviderClaude AgentAccountProvider = "claude"
 	AgentAccountProviderCodex  AgentAccountProvider = "codex"
+	AgentAccountProviderAgy    AgentAccountProvider = "agy"
 )
 
 // AgentAccountProviders lists every provider in display order.
-var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex}
+var AgentAccountProviders = []AgentAccountProvider{AgentAccountProviderClaude, AgentAccountProviderCodex, AgentAccountProviderAgy}
+
+// MultiAccount reports whether AO can manage separate isolated config folders
+// (saved accounts, default switching, and session handoff) for this provider.
+// Agy stores its Google sign-in in a single OS keyring entry, so only the
+// computer's own login exists.
+func (p AgentAccountProvider) MultiAccount() bool {
+	return p == AgentAccountProviderClaude || p == AgentAccountProviderCodex
+}
 
 // AgentAccountProviderFor reports the account provider behind a harness, or
 // false when the harness has no accounts.
@@ -28,6 +37,49 @@ func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
 		return AgentAccountProviderCodex, true
 	}
 	return "", false
+}
+
+// AgentAccountLabel is the name and color the user gave an account.
+type AgentAccountLabel struct {
+	Name  string
+	Color string
+}
+
+// AgentAccountAutoColors is the order new accounts take colors in: the first
+// one no other account of the provider uses.
+var AgentAccountAutoColors = []string{
+	AgentAccountColorBlue, AgentAccountColorViolet, AgentAccountColorTeal, AgentAccountColorGreen,
+	AgentAccountColorAmber, AgentAccountColorPink, AgentAccountColorOrange, AgentAccountColorRed,
+}
+
+// Account colors: the closed set of palette ids an account can carry. The app
+// maps each id to its own swatch, so the backend never stores a raw color value.
+const (
+	AgentAccountColorRed    = "red"
+	AgentAccountColorOrange = "orange"
+	AgentAccountColorAmber  = "amber"
+	AgentAccountColorGreen  = "green"
+	AgentAccountColorTeal   = "teal"
+	AgentAccountColorBlue   = "blue"
+	AgentAccountColorViolet = "violet"
+	AgentAccountColorPink   = "pink"
+)
+
+// AgentAccountColors lists every palette id in display order.
+var AgentAccountColors = []string{
+	AgentAccountColorRed, AgentAccountColorOrange, AgentAccountColorAmber, AgentAccountColorGreen,
+	AgentAccountColorTeal, AgentAccountColorBlue, AgentAccountColorViolet, AgentAccountColorPink,
+}
+
+// ValidAgentAccountColor reports whether color is a palette id. The empty
+// string is not one: it is how a caller asks for the first free color.
+func ValidAgentAccountColor(color string) bool {
+	for _, c := range AgentAccountColors {
+		if c == color {
+			return true
+		}
+	}
+	return false
 }
 
 // DeviceAgentAccountID is the id of a provider's "This computer" account: the
@@ -43,18 +95,37 @@ const (
 	AgentAccountProfileContained AgentAccountProfileKind = "contained-v1"
 )
 
-// AgentAccount is one subscription login AO can launch a provider's CLI with.
-// Home is the CLI config folder (CLAUDE_CONFIG_DIR or CODEX_HOME); it is empty
-// for the device account, whose folder is the CLI's own default.
+// AgentAccountKind says how an account signs its CLI in.
+type AgentAccountKind string
+
+// Account kinds. A subscription account is the CLI's own sign-in. An API key
+// account launches the CLI with a saved key, billed per token: it has no usage
+// limits to read or move a session at.
+const (
+	AgentAccountKindSubscription AgentAccountKind = "subscription"
+	AgentAccountKindAPIKey       AgentAccountKind = "api_key"
+)
+
+// AgentAccount is one login AO can launch a provider's CLI with. Home is the
+// CLI config folder (CLAUDE_CONFIG_DIR or CODEX_HOME); it is empty for the
+// device account, whose folder is the CLI's own default. KeyHint (the key's
+// last four characters) is set only on an API key account.
 type AgentAccount struct {
-	ID                   string
-	Provider             AgentAccountProvider
-	Home                 string
-	Email                string
-	Plan                 string
-	CreatedAt            time.Time
-	ProfileKind          AgentAccountProfileKind
-	Label                string
+	ID          string
+	Provider    AgentAccountProvider
+	Home        string
+	Email       string
+	Plan        string
+	CreatedAt   time.Time
+	Kind        AgentAccountKind
+	KeyHint     string
+	ProfileKind AgentAccountProfileKind
+	// Label is the name the user gave the account; the app falls back to its
+	// email, then to "This computer".
+	Label string
+	// Color is the palette id the app tints the account with. Every account of
+	// a provider gets its own; empty only until the service assigns one.
+	Color                string
 	LifecycleOperationID string
 	DisabledAt           *time.Time
 	RetiredAt            *time.Time
@@ -62,6 +133,9 @@ type AgentAccount struct {
 
 // Device reports the "This computer" account.
 func (a AgentAccount) Device() bool { return strings.TrimSpace(a.Home) == "" && a.RetiredAt == nil }
+
+// APIKey reports an account that launches its CLI with a saved API key.
+func (a AgentAccount) APIKey() bool { return a.Kind == AgentAccountKindAPIKey }
 
 // AgentAccountProblemKind says why an account's identity or limits could not
 // be read, so the app can say it plainly instead of showing the CLI's error.
@@ -112,6 +186,9 @@ type AgentLimitReading struct {
 	UsedPercent     float64
 	ResetsAt        *time.Time
 	ReadAt          time.Time
+	// OrgID is the organization the login belongs to, empty when the provider
+	// reports none or the reading predates it.
+	OrgID string
 }
 
 // AgentAccountLimits is what the provider's CLI reports about an account's

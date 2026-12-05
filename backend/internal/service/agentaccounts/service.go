@@ -81,6 +81,18 @@ type Service struct {
 	readSeq             uint64
 	lastOrg             map[string]seenOrg
 	loginConfirmed      func(domain.AgentAccount, time.Time)
+
+	// identityMu serializes UpdateIdentity's read and write, so two partial
+	// updates never write back a field the other just changed.
+	identityMu sync.Mutex
+
+	// deviceLabels caches the "This computer" accounts' names and colors, read
+	// once: every account lookup needs them, and only saveIdentity changes them.
+	deviceLabelsMu sync.Mutex
+	deviceLabels   map[string]domain.AgentAccountLabel
+
+	// keyCheck asks the provider whether it accepts an API key before it is saved.
+	keyCheck KeyCheck
 }
 
 // reading is the last identity and limits read for one account.
@@ -100,6 +112,9 @@ type reading struct {
 	seq          uint64
 	confirmed    *domain.AgentAccountIdentityCheck
 	confirmedSeq uint64
+	// renewalPending: the check was skipped for a login waiting on its token's
+	// renewal (ports.ErrAgentAccountRenewalPending). It is still signed in.
+	renewalPending bool
 }
 
 // failedOnItsOwn reports a reading whose check failed in a way the next check
@@ -208,7 +223,7 @@ func (s *Service) keepingLimits(ctx context.Context) bool {
 	return log != nil && log.LimitHistoryEnabled(ctx)
 }
 
-func (s *Service) recordLimits(ctx context.Context, account domain.AgentAccount, email, plan string, limits domain.AgentAccountLimits) {
+func (s *Service) recordLimits(ctx context.Context, account domain.AgentAccount, email, orgID, plan string, limits domain.AgentAccountLimits) {
 	if len(limits.Windows) == 0 || !s.keepingLimits(ctx) {
 		return
 	}
@@ -222,7 +237,7 @@ func (s *Service) recordLimits(ctx context.Context, account domain.AgentAccount,
 	readings := make([]domain.AgentLimitReading, 0, len(limits.Windows))
 	for _, w := range limits.Windows {
 		readings = append(readings, domain.AgentLimitReading{
-			AccountID: account.ID, Provider: account.Provider, Email: email, Plan: plan, WindowID: w.ID, Label: w.Label,
+			AccountID: account.ID, Provider: account.Provider, Email: email, OrgID: orgID, Plan: plan, WindowID: w.ID, Label: w.Label,
 			DurationMinutes: w.DurationMinutes, UsedPercent: w.UsedPercent, ResetsAt: w.ResetsAt, ReadAt: at,
 		})
 	}
@@ -255,7 +270,7 @@ type seenOrg struct{ id, name string }
 // List returns every account, the computer's own first per provider. refresh
 // reads identity and limits again even when the last reading is fresh.
 func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error) {
-	accounts, err := s.accounts(ctx)
+	accounts, err := s.coloredAccounts(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +291,11 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 		r := s.readings[account.ID]
 		lastOrg := s.lastOrg[account.ID]
 		s.mu.Unlock()
-		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
+		// A device-only provider (such as Agy) only appears once its CLI is installed.
+		if !account.Provider.MultiAccount() && r != nil && r.identityProblem == domain.AgentAccountProblemCLIMissing {
+			continue
+		}
+		view := AccountView{Account: account, Default: account.Provider.MultiAccount() && def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
 		if r != nil && account.DisabledAt == nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
 			view.IdentityProblem, view.LimitsProblem = r.identityProblem, r.limitsProblem
@@ -344,6 +363,9 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	if provider == nil {
 		return nil
 	}
+	if account.APIKey() {
+		return s.readAPIKeyAccount(ctx, account)
+	}
 	caller := ctx
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
@@ -351,7 +373,12 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	s.readSeq++
 	r := &reading{at: s.now(), seq: s.readSeq}
 	s.mu.Unlock()
-	var identity domain.AgentAccountIdentityCheck
+	var (
+		identity   domain.AgentAccountIdentityCheck
+		combined   bool
+		probeLimit *domain.AgentAccountLimits
+		probeErr   error
+	)
 	release, err := s.acquireProfileRead(ctx, account.ID)
 	if err == nil {
 		defer release()
@@ -367,7 +394,13 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		err = s.prepare(provider, account.Home, account.ProfileKind)
 	}
 	if err == nil {
-		identity, err = provider.Identity(ctx, account.Home)
+		if reader, ok := provider.(ports.AgentAccountCombinedReader); ok {
+			probe := reader.ReadAccount(ctx, account.Home)
+			identity, err = probe.Identity, probe.IdentityErr
+			probeLimit, probeErr, combined = probe.Limits, probe.LimitsErr, true
+		} else {
+			identity, err = provider.Identity(ctx, account.Home)
+		}
 	}
 	if err == nil && identity.LoggedIn {
 		err = s.checkCredentialStore(account.Provider, account.Home)
@@ -382,15 +415,38 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		r.identityProblem = problemKind(err)
 		// A failed check (a timeout under load) says nothing about the login:
 		// keep what the last good one found, so it does not read as signed out.
+		r.renewalPending = errors.Is(err, ports.ErrAgentAccountRenewalPending)
 		s.mu.Lock()
-		if prev := s.readings[account.ID]; prev != nil && prev.identityErr == "" && !errors.Is(err, ports.ErrAgentAccountStorageUnsafe) && !errors.Is(err, ports.ErrAgentAccountStorageUnavailable) && !errors.Is(err, ports.ErrAgentAccountCredentialStoreUnsupported) {
+		prev := s.readings[account.ID]
+		// A failed reading already carries what the last good one found, so
+		// copying the previous reading keeps it across checks that fail in a row.
+		if prev != nil && !errors.Is(err, ports.ErrAgentAccountStorageUnsafe) && !errors.Is(err, ports.ErrAgentAccountStorageUnavailable) && !errors.Is(err, ports.ErrAgentAccountCredentialStoreUnsupported) {
 			r.identity, r.limits = prev.identity, prev.limits
 		}
 		s.mu.Unlock()
+		switch {
+		case prev != nil && prev.mismatch:
+			// A failed check, a pending renewal included, says nothing about
+			// whose login the folder holds, so one last found holding another
+			// login stays refused until a check confirms its own.
+			r.identity, r.mismatch = prev.identity, true
+			r.identityProblem, r.identityErr = prev.identityProblem, prev.identityErr
+		case r.renewalPending:
+			// A login waiting on its token's renewal is signed in, even before
+			// any reading said who it is (#8724).
+			r.identity.SignedIn, r.identity.LoggedIn = true, true
+		}
 	}
 	s.mu.Lock()
 	known := s.lastOrg[account.ID]
 	s.mu.Unlock()
+	// A saved account stays in the organization it was found in: a check that
+	// names none reads as that organization, both for the limits it records and
+	// for the login it confirms, so the two never disagree (#8891).
+	if err == nil && !account.Device() && identity.OrgID == "" && known.id != "" {
+		identity.OrgID, identity.OrgName = known.id, known.name
+		r.identity.OrgID, r.identity.OrgName = known.id, known.name
+	}
 	switch {
 	case err != nil:
 	case !identity.SignedIn:
@@ -407,7 +463,21 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		r.identityProblem = domain.AgentAccountProblemOtherOrg
 		r.identityErr = "account_organization_mismatch"
 	default:
-		if limits, limitsErr := provider.Limits(ctx, account.Home); limitsErr != nil {
+		var (
+			limits    domain.AgentAccountLimits
+			limitsErr error
+		)
+		if combined {
+			limitsErr = probeErr
+			if limitsErr == nil && probeLimit != nil {
+				limits = *probeLimit
+			} else if limitsErr == nil {
+				limitsErr = errors.New("account limits are unavailable")
+			}
+		} else {
+			limits, limitsErr = provider.Limits(ctx, account.Home)
+		}
+		if limitsErr != nil {
 			r.limitsErr = safeAccountProviderError(limitsErr).Error()
 			r.limitsProblem = problemKind(limitsErr)
 			s.mu.Lock()
@@ -417,14 +487,14 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 			s.mu.Unlock()
 		} else {
 			r.limits = &limits
-			email, plan := identity.Email, identity.Plan
+			email, orgID, plan := identity.Email, identity.OrgID, identity.Plan
 			if email == "" {
 				email = account.Email
 			}
 			if plan == "" {
 				plan = account.Plan
 			}
-			s.recordLimits(ctx, account, email, plan, limits)
+			s.recordLimits(ctx, account, email, orgID, plan, limits)
 		}
 	}
 	if err == nil {
@@ -445,6 +515,15 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		}
 		if err != nil {
 			r.confirmed, r.confirmedSeq = prev.confirmed, prev.confirmedSeq
+			// Another read may have recorded a wrong login after this failed
+			// read copied its earlier snapshot. A failed check cannot clear that
+			// refusal, including when the login is waiting for renewal.
+			if prev.mismatch {
+				r.identity, r.limits = prev.identity, prev.limits
+				r.identity.SignedIn, r.identity.LoggedIn = false, false
+				r.mismatch = true
+				r.identityProblem, r.identityErr = prev.identityProblem, prev.identityErr
+			}
 		}
 	}
 	if r.failedOnItsOwn() {
@@ -487,12 +566,18 @@ func (s *Service) accounts(ctx context.Context) ([]domain.AgentAccount, error) {
 	if err != nil {
 		return nil, err
 	}
+	devices, err := s.deviceAccountLabels(ctx)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]domain.AgentAccount, 0, len(saved)+len(domain.AgentAccountProviders))
 	for _, p := range domain.AgentAccountProviders {
 		if s.providers[p] == nil {
 			continue
 		}
-		out = append(out, domain.AgentAccount{ID: domain.DeviceAgentAccountID(p), Provider: p})
+		id := domain.DeviceAgentAccountID(p)
+		device := devices[id]
+		out = append(out, domain.AgentAccount{ID: id, Provider: p, Label: device.Name, Color: device.Color})
 		for _, account := range saved {
 			if account.Provider == p {
 				out = append(out, account)
@@ -556,6 +641,10 @@ func (s *Service) DefaultSignIn(ctx context.Context, harness domain.AgentHarness
 	if r := s.cachedReading(id); r != nil {
 		identity = r.identity
 	}
+	// An API key account that has its key is ready, though not a subscription.
+	if account.APIKey() {
+		identity.SignedIn = identity.LoggedIn
+	}
 	if account.Email != "" {
 		identity.Email = account.Email
 	}
@@ -572,7 +661,7 @@ func (s *Service) DefaultLaunchEnv(ctx context.Context, harness domain.AgentHarn
 	if err != nil {
 		return nil, err
 	}
-	return s.providers[p].LaunchEnv(account.Home), nil
+	return s.accountLaunchEnv(s.providers[p], account)
 }
 
 // SetDefaultChanged late-binds what must hear that the account new sessions of
@@ -669,6 +758,9 @@ func (s *Service) SetDefault(ctx context.Context, accountID string) error {
 	account, err := s.find(ctx, accountID)
 	if err != nil {
 		return err
+	}
+	if !account.Provider.MultiAccount() {
+		return ports.ErrAgentAccountProviderMismatch
 	}
 	if err := accountAvailability(account); err != nil {
 		return err
@@ -827,7 +919,8 @@ func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, account
 	if r == nil {
 		return domain.AgentAccount{}, ports.ErrAgentAccountStorageUnavailable
 	}
-	if r.identityErr != "" && !r.mismatch {
+	// A login waiting on its token's renewal launches: the CLI renews it.
+	if r.identityErr != "" && !r.mismatch && !r.renewalPending {
 		for _, category := range []error{ports.ErrAgentAccountCredentialStoreUnsupported, ports.ErrAgentAccountStorageUnsafe, ports.ErrAgentAccountStorageUnsupported} {
 			if r.identityErr == category.Error() {
 				return domain.AgentAccount{}, category
@@ -835,13 +928,15 @@ func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, account
 		}
 		return domain.AgentAccount{}, ports.ErrAgentAccountStorageUnavailable
 	}
-	if !r.identity.SignedIn && (!account.Device() || !r.identity.LoggedIn) {
+	// The computer's own login and an API key account launch while logged in,
+	// though neither is a subscription sign-in.
+	if !r.identity.SignedIn && ((!account.Device() && !account.APIKey()) || !r.identity.LoggedIn) {
 		return domain.AgentAccount{}, ports.ErrAgentAccountSignedOut
 	}
 	if err := s.checkLaunchCredentialStore(ctx, account); err != nil {
 		return domain.AgentAccount{}, err
 	}
-	if current := s.cachedReading(account.ID); current != nil && !current.identity.SignedIn && (!account.Device() || !current.identity.LoggedIn) {
+	if current := s.cachedReading(account.ID); current != nil && !current.identity.SignedIn && ((!account.Device() && !account.APIKey()) || !current.identity.LoggedIn) {
 		return domain.AgentAccount{}, ports.ErrAgentAccountSignedOut
 	}
 	if err := s.prepare(s.providers[p], account.Home, account.ProfileKind); err != nil {
@@ -963,6 +1058,11 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	if err != nil {
 		return "", err
 	}
+	// An API key account bills per token: no limit moves a session off it.
+	if current.APIKey() {
+		s.log.Info("account handoff: session is on an API key account", "session", id)
+		return "", nil
+	}
 	accounts, err := s.accounts(ctx)
 	if err != nil {
 		return "", err
@@ -970,7 +1070,7 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	headroom := make([]float64, len(accounts))
 	var wg sync.WaitGroup
 	for i, account := range accounts {
-		if account.Provider != p || account.ID == current.ID || accountAvailability(account) != nil {
+		if account.Provider != p || account.ID == current.ID || account.Device() || account.APIKey() || accountAvailability(account) != nil {
 			continue
 		}
 		wg.Go(func() {
@@ -1053,7 +1153,8 @@ func (s *Service) SessionAccount(ctx context.Context, id domain.SessionID, p dom
 func (s *Service) SessionAccounts(ctx context.Context, id domain.SessionID) (map[domain.AgentAccountProvider]string, error) {
 	out := map[domain.AgentAccountProvider]string{}
 	for _, p := range domain.AgentAccountProviders {
-		if s.providers[p] == nil {
+		// A device-only provider has no session binding to read or make.
+		if s.providers[p] == nil || !p.MultiAccount() {
 			continue
 		}
 		account, _, err := s.SessionAccount(ctx, id, p)
@@ -1142,7 +1243,8 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, override d
 	}
 	for _, p := range domain.AgentAccountProviders {
 		provider := s.providers[p]
-		if provider == nil {
+		// A device-only provider's CLI runs on the computer's own login.
+		if provider == nil || !p.MultiAccount() {
 			continue
 		}
 		account := override
@@ -1238,6 +1340,18 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, override d
 			validationError(p, account.ID, s.checkLaunchCredentialStore(ctx, account))
 		} else {
 			validationError(p, account.ID, s.checkCredentialStore(account.Provider, account.Home))
+		}
+		// The key goes only to a launch that runs this provider's CLI as the
+		// account; another harness could read the variable as its own key.
+		if account.APIKey() && p == active {
+			accountEnv, err := s.accountLaunchEnv(provider, account)
+			if err != nil {
+				validationError(p, account.ID, err)
+				continue
+			}
+			for key, value := range accountEnv {
+				env[key] = value
+			}
 		}
 	}
 	return env, errors.Join(errs...)

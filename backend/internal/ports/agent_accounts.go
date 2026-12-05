@@ -63,7 +63,21 @@ var (
 	ErrAgentAccountUnshared           = errors.New("the account's folder cannot link to this computer's history")
 	ErrAgentAccountInUse              = errors.New("an agent that uses the account could not be stopped")
 	ErrAgentAccountDefaultUnusable    = errors.New("the default account is signed out or now holds another login")
+	ErrAgentAccountColorInvalid       = errors.New("the account color is not in the palette")
+	ErrAgentAccountColorTaken         = errors.New("another account of the provider already uses that color")
 )
+
+// API key account errors the API maps to client responses.
+var (
+	ErrAgentAccountKeyRejected  = errors.New("the provider rejected the key or token")
+	ErrAgentAccountKeyUnchecked = errors.New("the provider could not be reached to check the API key")
+	ErrAgentAccountKindMismatch = errors.New("the account's kind does not support this")
+)
+
+// ErrAgentAccountRenewalPending skips a check of a stored login whose access
+// token expired and is renewed by the agent's next run. The login is still
+// signed in; asking the CLI would try the renewal itself.
+var ErrAgentAccountRenewalPending = errors.New("the saved login token expired")
 
 // AgentAccountUnavailableHomeOccupiedMessage identifies the reserved namespace
 // without exposing an absolute account path or suggesting deletion of user data.
@@ -89,12 +103,39 @@ type AgentAccountProviderCLI interface {
 	LaunchEnv(home string) map[string]string
 }
 
+// AgentAccountProbe holds identity and limits returned by one CLI probe.
+type AgentAccountProbe struct {
+	Identity    domain.AgentAccountIdentityCheck
+	IdentityErr error
+	Limits      *domain.AgentAccountLimits
+	LimitsErr   error
+}
+
+// AgentAccountCombinedReader is an optional interface implemented by providers
+// whose CLI returns sign-in status and usage limits in a single command (so a
+// refresh does not launch the CLI twice).
+type AgentAccountCombinedReader interface {
+	ReadAccount(ctx context.Context, home string) AgentAccountProbe
+}
+
 // AgentAccountStore persists accounts, the default per provider, and which
 // account each session uses.
 type AgentAccountStore interface {
 	ListAgentAccounts(ctx context.Context) ([]domain.AgentAccount, error)
 	CreateAgentAccount(ctx context.Context, account domain.AgentAccount) error
 	DeleteAgentAccount(ctx context.Context, id string) error
+	// UpdateAgentAccountIdentity sets the account's name (its label) and color
+	// (empty color clears it); ErrAgentAccountUnknown when no account has the id.
+	UpdateAgentAccountIdentity(ctx context.Context, id, name, color string) error
+	// UpdateAgentAccountKeyHint saves an API key account's new key hint;
+	// ErrAgentAccountUnknown when no account has the id.
+	UpdateAgentAccountKeyHint(ctx context.Context, id, hint string) error
+	// ListDeviceAgentAccountIdentities returns the saved name and color of each
+	// "This computer" account, which has no saved account row, by account id.
+	ListDeviceAgentAccountIdentities(ctx context.Context) (map[string]domain.AgentAccountLabel, error)
+	// SetDeviceAgentAccountIdentity saves a "This computer" account's name and
+	// color (empty color clears it).
+	SetDeviceAgentAccountIdentity(ctx context.Context, id, name, color string) error
 	GetAgentAccountDefault(ctx context.Context, provider domain.AgentAccountProvider) (string, bool, error)
 	SetAgentAccountDefault(ctx context.Context, provider domain.AgentAccountProvider, accountID string) error
 	// BindSessionAgentAccount records that the session uses accountID for the

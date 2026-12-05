@@ -131,7 +131,7 @@ func TestLimitHistoryWindows(t *testing.T) {
 			plan = "team"
 		}
 		return domain.AgentLimitReading{
-			AccountID: account, Provider: domain.AgentAccountProviderClaude, Email: email, Plan: plan, WindowID: window,
+			AccountID: account, Provider: domain.AgentAccountProviderClaude, Email: email, OrgID: plan, Plan: plan, WindowID: window,
 			Label: window, DurationMinutes: minutes, UsedPercent: used, ResetsAt: reset, ReadAt: readAt,
 		}
 	}

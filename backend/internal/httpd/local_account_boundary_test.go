@@ -168,6 +168,9 @@ func (remoteAccountStore) GetAgentAccountDefault(context.Context, domain.AgentAc
 func (remoteAccountStore) ListAgentAccounts(context.Context) ([]domain.AgentAccount, error) {
 	return []domain.AgentAccount{{ID: "private-A", Provider: domain.AgentAccountProviderCodex, Home: "/fake/private/profile"}}, nil
 }
+func (remoteAccountStore) ListDeviceAgentAccountIdentities(context.Context) (map[string]domain.AgentAccountLabel, error) {
+	return nil, nil
+}
 
 type remoteCodexProvider struct{ ports.AgentAccountProviderCLI }
 

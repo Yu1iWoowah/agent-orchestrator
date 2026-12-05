@@ -238,7 +238,7 @@ func (q *Queries) CountStaleBinarySessions(ctx context.Context) ([]CountStaleBin
 }
 
 const getClientRequestSession = `-- name: GetClientRequestSession :one
-SELECT id, client_request_hash, client_request_committed FROM sessions WHERE client_request_id = ?
+SELECT id, client_request_hash, client_request_committed FROM sessions WHERE client_request_id = ? AND client_request_id <> ''
 `
 
 type GetClientRequestSessionRow struct {

@@ -46,12 +46,13 @@ func TestHandoffTargetPicksMostVerifiedRoomForTheModel(t *testing.T) {
 	provider := &handoffLimitsProvider{
 		fakeClaude: &fakeClaude{
 			signedInAs: map[string]string{
+				"":        "device@example.com",
 				home("a"): "a@example.com", home("b"): "b@example.com", home("c"): "c@example.com",
 				home("full"): "full@example.com", home("other"): "someone-else@example.com",
 			},
 			failing: map[string]bool{},
 		},
-		used: map[string]float64{home("a"): 0, home("b"): 50, home("c"): 20, home("full"): 95, home("out"): 0, home("other"): 0},
+		used: map[string]float64{"": 0, home("a"): 0, home("b"): 50, home("c"): 20, home("full"): 95, home("out"): 0, home("other"): 0},
 	}
 	svc := New(store, []ports.AgentAccountProviderCLI{provider}, root, nil, nil)
 	ctx := context.Background()

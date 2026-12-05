@@ -3188,7 +3188,7 @@ func (q *Queries) SelectConversationBranches(ctx context.Context, conversationID
 }
 
 const selectConversationByID = `-- name: SelectConversationByID :one
-SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, agent_fast_mode FROM conversations WHERE id = ? LIMIT 1
+SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, agent_fast_mode, queue_held_turn_id FROM conversations WHERE id = ? LIMIT 1
 `
 
 func (q *Queries) SelectConversationByID(ctx context.Context, id string) (Conversation, error) {
@@ -3232,12 +3232,13 @@ func (q *Queries) SelectConversationByID(ctx context.Context, id string) (Conver
 		&i.OpencodeMode,
 		&i.AutoCompactWindow,
 		&i.AgentFastMode,
+		&i.QueueHeldTurnID,
 	)
 	return i, err
 }
 
 const selectConversationByReview = `-- name: SelectConversationByReview :one
-SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, agent_fast_mode FROM conversations WHERE current_review_id = ? LIMIT 1
+SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, agent_fast_mode, queue_held_turn_id FROM conversations WHERE current_review_id = ? LIMIT 1
 `
 
 func (q *Queries) SelectConversationByReview(ctx context.Context, currentReviewID sql.NullString) (Conversation, error) {
@@ -3281,12 +3282,13 @@ func (q *Queries) SelectConversationByReview(ctx context.Context, currentReviewI
 		&i.OpencodeMode,
 		&i.AutoCompactWindow,
 		&i.AgentFastMode,
+		&i.QueueHeldTurnID,
 	)
 	return i, err
 }
 
 const selectConversationBySession = `-- name: SelectConversationBySession :one
-SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, agent_fast_mode FROM conversations WHERE current_session_id = ?
+SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, agent_fast_mode, queue_held_turn_id FROM conversations WHERE current_session_id = ?
 ORDER BY scope = 'project' DESC, created_at DESC, id DESC
 LIMIT 1
 `
@@ -3336,6 +3338,7 @@ func (q *Queries) SelectConversationBySession(ctx context.Context, currentSessio
 		&i.OpencodeMode,
 		&i.AutoCompactWindow,
 		&i.AgentFastMode,
+		&i.QueueHeldTurnID,
 	)
 	return i, err
 }
@@ -4960,7 +4963,7 @@ func (q *Queries) SelectNextQueuedConversationTurn(ctx context.Context, conversa
 }
 
 const selectProjectConversation = `-- name: SelectProjectConversation :one
-SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, agent_fast_mode FROM conversations WHERE project_id = ? AND scope = 'project' LIMIT 1
+SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, agent_fast_mode, queue_held_turn_id FROM conversations WHERE project_id = ? AND scope = 'project' LIMIT 1
 `
 
 func (q *Queries) SelectProjectConversation(ctx context.Context, projectID *domain.ProjectID) (Conversation, error) {
@@ -5004,6 +5007,7 @@ func (q *Queries) SelectProjectConversation(ctx context.Context, projectID *doma
 		&i.OpencodeMode,
 		&i.AutoCompactWindow,
 		&i.AgentFastMode,
+		&i.QueueHeldTurnID,
 	)
 	return i, err
 }
@@ -5252,7 +5256,7 @@ func (q *Queries) SelectReservedConversationTurnForPromotion(ctx context.Context
 }
 
 const selectRetiredOrchestratorConversation = `-- name: SelectRetiredOrchestratorConversation :one
-SELECT conversations.id, conversations.scope, conversations.project_id, conversations.session_id, conversations.review_id, conversations.current_session_id, conversations.current_review_id, conversations.latest_sequence, conversations.created_at, conversations.updated_at, conversations.model, conversations.reasoning_effort, conversations.approval_mode, conversations.compacted_at, conversations.context_used, conversations.context_window, conversations.usage_input_tokens, conversations.usage_output_tokens, conversations.usage_cached_tokens, conversations.usage_total_tokens, conversations.rate_limit_primary_percent, conversations.rate_limit_secondary_percent, conversations.rate_limit_primary_resets_in, conversations.rate_limit_secondary_resets_in, conversations.rate_limit_plan, conversations.provider_title, conversations.applied_title, conversations.model_reroute_json, conversations.account_json, conversations.thread_state_json, conversations.mcp_servers_json, conversations.usage_cost, conversations.usage_currency, conversations.active_branch_id, conversations.opencode_mode, conversations.auto_compact_window, conversations.agent_fast_mode, conversation_branches.id, conversation_branches.conversation_id, conversation_branches.session_id, conversation_branches.provider_conversation_id, conversation_branches.parent_branch_id, conversation_branches.fork_after_turn_id, conversation_branches.replaced_turn_id, conversation_branches.replacement_turn_id, conversation_branches.fork_after_sequence, conversation_branches.created_at, conversation_branches.strategy, conversation_branches.replay_cutoff_sequence, conversation_branches.replay_truncated, conversation_branches.provider_scope_id, conversation_branches.provider_ids_scoped, conversation_branches.review_id, conversation_branches.handoff_note
+SELECT conversations.id, conversations.scope, conversations.project_id, conversations.session_id, conversations.review_id, conversations.current_session_id, conversations.current_review_id, conversations.latest_sequence, conversations.created_at, conversations.updated_at, conversations.model, conversations.reasoning_effort, conversations.approval_mode, conversations.compacted_at, conversations.context_used, conversations.context_window, conversations.usage_input_tokens, conversations.usage_output_tokens, conversations.usage_cached_tokens, conversations.usage_total_tokens, conversations.rate_limit_primary_percent, conversations.rate_limit_secondary_percent, conversations.rate_limit_primary_resets_in, conversations.rate_limit_secondary_resets_in, conversations.rate_limit_plan, conversations.provider_title, conversations.applied_title, conversations.model_reroute_json, conversations.account_json, conversations.thread_state_json, conversations.mcp_servers_json, conversations.usage_cost, conversations.usage_currency, conversations.active_branch_id, conversations.opencode_mode, conversations.auto_compact_window, conversations.agent_fast_mode, conversations.queue_held_turn_id, conversation_branches.id, conversation_branches.conversation_id, conversation_branches.session_id, conversation_branches.provider_conversation_id, conversation_branches.parent_branch_id, conversation_branches.fork_after_turn_id, conversation_branches.replaced_turn_id, conversation_branches.replacement_turn_id, conversation_branches.fork_after_sequence, conversation_branches.created_at, conversation_branches.strategy, conversation_branches.replay_cutoff_sequence, conversation_branches.replay_truncated, conversation_branches.provider_scope_id, conversation_branches.provider_ids_scoped, conversation_branches.review_id, conversation_branches.handoff_note
 FROM sessions
 JOIN conversation_branches ON conversation_branches.session_id = sessions.id
 JOIN conversations ON conversations.id = conversation_branches.conversation_id
@@ -5312,6 +5316,7 @@ func (q *Queries) SelectRetiredOrchestratorConversation(ctx context.Context, ses
 		&i.Conversation.OpencodeMode,
 		&i.Conversation.AutoCompactWindow,
 		&i.Conversation.AgentFastMode,
+		&i.Conversation.QueueHeldTurnID,
 		&i.ConversationBranch.ID,
 		&i.ConversationBranch.ConversationID,
 		&i.ConversationBranch.SessionID,

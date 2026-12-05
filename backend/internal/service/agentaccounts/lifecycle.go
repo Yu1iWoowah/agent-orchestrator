@@ -116,7 +116,8 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 	s.mu.Lock()
 	terminals := s.terminals
 	s.mu.Unlock()
-	if provider == nil || terminals == nil {
+	// A device-only provider (such as Agy) has only the computer's own login.
+	if provider == nil || terminals == nil || !p.MultiAccount() {
 		return LoginStart{}, ports.ErrAgentAccountProviderMismatch
 	}
 	j, e := s.journal()
@@ -513,6 +514,10 @@ func (s *Service) resumeOperationLocked(ctx context.Context, o *domain.AgentAcco
 		// including saved accounts, so absence after confirmed sign-out is
 		// idempotent rather than an unsupported credential store assertion.
 		identity, err := provider.Identity(ctx, account.Home)
+		// A login waiting on its token's renewal is still signed in: log it out.
+		if errors.Is(err, ports.ErrAgentAccountRenewalPending) {
+			identity, err = domain.AgentAccountIdentityCheck{LoggedIn: true}, nil
+		}
 		if err != nil {
 			return s.unconfirmed(ctx, o, err)
 		}

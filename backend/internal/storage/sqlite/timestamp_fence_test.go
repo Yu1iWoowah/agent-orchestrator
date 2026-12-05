@@ -121,7 +121,19 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// fixture upgrades), and the Guardian policy keeps its trigger's UTC
 	// format. The review notice trigger depends on actual status changes.
 	// TestTimestampRepairPreservesReviewDoneNotices checks that distinction.
-	const reviewed = "34598aa09d2992ceeaed38222fb94b0a23c748d9b357e2c5e763202a9310f9b9"
+	// pr_cdc_update also watches the merge queue columns, which repair never writes.
+	// sessions_cdc_update also watches role_agent, which repair never writes.
+	// telemetry_lifetime_work_sessions_* fire on INSERT and on
+	// is_task_preparation updates; repair does neither.
+	// chat_attachment_leases_commit_* fire on inserts, or on updates OF text and
+	// delivery_content_json only, so a representation-only timestamp rewrite
+	// never fires them.
+	// bots_cdc_update watches no timestamp column, and bots_cdc_delete fires
+	// only on DELETE, which repair never does. bot_repos_cdc_*
+	// fire on any bot_repos write, but bot rows only ever hold canonical
+	// timestamps (they postdate the legacy encodings), so repair has nothing
+	// to rewrite there; a stray event would only be a harmless invalidation.
+	const reviewed = "68f903a2f27ab9eb789a6e21c111f3fa7952e05bd4c12062232ada8666cb9c92"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}
