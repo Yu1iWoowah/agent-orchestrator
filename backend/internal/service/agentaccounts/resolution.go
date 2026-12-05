@@ -59,9 +59,7 @@ func (s *Service) ResolveAccount(ctx context.Context, in ports.AgentAccountResol
 	if err := accountAvailability(account); err != nil {
 		return domain.ResolvedAgentAccount{}, err
 	}
-	// A custom endpoint sends its own key, so the account's sign-in does not
-	// block the launch; the selection and binding stay as resolved.
-	if r := s.cachedReading(account.ID); !account.Device() && r != nil && r.knownUnusable() && s.now().Sub(r.at) <= freshFor && !s.usesCustomEndpoint(provider) {
+	if r := s.cachedReading(account.ID); !account.Device() && r != nil && r.knownUnusable() && s.now().Sub(r.at) <= freshFor {
 		return domain.ResolvedAgentAccount{}, ports.ErrAgentAccountSignedOut
 	}
 	return domain.ResolvedAgentAccount{AccountID: account.ID, Provider: provider, Source: source}, nil

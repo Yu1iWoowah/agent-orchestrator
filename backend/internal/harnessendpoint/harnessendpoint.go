@@ -217,16 +217,6 @@ type ProbeTarget struct {
 	SavedModel string
 }
 
-// AgentIDs lists every harness with a custom endpoint spec, sorted.
-func AgentIDs() []string {
-	ids := make([]string, 0, len(specs))
-	for id := range specs {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
-}
-
 // UnusableMessage is the display-safe reason a saved endpoint cannot be used.
 // Launches of the harness stop until the user replaces or removes it.
 const UnusableMessage = "The saved custom endpoint can't be used. Edit it with a new API key, or remove it."
@@ -486,12 +476,6 @@ func (s *Store) Delete(agentID string) error {
 		return fmt.Errorf("delete %s endpoint: %w", agentID, err)
 	}
 	return nil
-}
-
-// Configured reports whether agentID has a usable stored endpoint.
-func (s *Store) Configured(agentID string) (bool, error) {
-	_, found, err := s.Load(agentID)
-	return found, err
 }
 
 // Env returns the variables a session of agentID should receive for its
