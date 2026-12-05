@@ -116,7 +116,8 @@ func (s *Service) startLogin(ctx context.Context, p domain.AgentAccountProvider,
 	s.mu.Lock()
 	terminals := s.terminals
 	s.mu.Unlock()
-	if provider == nil || terminals == nil {
+	// A device-only provider (such as Agy) has only the computer's own login.
+	if provider == nil || terminals == nil || !p.MultiAccount() {
 		return LoginStart{}, ports.ErrAgentAccountProviderMismatch
 	}
 	j, e := s.journal()

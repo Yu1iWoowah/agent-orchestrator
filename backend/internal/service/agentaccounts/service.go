@@ -279,7 +279,11 @@ func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error)
 		r := s.readings[account.ID]
 		lastOrg := s.lastOrg[account.ID]
 		s.mu.Unlock()
-		view := AccountView{Account: account, Default: def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
+		// A device-only provider (such as Agy) only appears once its CLI is installed.
+		if !account.Provider.MultiAccount() && r != nil && r.identityProblem == domain.AgentAccountProblemCLIMissing {
+			continue
+		}
+		view := AccountView{Account: account, Default: account.Provider.MultiAccount() && def == account.ID, OrgID: lastOrg.id, OrgName: lastOrg.name}
 		if r != nil && account.DisabledAt == nil {
 			view.SignedIn, view.IdentityErr, view.Limits, view.LimitsErr = r.identity.SignedIn, r.identityErr, r.limits, r.limitsErr
 			view.IdentityProblem, view.LimitsProblem = r.identityProblem, r.limitsProblem
@@ -354,7 +358,12 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	s.readSeq++
 	r := &reading{at: s.now(), seq: s.readSeq}
 	s.mu.Unlock()
-	var identity domain.AgentAccountIdentityCheck
+	var (
+		identity   domain.AgentAccountIdentityCheck
+		combined   bool
+		probeLimit *domain.AgentAccountLimits
+		probeErr   error
+	)
 	release, err := s.acquireProfileRead(ctx, account.ID)
 	if err == nil {
 		defer release()
@@ -370,7 +379,13 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		err = s.prepare(provider, account.Home, account.ProfileKind)
 	}
 	if err == nil {
-		identity, err = provider.Identity(ctx, account.Home)
+		if reader, ok := provider.(ports.AgentAccountCombinedReader); ok {
+			probe := reader.ReadAccount(ctx, account.Home)
+			identity, err = probe.Identity, probe.IdentityErr
+			probeLimit, probeErr, combined = probe.Limits, probe.LimitsErr, true
+		} else {
+			identity, err = provider.Identity(ctx, account.Home)
+		}
 	}
 	if err == nil && identity.LoggedIn {
 		err = s.checkCredentialStore(account.Provider, account.Home)
@@ -433,7 +448,21 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		r.identityProblem = domain.AgentAccountProblemOtherOrg
 		r.identityErr = "account_organization_mismatch"
 	default:
-		if limits, limitsErr := provider.Limits(ctx, account.Home); limitsErr != nil {
+		var (
+			limits    domain.AgentAccountLimits
+			limitsErr error
+		)
+		if combined {
+			limitsErr = probeErr
+			if limitsErr == nil && probeLimit != nil {
+				limits = *probeLimit
+			} else if limitsErr == nil {
+				limitsErr = errors.New("account limits are unavailable")
+			}
+		} else {
+			limits, limitsErr = provider.Limits(ctx, account.Home)
+		}
+		if limitsErr != nil {
 			r.limitsErr = safeAccountProviderError(limitsErr).Error()
 			r.limitsProblem = problemKind(limitsErr)
 			s.mu.Lock()
@@ -704,6 +733,9 @@ func (s *Service) SetDefault(ctx context.Context, accountID string) error {
 	account, err := s.find(ctx, accountID)
 	if err != nil {
 		return err
+	}
+	if !account.Provider.MultiAccount() {
+		return ports.ErrAgentAccountProviderMismatch
 	}
 	if err := accountAvailability(account); err != nil {
 		return err
@@ -1088,7 +1120,8 @@ func (s *Service) SessionAccount(ctx context.Context, id domain.SessionID, p dom
 func (s *Service) SessionAccounts(ctx context.Context, id domain.SessionID) (map[domain.AgentAccountProvider]string, error) {
 	out := map[domain.AgentAccountProvider]string{}
 	for _, p := range domain.AgentAccountProviders {
-		if s.providers[p] == nil {
+		// A device-only provider has no session binding to read or make.
+		if s.providers[p] == nil || !p.MultiAccount() {
 			continue
 		}
 		account, _, err := s.SessionAccount(ctx, id, p)
@@ -1177,7 +1210,8 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, override d
 	}
 	for _, p := range domain.AgentAccountProviders {
 		provider := s.providers[p]
-		if provider == nil {
+		// A device-only provider's CLI runs on the computer's own login.
+		if provider == nil || !p.MultiAccount() {
 			continue
 		}
 		account := override

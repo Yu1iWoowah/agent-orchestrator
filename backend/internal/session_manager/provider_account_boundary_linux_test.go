@@ -84,6 +84,9 @@ func TestAccountValidationOnlyBlocksItsProvider(t *testing.T) {
 						domain.AgentAccountProviderCodex:  {AgentAccountProviderCLI: &agentaccount.Codex{}},
 					}
 					for _, p := range domain.AgentAccountProviders {
+						if !p.MultiAccount() {
+							continue
+						}
 						home := filepath.Join(root, string(p), "saved")
 						if err := providers[p].Prepare(home); err != nil {
 							t.Fatal(err)
