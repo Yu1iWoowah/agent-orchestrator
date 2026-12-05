@@ -919,7 +919,8 @@ func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, account
 	if r == nil {
 		return domain.AgentAccount{}, ports.ErrAgentAccountStorageUnavailable
 	}
-	if r.identityErr != "" && !r.mismatch {
+	// A login waiting on its token's renewal launches: the CLI renews it.
+	if r.identityErr != "" && !r.mismatch && !r.renewalPending {
 		for _, category := range []error{ports.ErrAgentAccountCredentialStoreUnsupported, ports.ErrAgentAccountStorageUnsafe, ports.ErrAgentAccountStorageUnsupported} {
 			if r.identityErr == category.Error() {
 				return domain.AgentAccount{}, category
