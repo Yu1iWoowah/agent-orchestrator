@@ -95,9 +95,21 @@ const (
 	AgentAccountProfileContained AgentAccountProfileKind = "contained-v1"
 )
 
-// AgentAccount is one subscription login AO can launch a provider's CLI with.
-// Home is the CLI config folder (CLAUDE_CONFIG_DIR or CODEX_HOME); it is empty
-// for the device account, whose folder is the CLI's own default.
+// AgentAccountKind says how an account signs its CLI in.
+type AgentAccountKind string
+
+// Account kinds. A subscription account is the CLI's own sign-in. An API key
+// account launches the CLI with a saved key, billed per token: it has no usage
+// limits to read or move a session at.
+const (
+	AgentAccountKindSubscription AgentAccountKind = "subscription"
+	AgentAccountKindAPIKey       AgentAccountKind = "api_key"
+)
+
+// AgentAccount is one login AO can launch a provider's CLI with. Home is the
+// CLI config folder (CLAUDE_CONFIG_DIR or CODEX_HOME); it is empty for the
+// device account, whose folder is the CLI's own default. KeyHint (the key's
+// last four characters) is set only on an API key account.
 type AgentAccount struct {
 	ID          string
 	Provider    AgentAccountProvider
@@ -105,6 +117,8 @@ type AgentAccount struct {
 	Email       string
 	Plan        string
 	CreatedAt   time.Time
+	Kind        AgentAccountKind
+	KeyHint     string
 	ProfileKind AgentAccountProfileKind
 	// Label is the name the user gave the account; the app falls back to its
 	// email, then to "This computer".
@@ -119,6 +133,9 @@ type AgentAccount struct {
 
 // Device reports the "This computer" account.
 func (a AgentAccount) Device() bool { return strings.TrimSpace(a.Home) == "" && a.RetiredAt == nil }
+
+// APIKey reports an account that launches its CLI with a saved API key.
+func (a AgentAccount) APIKey() bool { return a.Kind == AgentAccountKindAPIKey }
 
 // AgentAccountProblemKind says why an account's identity or limits could not
 // be read, so the app can say it plainly instead of showing the CLI's error.

@@ -41,6 +41,15 @@ func (m *memStore) SetDeviceAgentAccountIdentity(_ context.Context, id, name, co
 	m.devices[id] = domain.AgentAccountLabel{Name: name, Color: color}
 	return nil
 }
+func (m *memStore) UpdateAgentAccountKeyHint(_ context.Context, id, hint string) error {
+	for i := range m.accounts {
+		if m.accounts[i].ID == id {
+			m.accounts[i].KeyHint = hint
+			return nil
+		}
+	}
+	return ports.ErrAgentAccountUnknown
+}
 func (m *memStore) UpdateAgentAccountIdentity(_ context.Context, id, name, color string) error {
 	for i := range m.accounts {
 		if m.accounts[i].ID == id {

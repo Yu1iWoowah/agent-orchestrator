@@ -808,6 +808,23 @@ func (q *Queries) UpdateAgentAccountIdentity(ctx context.Context, arg UpdateAgen
 	return result.RowsAffected()
 }
 
+const updateAgentAccountKeyHint = `-- name: UpdateAgentAccountKeyHint :execrows
+UPDATE agent_accounts SET key_hint = ? WHERE id = ?
+`
+
+type UpdateAgentAccountKeyHintParams struct {
+	KeyHint string
+	ID      string
+}
+
+func (q *Queries) UpdateAgentAccountKeyHint(ctx context.Context, arg UpdateAgentAccountKeyHintParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateAgentAccountKeyHint, arg.KeyHint, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const updateAgentAccountOperation = `-- name: UpdateAgentAccountOperation :exec
 UPDATE agent_account_operations SET phase=?,outcome=?,reason_code=?,result_account_id=?,updated_at=? WHERE id=?
 `
@@ -834,8 +851,8 @@ func (q *Queries) UpdateAgentAccountOperation(ctx context.Context, arg UpdateAge
 }
 
 const upsertAgentAccountLogin = `-- name: UpsertAgentAccountLogin :exec
-INSERT INTO agent_accounts(id,provider,home,email,plan,created_at,profile_kind,disabled_at,lifecycle_operation_id)
-VALUES(?,?,?,?,?,?,?,?,?)
+INSERT INTO agent_accounts(id,provider,home,email,plan,created_at,profile_kind,disabled_at,lifecycle_operation_id,kind,key_hint,label,color)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET email=excluded.email,plan=excluded.plan,disabled_at=excluded.disabled_at,lifecycle_operation_id=excluded.lifecycle_operation_id
 WHERE agent_accounts.retired_at IS NULL
 `
@@ -850,6 +867,10 @@ type UpsertAgentAccountLoginParams struct {
 	ProfileKind          string
 	DisabledAt           sql.NullTime
 	LifecycleOperationID string
+	Kind                 string
+	KeyHint              string
+	Label                string
+	Color                sql.NullString
 }
 
 func (q *Queries) UpsertAgentAccountLogin(ctx context.Context, arg UpsertAgentAccountLoginParams) error {
@@ -863,6 +884,10 @@ func (q *Queries) UpsertAgentAccountLogin(ctx context.Context, arg UpsertAgentAc
 		arg.ProfileKind,
 		arg.DisabledAt,
 		arg.LifecycleOperationID,
+		arg.Kind,
+		arg.KeyHint,
+		arg.Label,
+		arg.Color,
 	)
 	return err
 }

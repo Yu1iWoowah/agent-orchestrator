@@ -67,6 +67,13 @@ var (
 	ErrAgentAccountColorTaken         = errors.New("another account of the provider already uses that color")
 )
 
+// API key account errors the API maps to client responses.
+var (
+	ErrAgentAccountKeyRejected  = errors.New("the provider rejected the key or token")
+	ErrAgentAccountKeyUnchecked = errors.New("the provider could not be reached to check the API key")
+	ErrAgentAccountKindMismatch = errors.New("the account's kind does not support this")
+)
+
 // ErrAgentAccountRenewalPending skips a check of a stored login whose access
 // token expired and is renewed by the agent's next run. The login is still
 // signed in; asking the CLI would try the renewal itself.
@@ -120,6 +127,9 @@ type AgentAccountStore interface {
 	// UpdateAgentAccountIdentity sets the account's name (its label) and color
 	// (empty color clears it); ErrAgentAccountUnknown when no account has the id.
 	UpdateAgentAccountIdentity(ctx context.Context, id, name, color string) error
+	// UpdateAgentAccountKeyHint saves an API key account's new key hint;
+	// ErrAgentAccountUnknown when no account has the id.
+	UpdateAgentAccountKeyHint(ctx context.Context, id, hint string) error
 	// ListDeviceAgentAccountIdentities returns the saved name and color of each
 	// "This computer" account, which has no saved account row, by account id.
 	ListDeviceAgentAccountIdentities(ctx context.Context) (map[string]domain.AgentAccountLabel, error)

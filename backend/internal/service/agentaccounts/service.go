@@ -90,6 +90,9 @@ type Service struct {
 	// once: every account lookup needs them, and only saveIdentity changes them.
 	deviceLabelsMu sync.Mutex
 	deviceLabels   map[string]domain.AgentAccountLabel
+
+	// keyCheck asks the provider whether it accepts an API key before it is saved.
+	keyCheck KeyCheck
 }
 
 // reading is the last identity and limits read for one account.
@@ -359,6 +362,9 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 	provider := s.providers[account.Provider]
 	if provider == nil {
 		return nil
+	}
+	if account.APIKey() {
+		return s.readAPIKeyAccount(ctx, account)
 	}
 	caller := ctx
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
@@ -635,6 +641,10 @@ func (s *Service) DefaultSignIn(ctx context.Context, harness domain.AgentHarness
 	if r := s.cachedReading(id); r != nil {
 		identity = r.identity
 	}
+	// An API key account that has its key is ready, though not a subscription.
+	if account.APIKey() {
+		identity.SignedIn = identity.LoggedIn
+	}
 	if account.Email != "" {
 		identity.Email = account.Email
 	}
@@ -651,7 +661,7 @@ func (s *Service) DefaultLaunchEnv(ctx context.Context, harness domain.AgentHarn
 	if err != nil {
 		return nil, err
 	}
-	return s.providers[p].LaunchEnv(account.Home), nil
+	return s.accountLaunchEnv(s.providers[p], account)
 }
 
 // SetDefaultChanged late-binds what must hear that the account new sessions of
@@ -917,13 +927,15 @@ func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, account
 		}
 		return domain.AgentAccount{}, ports.ErrAgentAccountStorageUnavailable
 	}
-	if !r.identity.SignedIn && (!account.Device() || !r.identity.LoggedIn) {
+	// The computer's own login and an API key account launch while logged in,
+	// though neither is a subscription sign-in.
+	if !r.identity.SignedIn && ((!account.Device() && !account.APIKey()) || !r.identity.LoggedIn) {
 		return domain.AgentAccount{}, ports.ErrAgentAccountSignedOut
 	}
 	if err := s.checkLaunchCredentialStore(ctx, account); err != nil {
 		return domain.AgentAccount{}, err
 	}
-	if current := s.cachedReading(account.ID); current != nil && !current.identity.SignedIn && (!account.Device() || !current.identity.LoggedIn) {
+	if current := s.cachedReading(account.ID); current != nil && !current.identity.SignedIn && ((!account.Device() && !account.APIKey()) || !current.identity.LoggedIn) {
 		return domain.AgentAccount{}, ports.ErrAgentAccountSignedOut
 	}
 	if err := s.prepare(s.providers[p], account.Home, account.ProfileKind); err != nil {
@@ -1045,6 +1057,11 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	if err != nil {
 		return "", err
 	}
+	// An API key account bills per token: no limit moves a session off it.
+	if current.APIKey() {
+		s.log.Info("account handoff: session is on an API key account", "session", id)
+		return "", nil
+	}
 	accounts, err := s.accounts(ctx)
 	if err != nil {
 		return "", err
@@ -1052,7 +1069,7 @@ func (s *Service) HandoffTarget(ctx context.Context, id domain.SessionID, harnes
 	headroom := make([]float64, len(accounts))
 	var wg sync.WaitGroup
 	for i, account := range accounts {
-		if account.Provider != p || account.ID == current.ID || account.Device() || accountAvailability(account) != nil {
+		if account.Provider != p || account.ID == current.ID || account.Device() || account.APIKey() || accountAvailability(account) != nil {
 			continue
 		}
 		wg.Go(func() {
@@ -1322,6 +1339,16 @@ func (s *Service) launchEnv(ctx context.Context, id domain.SessionID, override d
 			validationError(p, account.ID, s.checkLaunchCredentialStore(ctx, account))
 		} else {
 			validationError(p, account.ID, s.checkCredentialStore(account.Provider, account.Home))
+		}
+		if account.APIKey() {
+			accountEnv, err := s.accountLaunchEnv(provider, account)
+			if err != nil {
+				validationError(p, account.ID, err)
+				continue
+			}
+			for key, value := range accountEnv {
+				env[key] = value
+			}
 		}
 	}
 	return env, errors.Join(errs...)

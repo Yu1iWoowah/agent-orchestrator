@@ -24,7 +24,7 @@ func (s *Store) ListAgentAccounts(ctx context.Context) ([]domain.AgentAccount, e
 	for _, row := range rows {
 		out = append(out, domain.AgentAccount{
 			ID: row.ID, Provider: domain.AgentAccountProvider(row.Provider), Home: row.Home,
-			Email: row.Email, Plan: row.Plan, CreatedAt: row.CreatedAt, ProfileKind: domain.AgentAccountProfileKind(row.ProfileKind),
+			Email: row.Email, Plan: row.Plan, CreatedAt: row.CreatedAt, Kind: domain.AgentAccountKind(row.Kind), KeyHint: row.KeyHint, ProfileKind: domain.AgentAccountProfileKind(row.ProfileKind),
 			Label: row.Label, Color: row.Color.String, LifecycleOperationID: row.LifecycleOperationID, DisabledAt: nullTimeToTimePtr(row.DisabledAt), RetiredAt: nullTimeToTimePtr(row.RetiredAt),
 		})
 	}
@@ -58,6 +58,20 @@ func (s *Store) UpdateAgentAccountIdentity(ctx context.Context, id, name, color 
 	n, err := s.qw.UpdateAgentAccountIdentity(ctx, gen.UpdateAgentAccountIdentityParams{Label: name, Color: nullColor(color), ID: id})
 	if err != nil {
 		return fmt.Errorf("update agent account %s identity: %w", id, err)
+	}
+	if n == 0 {
+		return ports.ErrAgentAccountUnknown
+	}
+	return nil
+}
+
+// UpdateAgentAccountKeyHint saves an API key account's new key hint.
+func (s *Store) UpdateAgentAccountKeyHint(ctx context.Context, id, hint string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	n, err := s.qw.UpdateAgentAccountKeyHint(ctx, gen.UpdateAgentAccountKeyHintParams{KeyHint: hint, ID: id})
+	if err != nil {
+		return fmt.Errorf("update agent account %s key hint: %w", id, err)
 	}
 	if n == 0 {
 		return ports.ErrAgentAccountUnknown

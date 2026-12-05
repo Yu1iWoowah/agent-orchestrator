@@ -7,6 +7,9 @@ SELECT * FROM agent_accounts ORDER BY provider, created_at, id;
 INSERT INTO agent_accounts (id, provider, home, email, plan, created_at, profile_kind,label,disabled_at,retired_at)
 VALUES (?, ?, ?, ?, ?, ?, ?,?,?,?);
 
+-- name: UpdateAgentAccountKeyHint :execrows
+UPDATE agent_accounts SET key_hint = ? WHERE id = ?;
+
 -- name: UpdateAgentAccountIdentity :execrows
 UPDATE agent_accounts SET label = ?, color = ? WHERE id = ?;
 
@@ -129,8 +132,8 @@ UPDATE agent_accounts SET disabled_at=?,lifecycle_operation_id=? WHERE id=?;
 UPDATE agent_accounts SET disabled_at=NULL WHERE id=? AND retired_at IS NULL;
 
 -- name: UpsertAgentAccountLogin :exec
-INSERT INTO agent_accounts(id,provider,home,email,plan,created_at,profile_kind,disabled_at,lifecycle_operation_id)
-VALUES(?,?,?,?,?,?,?,?,?)
+INSERT INTO agent_accounts(id,provider,home,email,plan,created_at,profile_kind,disabled_at,lifecycle_operation_id,kind,key_hint,label,color)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
 ON CONFLICT(id) DO UPDATE SET email=excluded.email,plan=excluded.plan,disabled_at=excluded.disabled_at,lifecycle_operation_id=excluded.lifecycle_operation_id
 WHERE agent_accounts.retired_at IS NULL;
 
