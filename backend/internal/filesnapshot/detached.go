@@ -21,16 +21,6 @@ type DetachedStores func(workspace string) (gitDir string, ok bool)
 
 var detachedStores atomic.Pointer[DetachedStores]
 
-// SetDetachedStores routes plain folders' snapshots to the stores f names.
-// Nil turns it off: a plain folder is then not a repository.
-func SetDetachedStores(f DetachedStores) {
-	if f == nil {
-		detachedStores.Store(nil)
-		return
-	}
-	detachedStores.Store(&f)
-}
-
 // detachedExcludes are left out of a plain folder's snapshots, as a git
 // project ignores them: dependency folders, large and reinstallable.
 const detachedExcludes = "node_modules/\n.venv/\n"
@@ -115,20 +105,6 @@ func earlierSnapshot(ctx context.Context, workspace, ref string) (context.Contex
 		return ctx, "", false
 	}
 	return stored, store, true
-}
-
-// InDetachedStore reports whether workspace's store holds the snapshot under
-// ref: one taken while the folder had no repository of its own.
-func InDetachedStore(ctx context.Context, workspace, ref string) bool {
-	if store, ok := activeStore(workspace); ok {
-		if !storeReady(store) {
-			return false
-		}
-		_, err := git(ctx, filepath.Clean(workspace), nil, nil, "rev-parse", "--verify", "--quiet", ref+"^{commit}")
-		return err == nil
-	}
-	_, _, ok := earlierSnapshot(ctx, workspace, ref)
-	return ok
 }
 
 // storeLocks holds one lock per store, so making one store never waits on

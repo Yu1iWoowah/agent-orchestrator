@@ -505,15 +505,6 @@ func (s ConversationThreadState) AppliesTo(harness AgentHarness, providerConvers
 		s.ProviderConversationID == providerConversationID
 }
 
-// ThreadStateFor is the conversation's thread state if it describes the given
-// provider thread, and nil otherwise.
-func (r ConversationRecord) ThreadStateFor(harness AgentHarness, providerConversationID string) *ConversationThreadState {
-	if r.ThreadState == nil || !r.ThreadState.AppliesTo(harness, providerConversationID) {
-		return nil
-	}
-	return r.ThreadState
-}
-
 // ConversationMCPServer is one tool server's startup state.
 type ConversationMCPServer struct {
 	Name   string `json:"name"`

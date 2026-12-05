@@ -9,7 +9,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionguard"
 )
 
@@ -79,34 +78,6 @@ func (m *Manager) forgetSerializedInput(id domain.SessionID) {
 	m.agentOpMu.Lock()
 	defer m.agentOpMu.Unlock()
 	delete(m.serializedInput, id)
-}
-
-// ValidateSessionMessageInput runs while the shared input lease excludes native
-// keystrokes and runtime replacement for an opted-in harness.
-func (m *Manager) ValidateSessionMessageInput(ctx context.Context, rec domain.SessionRecord, message string) error {
-	if m.agents == nil || domain.NormalizeSessionMode(rec.Mode) != domain.SessionModeTUI {
-		return nil
-	}
-	agent, found := m.agents.Agent(rec.Harness)
-	if !found {
-		return nil
-	}
-	guard, guarded := agent.(ports.TerminalMessageInputGuard)
-	if !guarded {
-		return nil
-	}
-	if !m.enableSerializedInput(rec.ID) {
-		return ports.ErrTerminalMessageNotReady
-	}
-	reader, available := m.runtime.(ports.StyledTerminalOutputReader)
-	if !available {
-		return errors.New("current rendered terminal is unavailable")
-	}
-	output, err := reader.GetStyledOutput(ctx, ports.RuntimeHandle{ID: rec.Metadata.RuntimeHandleID}, 32)
-	if err != nil {
-		return err
-	}
-	return guard.ValidateTerminalMessage(output, message)
 }
 
 func (m *Manager) releaseSessionInput(id domain.SessionID) {

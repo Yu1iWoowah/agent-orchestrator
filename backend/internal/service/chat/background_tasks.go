@@ -5,10 +5,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
-	"sync"
 	"time"
-
-	"golang.org/x/sync/errgroup"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/backgroundtasks"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -550,50 +547,4 @@ func (c *Controller) laterRunSharesLog(task ports.ChatBackgroundTask) bool {
 	}
 	c.backgroundMu.Unlock()
 	return backgroundtasks.SharesLog(task.Command, later, c.workspacePath)
-}
-
-// ListBackgroundTasks inspects only already attached controllers. Sessions
-// omitted from this batch have no reading; clients must not invent a zero.
-func (s *Service) ListBackgroundTasks(ctx context.Context, projectID domain.ProjectID) ([]BackgroundTaskSnapshot, error) {
-	s.mu.RLock()
-	ids := make([]domain.SessionID, 0, len(s.controllers))
-	for id := range s.controllers {
-		ids = append(ids, id)
-	}
-	s.mu.RUnlock()
-	out := make([]BackgroundTaskSnapshot, 0, len(ids))
-	var mu sync.Mutex
-	group, readCtx := errgroup.WithContext(ctx)
-	group.SetLimit(4)
-	for _, id := range ids {
-		group.Go(func() error {
-			if projectID != "" {
-				rec, found, err := s.sessions.GetSession(readCtx, id)
-				if err != nil {
-					// Without a verified project association, omit only this session.
-					return nil //nolint:nilerr // One failed session lookup must not cancel unrelated reads.
-				}
-				if !found || rec.ProjectID != projectID {
-					return nil
-				}
-			}
-			reading, err := s.BackgroundTasks(readCtx, id)
-			if err != nil {
-				// One unavailable provider must not hide other sessions' tasks.
-				reading = BackgroundTaskSnapshot{SessionID: id, Availability: "unavailable", Tasks: []ports.ChatBackgroundTask{}}
-			}
-			mu.Lock()
-			out = append(out, reading)
-			mu.Unlock()
-			return nil
-		})
-	}
-	if err := group.Wait(); err != nil {
-		return nil, err
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].SessionID < out[j].SessionID })
-	return out, nil
 }

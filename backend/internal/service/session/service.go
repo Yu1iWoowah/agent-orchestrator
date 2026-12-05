@@ -332,17 +332,6 @@ type Service struct {
 	githubRepos ports.GitHubRepositoryResolver
 }
 
-// renewTaskPreparation extends a hidden preparation's expiry when its files
-// are read or staged, which only the page holding it does.
-func (s *Service) renewTaskPreparation(rec domain.SessionRecord) {
-	if !rec.IsTaskPreparation {
-		return
-	}
-	if renewer, ok := s.manager.(taskPreparationRenewer); ok {
-		renewer.RenewTaskPreparation(domain.TaskPreparationToken(rec.ID))
-	}
-}
-
 // SetGitHubRepositoryResolver late-binds the resolver ClaimPR uses to follow
 // a github.com origin's rename or transfer.
 func (s *Service) SetGitHubRepositoryResolver(r ports.GitHubRepositoryResolver) {
@@ -2115,21 +2104,6 @@ func (s *Service) GetRecord(ctx context.Context, id domain.SessionID) (domain.Se
 	if !ok || rec.IsTaskPreparation {
 		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
 	}
-	return rec, nil
-}
-
-// GetAttachmentRecord returns the stored row for a session or held task
-// preparation whose staged attachments may be previewed, renewing a
-// preparation's expiry so reading its staged files counts as use.
-func (s *Service) GetAttachmentRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error) {
-	rec, ok, err := s.store.GetSession(ctx, id)
-	if err != nil {
-		return domain.SessionRecord{}, errors.Errorf("get %s: %w", id, err)
-	}
-	if !ok {
-		return domain.SessionRecord{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
-	}
-	s.renewTaskPreparation(rec)
 	return rec, nil
 }
 

@@ -7782,14 +7782,6 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	return buildSystemPromptText(cfg), nil
 }
 
-// SetDevicesOffered supplies whether new sessions are told about `ao device`.
-// Sessions already running keep the prompt they started with.
-func (m *Manager) SetDevicesOffered(offered func() bool) {
-	m.devicesMu.Lock()
-	defer m.devicesMu.Unlock()
-	m.devicesOffered = offered
-}
-
 func (m *Manager) devicesAreOffered() bool {
 	m.devicesMu.Lock()
 	offered := m.devicesOffered

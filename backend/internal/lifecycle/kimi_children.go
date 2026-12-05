@@ -7,16 +7,6 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
-// A StopFailure attributed to an open child may really be the parent's: a
-// child that is cancelled or times out reports neither SubagentStop nor
-// StopFailure, so its count never drops. The rendered screen settles which
-// agent failed, so the activity observer rereads it during this window instead
-// of waiting for the session to go stale. The settle delay lets Kimi redraw.
-const (
-	kimiChildFailureRecheckSettle = 5 * time.Second
-	kimiChildFailureRecheckWindow = 2 * time.Minute
-)
-
 // kimiChildState is one Kimi session's open child agents, scoped to the
 // runtime launch (or Chat controller) that counted them.
 type kimiChildState struct {
@@ -111,24 +101,4 @@ func (m *Manager) storeKimiChildLocked(id domain.SessionID, st kimiChildState) {
 		return
 	}
 	m.kimiChildren[id] = st
-}
-
-// TerminalActivityRecheckDue reports whether the activity observer should read
-// a session's screen now even though its activity is not yet stale: a Kimi
-// StopFailure was attributed to a child, and the screen can tell whether the
-// parent is still working or its own turn failed.
-//
-// The window bounds only the early reads. The failure itself is kept until a
-// new turn, an owner change, the parent's own failure, termination, or the
-// screen read that proves the parent idle, so a later ordinary stale read
-// still closes the failed turn.
-func (m *Manager) TerminalActivityRecheckDue(id domain.SessionID, now time.Time) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	st, ok := m.kimiChildren[id]
-	if !ok || st.childFailureAt.IsZero() {
-		return false
-	}
-	since := now.Sub(st.childFailureAt)
-	return since >= kimiChildFailureRecheckSettle && since <= kimiChildFailureRecheckWindow
 }

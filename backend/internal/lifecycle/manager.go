@@ -353,14 +353,6 @@ func (m *Manager) SetCompletionTerminator(terminator sessionTerminator) {
 	m.completionTerminator = terminator
 }
 
-// SetReviewThreadReader wires the provider read that re-checks review threads
-// right before review feedback is relayed.
-func (m *Manager) SetReviewThreadReader(reader reviewThreadReader) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.reviewThreads = reader
-}
-
 // SetUsageFinalizer wires termination and relaunches to usage collection.
 // Telemetry failures never block the lifecycle transition.
 func (m *Manager) SetUsageFinalizer(finalizer sessionUsageFinalizer) {

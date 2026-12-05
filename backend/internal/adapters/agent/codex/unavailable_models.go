@@ -266,14 +266,6 @@ var (
 	defaultUnavailable   = NewUnavailableModels("")
 )
 
-// ConfigureUnavailableModels points the process-wide store at path. The
-// daemon calls it once at startup with a file under its state directory.
-func ConfigureUnavailableModels(path string) {
-	defaultUnavailableMu.Lock()
-	defaultUnavailable = NewUnavailableModels(path)
-	defaultUnavailableMu.Unlock()
-}
-
 // DefaultUnavailableModels returns the process-wide store.
 func DefaultUnavailableModels() *UnavailableModels {
 	defaultUnavailableMu.RLock()

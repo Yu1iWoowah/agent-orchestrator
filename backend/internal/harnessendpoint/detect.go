@@ -43,59 +43,6 @@ var ProbeClient = &http.Client{
 	},
 }
 
-// Detection is what asking an endpoint's model listing on save found.
-type Detection struct {
-	// Style is the auth style the endpoint accepted, or the harness default
-	// when the endpoint could not tell.
-	Style AuthStyle
-	// Models are the model IDs the endpoint listed, in its order. Empty when
-	// the endpoint does not list models.
-	Models []string
-}
-
-// Detect asks agentID's model listing on the endpoint with each auth style the
-// harness supports, the default first. A 2xx answer picks that style and
-// returns the models it lists; 401 or 403 tries the next style. A 403 means
-// the endpoint recognized the key but keeps its listing from it, so when no
-// style is accepted the first style answered 403 is kept, with no models: the
-// key may still run requests. Any other answer, or no answer, means the
-// endpoint cannot tell (it may not serve the path), so the default style is
-// kept with no models. Only when every style answers 401 does it fail with
-// ErrKeyRejected. baseURL must already be validated: the key goes to it.
-func Detect(ctx context.Context, client *http.Client, agentID, baseURL, key string) (Detection, error) {
-	spec, ok := specs[agentID]
-	if !ok {
-		return Detection{}, ErrUnsupported
-	}
-	fallback := Detection{Style: spec.DefaultAuthStyle}
-	if spec.ModelsPath == "" || !secureEndpoint(baseURL) {
-		return fallback, nil
-	}
-	var forbidden AuthStyle
-	for _, style := range spec.probeOrder() {
-		models, err := listModels(ctx, client, spec, baseURL, style, key)
-		switch {
-		case err == nil:
-			return Detection{Style: style, Models: models}, nil
-		case errors.Is(err, ErrKeyRejected):
-			continue
-		case errors.Is(err, ErrListingForbidden):
-			if forbidden == "" {
-				forbidden = style
-			}
-			continue
-		case ctx.Err() != nil:
-			return Detection{}, ctx.Err()
-		default:
-			return fallback, nil
-		}
-	}
-	if forbidden != "" {
-		return Detection{Style: forbidden}, nil
-	}
-	return Detection{}, ErrKeyRejected
-}
-
 // ListModels returns the model IDs agentID's endpoint lists for a key sent in
 // style, in the endpoint's order. It fails with ErrKeyRejected on 401,
 // ErrListingForbidden on 403, and ErrNoModelListing when the endpoint or spec
@@ -115,17 +62,6 @@ func ListModels(ctx context.Context, client *http.Client, agentID, baseURL strin
 		style = spec.DefaultAuthStyle
 	}
 	return listModels(ctx, client, spec, baseURL, style, key)
-}
-
-// probeOrder is the default style, then the rest in stable order.
-func (s Spec) probeOrder() []AuthStyle {
-	out := []AuthStyle{s.DefaultAuthStyle}
-	for _, style := range s.AuthStyles() {
-		if style != s.DefaultAuthStyle {
-			out = append(out, style)
-		}
-	}
-	return out
 }
 
 func listModels(ctx context.Context, client *http.Client, spec Spec, baseURL string, style AuthStyle, key string) ([]string, error) {
