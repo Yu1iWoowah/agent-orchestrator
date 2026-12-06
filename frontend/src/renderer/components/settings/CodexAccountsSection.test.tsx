@@ -603,7 +603,7 @@ it("keeps the saved account rows visible in the Harness card", async () => {
 	const { container } = renderSection();
 	await screen.findByText("active@example.com");
 	const provider = container.querySelector('[data-agent-provider="codex"]') as HTMLElement;
-	expect(within(provider).getByRole("heading", { name: "Subscriptions" })).toBeInTheDocument();
+	expect(within(provider).getByRole("heading", { name: "Accounts" })).toBeInTheDocument();
 	expect(within(provider).getByText("other@example.com")).toBeInTheDocument();
 	expect(within(provider).getByRole("button", { name: "Add account" })).toBeEnabled();
 });

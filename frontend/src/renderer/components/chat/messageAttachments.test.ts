@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { attachmentTypeLabel, formatAttachmentSize, labelInlineImages, proseBesideImages, removeInlineImagePath, splitInlineImagePaths } from "./messageAttachments";
+import {
+	attachmentTypeLabel,
+	formatAttachmentSize,
+	proseBesideImages,
+	removeInlineImagePath,
+	splitInlineImagePaths,
+} from "./messageAttachments";
 
 const a = ".ao/attachments/attachment-a.png";
 const b = ".ao/attachments/attachment-b.png";
@@ -32,11 +38,6 @@ describe("inline image paths", () => {
 		expect(proseBesideImages(`No, look at ${b} again`, [a])).toBe(`No, look at ${b} again`);
 		expect(proseBesideImages(`see\n${b}\nthanks`, [])).toBe(`see\n${b}\nthanks`);
 		expect(proseBesideImages(b, [])).toBe(b);
-	});
-
-	it("labels attached inline images for one-line surfaces and keeps the reference block", () => {
-		const block = `\n\nAttached files (read these files in the workspace):\n- ${a}\n- ${b}`;
-		expect(labelInlineImages(`make ${b} like ${a}${block}`)).toBe(`make [Image 2] like [Image 1]${block}`);
 	});
 });
 

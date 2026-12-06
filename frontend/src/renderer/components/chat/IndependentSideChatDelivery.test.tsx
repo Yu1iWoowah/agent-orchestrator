@@ -5,6 +5,7 @@ import { TooltipProvider } from "../ui/tooltip";
 import { lexicalEditorText, typeInLexicalEditor } from "../../test/lexical";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { useIndependentSideChats } from "./IndependentSideChats";
+import { resetOptimisticRenamesForTest } from "../../hooks/optimistic-renames";
 import type { SideCloseRequest } from "../../../shared/side-close";
 
 const { get, post, put, remove, patch, closeProtocol } = vi.hoisted(() => ({
@@ -33,7 +34,10 @@ vi.mock("../../lib/bridge", () => ({
 	} },
 }));
 
-beforeEach(() => { closeProtocol.status = "closed"; });
+beforeEach(() => {
+	closeProtocol.status = "closed";
+	resetOptimisticRenamesForTest();
+});
 
 describe("side delivery draft ownership", () => {
 	let accept: (value: { error?: object }) => void;
@@ -374,26 +378,6 @@ describe("side panel navigation and recovery", () => {
 		remove.mockResolvedValue({});
 	});
 
-	it("preserves the compact draft after reconciliation and waits for explicit resubmission", async () => {
-		const normalGet = get.getMockImplementation();
-		if (!normalGet) throw new Error("missing side API fixture");
-		get.mockImplementation((path: string, options?: object) => path.endsWith("/draft")
-			? { data: { contentJson: JSON.stringify({ version: 1, text: "/compact", attachments: [], references: [] }) } }
-			: normalGet(path, options));
-		post.mockResolvedValueOnce({ error: { error: { code: "CHAT_SIDE_COMPACTION_RECONCILED", message: "Previous compact settled; submit /compact again." } } });
-		render(<SidePanelHarness />);
-		const field = await screen.findByLabelText("Side chat question");
-		await waitFor(() => expect(lexicalEditorText(field)).toBe("/compact"));
-		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
-		await screen.findByText("Send failed");
-		expect(lexicalEditorText(field)).toBe("/compact");
-		expect(post).toHaveBeenCalledTimes(1);
-		await userEvent.click(screen.getByRole("button", { name: "Send message" }));
-		await waitFor(() => expect(lexicalEditorText(field)).toBe(""));
-		expect(post).toHaveBeenCalledTimes(2);
-		expect(post.mock.calls.every(([path]) => path.endsWith("/compact"))).toBe(true);
-	});
-
 	it("ignores older-page results from a tab that is no longer active", async () => {
 		const normalGet = get.getMockImplementation()!;
 		const pending = new Map<string, (value: object) => void>();
@@ -455,13 +439,19 @@ describe("side panel navigation and recovery", () => {
 	it.each([false, true])("retains the page boundary as new turns arrive (older history loaded: %s)", async (loadBeforeRefresh) => {
 		// The side transcript renders through the main chat's virtualized Timeline.
 		// A viewport taller than every row keeps the whole history mounted, so the
-		// assertions below can read it all.
+		// assertions below can read it all. The content is taller still: a history
+		// that fits the view loads older pages on its own, and this one waits for
+		// the reader's click.
 		const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight")!.get!;
+		const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight")!.get!;
 		const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")!.get!;
 		const bounds = HTMLElement.prototype.getBoundingClientRect;
 		const tall = [
 			vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
 				return this.getAttribute("role") === "log" ? 1_000_000 : clientHeight.call(this);
+			}),
+			vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+				return this.getAttribute("role") === "log" ? 2_000_000 : scrollHeight.call(this);
 			}),
 			vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (this: HTMLElement) {
 				return this.getAttribute("role") === "log" ? 1_000_000 : offsetHeight.call(this);

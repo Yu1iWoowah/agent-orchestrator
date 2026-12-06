@@ -190,6 +190,7 @@ export function FileContentPane({
 	const [editing, setEditing] = useState(false);
 	useEffect(() => onEditingChange?.(editing), [editing, onEditingChange]);
 	const [draft, setDraft] = useState("");
+	const [draftFingerprint, setDraftFingerprint] = useState("");
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState("");
 	// Warm syntax highlighting without withholding readable file contents.
@@ -261,6 +262,7 @@ export function FileContentPane({
 		setMode(restoredMode());
 		setEditing(initialEditing && source.kind !== "snapshot");
 		setDraft("");
+		setDraftFingerprint("");
 		setSaveError("");
 	}, [commitSha, hostId, initialEditing, initialMode, initialRequestKey, path, rememberDisplayMode, scope, sessionId, source, uiSessionId,displayModePath]);
 	const selectMode = (next: FileViewMode) => {
@@ -268,24 +270,28 @@ export function FileContentPane({
 		if (rememberDisplayMode && path) setFileDisplayMode(uiSessionId, displayModePath!, next, initialRequestKey);
 	};
 	useEffect(() => {
-		if (initialEditing && query.data) setDraft(query.data.content);
-	}, [initialEditing, initialRequestKey, path, query.data]);
+		if (initialEditing && query.data && !draftFingerprint) {
+			setDraft(query.data.content);
+			setDraftFingerprint(query.data.fileFingerprint ?? "");
+		}
+	}, [draftFingerprint, initialEditing, initialRequestKey, path, query.data]);
 	useEffect(() => {
 		onDirtyChange?.(hasUnsavedChanges);
 	}, [hasUnsavedChanges, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 	const saveEditing = useCallback(async () => {
 		const detail = query.data;
-		if (source.kind === "snapshot" || !path || !detail?.fileFingerprint || saving) return;
+		const expectedFileFingerprint = draftFingerprint || detail?.fileFingerprint;
+		if (source.kind === "snapshot" || !path || !expectedFileFingerprint || saving) return;
 		setSaving(true);
 		setSaveError("");
 		try {
 			if (source.kind === "artifact") {
 				const saved = source.save
-					? await source.save({ content: draft, expectedFileFingerprint: detail.fileFingerprint, path })
+					? await source.save({ content: draft, expectedFileFingerprint, path })
 					: await updateSessionArtifactFile({
 						content: draft,
-						expectedFileFingerprint: detail.fileFingerprint,
+						expectedFileFingerprint,
 						path,
 						sessionId,
 						hostId,
@@ -300,12 +306,13 @@ export function FileContentPane({
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 				setEditing(false);
 				setDraft("");
+				setDraftFingerprint("");
 				setMode(initialMode);
 				return;
 			}
 			const saved = await updateSessionWorkspaceFile({
 				content: draft,
-				expectedFileFingerprint: detail.fileFingerprint,
+				expectedFileFingerprint,
 				path,
 				sessionId,
 				hostId,
@@ -325,12 +332,21 @@ export function FileContentPane({
 			});
 			setEditing(false);
 			setDraft("");
+			setDraftFingerprint("");
 		} catch (error) {
+			const errObj = error as { code?: string; status?: number } | null;
+			const isConflict = errObj?.code === "WORKSPACE_FILE_STALE" || errObj?.code === "ARTIFACT_FILE_STALE" || errObj?.status === 409;
+			if (isConflict) {
+				const refreshed = await query.refetch({ cancelRefetch: false }).catch(() => undefined);
+				if (refreshed?.data?.fileFingerprint) {
+					setDraftFingerprint(refreshed.data.fileFingerprint);
+				}
+			}
 			setSaveError(error instanceof Error ? error.message : t("files.saveError"));
 		} finally {
 			setSaving(false);
 		}
-	}, [commitSha, draft, initialMode, path, query.data, queryClient, saving, scope, sessionId, source, hostId, t]);
+	}, [commitSha, draft, draftFingerprint, initialMode, path, query, queryClient, saving, scope, sessionId, source, hostId, t]);
 	useEffect(() => {
 		if (!active || !editing) return;
 		const onSaveShortcut = (event: KeyboardEvent) => {
@@ -448,12 +464,14 @@ export function FileContentPane({
 		setMode("file");
 		cancelFileAnnotations(annotation, (target) => target.surface !== "review" && target.path === detail.path);
 		setDraft(detail.content);
+		setDraftFingerprint(detail.fileFingerprint ?? "");
 		setSaveError("");
 		setEditing(true);
 	};
 	const cancelEditing = () => {
 		setEditing(false);
 		setDraft("");
+		setDraftFingerprint("");
 		setSaveError("");
 		if (singleView) setMode(initialMode);
 	};
@@ -660,7 +678,7 @@ export function FileContentPane({
 		<div ref={selectionPane} data-selection-toolbar-scope="" className={cn("relative min-w-0", mediaPreview && "flex h-full min-h-0 flex-col")}>
 			{toolbarNode}
 			<EditProvider createEditor={createReviewEditor}>
-			{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}
+			<div className="contents" data-artifact-find-content="" data-artifact-find-unavailable={detail.contentTruncated ? "partial" : (detail.binary && !mediaKind || mediaKind && mediaKind !== "pdf" || effectiveMode === "rendered" && canRenderSvg(path, detail)) ? "unavailable" : undefined}>{effectiveMode === "rendered" && renderedAvailable ? renderedView : fileView}</div>
 			</EditProvider>
 			{saveError ? <p className="border-t border-error/40 bg-error/10 px-3 py-2 text-xs text-error" role="alert">{saveError}</p> : null}
 			{sendBar}

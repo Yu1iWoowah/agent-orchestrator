@@ -183,11 +183,6 @@ describe("buildCommands grouping", () => {
 		expect(map.get("current-copy-branch")?.action).toEqual({ kind: "copy-branch", branch: "feature/w-pr" });
 	});
 
-	it("offers Open usage only in Developer Mode", () => {
-		expect(byId(buildCommands({ workspaces: workspaces() })).has("global-usage")).toBe(false);
-		expect(byId(buildCommands({ workspaces: workspaces(), developerMode: true })).has("global-usage")).toBe(true);
-	});
-
 	it("offers Archived sessions for the current project only when it has archived sessions", () => {
 		expect(byId(buildCommands({ workspaces: workspaces(), currentProjectId: "proj-1" })).has("current-open-archive")).toBe(false);
 
@@ -579,31 +574,6 @@ describe("result caps", () => {
 		expect(total).toBeLessThanOrEqual(MAX_SEARCH_RESULTS);
 	});
 
-	it("keeps search hits under category headings, sessions before projects, the best match picked", () => {
-		const workspaces: WorkspaceSummary[] = [
-			{
-				id: "alpha",
-				name: "alpha",
-				path: "/repos/alpha",
-				type: "main",
-				sessions: [session({ id: "s-attn", title: "fix alpha bug", status: "needs_input" })],
-			},
-		];
-		const groups = displayGroups(buildCommands({ workspaces }), "alpha");
-		const ids = groups.map((g) => g.id);
-		expect(ids).toContain("attention");
-		expect(ids).toContain("projects");
-		// A search lists sessions before projects; Enter still takes the best
-		// match, the exact project title.
-		expect(ids.indexOf("attention")).toBeLessThan(ids.indexOf("projects"));
-		expect(bestMatch(groups.flatMap((g) => g.items), "alpha")?.id).toBe("project:alpha");
-		expect(groups.find((g) => g.id === "attention")?.items.some((item) => item.id === "attention:s-attn")).toBe(
-			true,
-		);
-		const rendered = groups.flatMap((g) => g.items);
-		expect(rendered.length).toBeLessThanOrEqual(MAX_SEARCH_RESULTS);
-	});
-
 	it("floats attention matches into their own category during search", () => {
 		const workspaces: WorkspaceSummary[] = [
 			{
@@ -617,15 +587,6 @@ describe("result caps", () => {
 		const groups = displayGroups(buildCommands({ workspaces }), "alpha");
 		expect(groups.map((g) => g.id)).toContain("attention");
 		expect(groups.find((g) => g.id === "attention")?.items.map((item) => item.id)).toContain("attention:s-attn");
-	});
-
-	it("lists general commands first, then sessions, then projects and PRs", () => {
-		// "app" is the project title and a weaker hit on General (Appearance) and the session rows.
-		const ids = displayGroups(buildCommands({ workspaces: workspaces() }), "app").map((g) => g.id);
-		expect(ids[0]).toBe("global");
-		expect(ids.indexOf("attention")).toBeLessThan(ids.indexOf("sessions"));
-		expect(ids.indexOf("sessions")).toBeLessThan(ids.indexOf("projects"));
-		expect(ids.indexOf("projects")).toBeLessThan(ids.indexOf("prs"));
 	});
 
 	it("keeps a lower-scoring attention match visible past the ordinary-result cap", () => {

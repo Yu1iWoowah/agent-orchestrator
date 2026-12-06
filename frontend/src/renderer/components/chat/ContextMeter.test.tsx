@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import {  render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ContextMeter } from "./ContextMeter";
@@ -35,7 +35,8 @@ describe("ContextMeter", () => {
 		expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "18,055 / 258,400 tokens (7%)");
 		await userEvent.hover(screen.getByRole("progressbar"));
 		const tooltip = await screen.findByRole("tooltip");
-		expect(tooltip).toHaveTextContent("18.1K / 258.4K tokens (7%)");
+		expect(tooltip).toHaveTextContent("Context window7%");
+		expect(tooltip).toHaveTextContent("18.1K / 258.4K tokens");
 		expect(tooltip).not.toHaveTextContent("tokens spent in total");
 		expect(tooltip).not.toHaveTextContent("Provider-reported cost");
 	});
@@ -88,7 +89,9 @@ describe("ContextMeter", () => {
 		expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
 		const readout = screen.getByRole("img", { name: "Context 18,055 / unknown" });
 		await userEvent.hover(readout);
-		expect(await screen.findByRole("tooltip")).toHaveTextContent("Context 18.1K / unknown");
+		const card = await screen.findByRole("tooltip");
+		expect(card).toHaveTextContent("Context windowUnknown");
+		expect(card).toHaveTextContent("18.1K tokens used");
 	});
 
 	it("does not present cumulative spending as current context", () => {

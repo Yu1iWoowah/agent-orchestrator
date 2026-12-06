@@ -64,8 +64,8 @@ describe("live turn", () => {
 	});
 });
 
-// A reader who scrolled up into a running turn keeps their place when it settles
-// and its steps fold under "Worked for" all at once.
+// A reader who scrolled up into a running turn, or above it, keeps their place when
+// it settles and its steps fold under "Worked for" all at once.
 describe("settling under a reader who scrolled up", () => {
 	const secondNote: ConversationItem = { kind: "message", id: "note-2", turnId: "t", sequence: 4, revision: 0, role: "assistant", origin: "provider", text: "Now the tests.", streaming: false, createdAt: at };
 	const testRun: ConversationItem = { kind: "activity", id: "cmd-2", turnId: "t", sequence: 5, revision: 0, activityKind: "command", status: "completed", summary: "npm test", detail: { command: "npm test", exitCode: 0 }, createdAt: at };
@@ -83,18 +83,19 @@ describe("settling under a reader who scrolled up", () => {
 		restoreLayout = undefined;
 	});
 
-	/** jsdom has no layout: stack the turn's rows 100px apart ("Worked for" and the row reserved for it are 28px) under a scrollable log. */
-	function stubTurnLayout(log: HTMLElement, scrollTop: number) {
+	/**
+	 * jsdom has no layout: stack the turn's rows 100px apart ("Worked for" is 28px)
+	 * from `turnTop` down a scrollable log, as if earlier conversation filled the
+	 * space above.
+	 */
+	function stubTurnLayout(log: HTMLElement, scrollTop: number, turnTop = 20) {
 		const bounds = HTMLElement.prototype.getBoundingClientRect;
-		// The empty row reserved under the prompt is as tall as "Worked for", which
-		// takes its place as the turn settles.
-		const height = (row: Element) =>
-			row.hasAttribute("data-turn-worked") || row.hasAttribute("data-turn-worked-gap") ? 28 : 100;
+		const height = (row: Element) => (row.hasAttribute("data-turn-worked") ? 28 : 100);
 		const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
 			if (this === log) return { ...bounds.call(this), top: 0, bottom: 800, height: 800 } as DOMRect;
 			const turn = this.parentElement;
 			if (!turn?.parentElement?.hasAttribute("data-chat-turn")) return bounds.call(this);
-			let top = 20 - log.scrollTop;
+			let top = turnTop - log.scrollTop;
 			for (const row of turn.children) {
 				if (row === this) break;
 				top += height(row);
@@ -112,14 +113,14 @@ describe("settling under a reader who scrolled up", () => {
 		fireEvent.scroll(log);
 	}
 
-	function settle(rerender: (ui: ReactElement) => void) {
-		rerender(<TooltipProvider><ChatWorkspace snapshot={snapshot("completed", items)} /></TooltipProvider>);
+	function settle(rerender: (ui: ReactElement) => void, turnItems = items) {
+		rerender(<TooltipProvider><ChatWorkspace snapshot={snapshot("completed", turnItems)} /></TooltipProvider>);
 	}
 
 	it("lands Worked for at the top of the view when the reader was among the steps", () => {
 		const { rerender } = render(<ChatWorkspace snapshot={snapshot("running", items)} />);
 		const log = screen.getByRole("log", { name: "Conversation" });
-		// Rows: prompt 20, reserved row 120, note 148, ls 248, second note 348, npm test 448, reply 548.
+		// Rows: prompt 20, note 120, ls 220, second note 320, npm test 420, reply 520.
 		// At 350 the second note sits across the top edge.
 		stubTurnLayout(log, 350);
 
@@ -133,8 +134,8 @@ describe("settling under a reader who scrolled up", () => {
 	it("holds the reply still when the reader was already on it", () => {
 		const { rerender } = render(<ChatWorkspace snapshot={snapshot("running", items)} />);
 		const log = screen.getByRole("log", { name: "Conversation" });
-		// The reply starts at 548, 40px above the top edge.
-		stubTurnLayout(log, 588);
+		// The reply starts at 520, 40px above the top edge.
+		stubTurnLayout(log, 560);
 
 		settle(rerender);
 

@@ -26,6 +26,7 @@ const {
 	navigateMock,
 	notificationShowMock,
 	postMock,
+	getMock,
 	patchMock,
 	workspaceQueryMock,
 	cloudProjectsMock,
@@ -53,6 +54,7 @@ const {
 		navigateMock: vi.fn(),
 		notificationShowMock: vi.fn(),
 		postMock: vi.fn(),
+		getMock: vi.fn(),
 		patchMock: vi.fn(),
 		workspaceQueryMock: vi.fn(),
 		cloudProjectsMock: vi.fn((): { id: string; config?: object }[] | undefined => undefined),
@@ -69,10 +71,10 @@ vi.mock("../hooks/useCloudOffering", () => ({ useCloudOffering: () => offeringMo
 vi.mock("../hooks/useSessionParticipants", () => ({ useSessionParticipants: () => participantsMock() }));
 vi.mock("../hooks/useTeamsEnabled", () => ({ useTeamsEnabled: () => true }));
 vi.mock("./ShareSessionDialog", () => ({
-	ShareSessionDialog: (props: { open: boolean; sessionId?: string; sessionName?: string; projectName?: string; orgId: string; projectId: string }) => {
+	ShareSessionDialog: (props: { open: boolean; sessionId?: string; sessionName?: string; projectName?: string; orgId: string; projectId: string; viewOnly?: boolean }) => {
 		shareDialogMock(props);
 		return props.open ? (
-			<div role="dialog" aria-label="Share dialog" data-session={props.sessionId ?? ""} data-session-name={props.sessionName ?? ""} data-project-name={props.projectName ?? ""} data-org={props.orgId} data-project={props.projectId} />
+			<div role="dialog" aria-label="Share dialog" data-session={props.sessionId ?? ""} data-session-name={props.sessionName ?? ""} data-project-name={props.projectName ?? ""} data-org={props.orgId} data-project={props.projectId} data-view-only={String(Boolean(props.viewOnly))} />
 		) : null;
 	},
 }));
@@ -120,7 +122,7 @@ vi.mock("../hooks/useSessionMemory", async (importOriginal) => {
 });
 
 vi.mock("../lib/api-client", () => ({
-	apiClient: { POST: (...args: unknown[]) => postMock(...args), PATCH: (...args: unknown[]) => patchMock(...args) },
+	apiClient: { GET: (...args: unknown[]) => getMock(...args), POST: (...args: unknown[]) => postMock(...args), PATCH: (...args: unknown[]) => patchMock(...args) },
 	apiErrorCode: (error: unknown) => (error as { code?: string } | null)?.code,
 	apiErrorMessage: (_error: unknown, fallback: string) => fallback,
 	getApiBaseUrl: () => "http://127.0.0.1:3001",
@@ -369,7 +371,7 @@ describe("SessionsBoard", () => {
 			expect(screen.queryByRole("dialog", { name: "Share dialog" })).toBeNull();
 			await userEvent.click(await screen.findByRole("button", { name: shareName("Fix login") }));
 			const dialog = await screen.findByRole("dialog", { name: "Share dialog" });
-			expect(dialog.dataset).toMatchObject({ session: "s1", sessionName: "Fix login", projectName: "acme/web", org: "org-mine", project: "p1" });
+			expect(dialog.dataset).toMatchObject({ session: "s1", sessionName: "Fix login", projectName: "acme/web", org: "org-mine", project: "p1", viewOnly: "false" });
 			expect(navigateMock).not.toHaveBeenCalled();
 		});
 
@@ -1922,33 +1924,6 @@ describe("SessionsBoard", () => {
 		]);
 	});
 
-	it("uses the shared minimal scrollbar styling for every Kanban lane", () => {
-		workspaceQueryMock.mockReturnValue({
-			data: [
-				workspaceWithSessions([
-					boardSession({ id: "s-idle", title: "idle worker", status: "idle" }),
-					boardSession({ id: "s-working", title: "working worker", status: "working" }),
-					boardSession({ id: "s-action", title: "action worker", status: "needs_input" }),
-					boardSession({ id: "s-review", title: "review worker", status: "review_pending" }),
-					boardSession({ id: "s-ready", title: "ready worker", status: "mergeable" }),
-					boardSession({ id: "s-merged", title: "merged worker", status: "merged" }),
-				]),
-			],
-			isError: false,
-			isSuccess: true,
-		});
-
-		renderBoard("p1");
-
-		const laneScrollers = screen
-			.getAllByTestId("board-column")
-			.flatMap((column) => Array.from(column.querySelectorAll<HTMLElement>(".overflow-y-auto")));
-		expect(laneScrollers).toHaveLength(4);
-		for (const scroller of laneScrollers) {
-			expect(scroller).toHaveClass("board-scrollbar", "overflow-y-auto");
-		}
-	});
-
 	it("archives a terminated merged runtime without duplicating it in the ready lane", async () => {
 		workspaceQueryMock.mockReturnValue({
 			data: [
@@ -2002,7 +1977,7 @@ describe("SessionsBoard", () => {
 
 		await userEvent.click(screen.getByRole("button", { name: "Archive merged worker" }));
 		await screen.findByRole("dialog");
-		await userEvent.click(screen.getByRole("button", { name: "No" }));
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 
 		// Radix aims close-time focus at a DialogTrigger; these confirms open

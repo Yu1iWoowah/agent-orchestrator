@@ -12,6 +12,7 @@ import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransit
 
 export type AgentAccount = components["schemas"]["AgentAccountResponse"];
 export type AgentAccountProvider = AgentAccount["provider"];
+export type AgentAccountColor = NonNullable<AgentAccount["color"]>;
 export type AgentAccountLimitWindow = components["schemas"]["AgentAccountLimitWindow"];
 export type AgentAccountLogin = components["schemas"]["StartAgentAccountLoginResponse"];
 export type AgentAccountUsageRow = components["schemas"]["AgentAccountUsageRow"];
@@ -28,11 +29,12 @@ const usageQueryKey = (hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId),
 const sessionAccountsKey = (sessionId: string, hostId?: HostId) => [...agentAccountsQueryKeyFor(hostId), "session", sessionId];
 const client = (hostId?: HostId) => clientForSessionHost(remoteHost(hostId));
 
+/** The harness whose CLI each account provider signs in. */
+export const agentAccountProviderHarness = { claude: "claude-code", codex: "codex", agy: "agy" } as const satisfies Record<AgentAccountProvider, string>;
+
 /** The account a harness signs in with, or null when it has none. */
 export function agentAccountProviderFor(harness: string | undefined): AgentAccountProvider | null {
-	if (harness === "claude-code") return "claude";
-	if (harness === "codex") return "codex";
-	return null;
+	return (Object.keys(agentAccountProviderHarness) as AgentAccountProvider[]).find((provider) => agentAccountProviderHarness[provider] === harness) ?? null;
 }
 
 /** New sessions start on a saved account, so readiness is that account's
@@ -95,17 +97,49 @@ export function useAgentAccounts(enabled = true, hostId?: HostId) {
 	return useQuery({ queryKey: agentAccountsQueryKeyFor(hostId), queryFn: () => fetchAgentAccounts(false, hostId), refetchInterval: 60_000, enabled });
 }
 
-export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex" };
+export const agentAccountProviderNames: Record<AgentAccountProvider, string> = { claude: "Claude Code", codex: "Codex", agy: "AGY" };
 
-type AccountNameT = (key: "settings.agentAccounts.cliLoginOf" | "settings.agentAccounts.oauthToken", options?: { provider: string }) => string;
+type AccountNameT = (key: "settings.agentAccounts.cliLoginOf" | "settings.agentAccounts.oauthToken" | "settings.agentAccounts.apiKeyDefaultName", options?: { provider: string }) => string;
 
-/** An account's name: its email. A Claude login without one is a
- * CLAUDE_CODE_OAUTH_TOKEN login, which reports no identity. */
-export function agentAccountName(account: Pick<AgentAccount, "email" | "provider"> & { signedIn?: boolean }, t: AccountNameT): string {
-	if (account.email) return account.email;
+/** Whether an account bills per token (an API key): it has no limits and
+ * never moves at a usage limit. */
+export function agentAccountPerToken(account: { kind?: AgentAccount["kind"] }): boolean {
+	return account.kind === "api_key";
+}
+
+/** Whether new work can start on an account: a subscription signed in as its
+ * own login, or a per-token account that is logged in. */
+export function agentAccountUsable(account: Pick<AgentAccount, "signedIn" | "loggedIn"> & { kind?: AgentAccount["kind"] }): boolean {
+	return agentAccountPerToken(account) ? account.loggedIn : account.signedIn;
+}
+
+/** An account's name: its email, or the label of an API key account. A
+ * Claude login without an email is a CLAUDE_CODE_OAUTH_TOKEN login, which
+ * reports no identity. */
+export function agentAccountName(account: Pick<AgentAccount, "email" | "provider"> & { signedIn?: boolean; kind?: AgentAccount["kind"]; name?: string }, t: AccountNameT): string {
+	if (account.kind === "api_key") return account.name || t("settings.agentAccounts.apiKeyDefaultName");
+	// A name the user gave leads, so two logins of one provider tell apart at a glance.
+	if (account.email) return account.name && account.name !== account.email ? `${account.name} · ${account.email}` : account.email;
+	// A login that reports no email: its label stands in.
+	if (account.name) return account.name;
 	return account.provider === "claude" && account.signedIn
 		? t("settings.agentAccounts.oauthToken")
 		: t("settings.agentAccounts.cliLoginOf", { provider: agentAccountProviderNames[account.provider] });
+}
+
+/** An account as the session and new-task pickers list it: its label plus what its badge shows.
+ * `letters` is accountLetters over every account of the provider, not only the listed ones, so a
+ * badge shows the same letters here as in Settings. */
+export function agentAccountChoiceOption(account: AgentAccount, peers: readonly AgentAccount[], t: AccountNameT, letters: ReadonlyMap<string, string>) {
+	return {
+		id: account.id,
+		label: agentAccountLabel(account, peers, t),
+		disabled: !agentAccountUsable(account),
+		name: account.name || undefined,
+		email: account.email || undefined,
+		color: account.color,
+		letters: letters.get(account.id),
+	};
 }
 
 export function withoutSameLogins<T extends Pick<AgentAccount, "id" | "sameLoginAs">>(accounts: T[], keepId?: string): T[] {
@@ -114,7 +148,7 @@ export function withoutSameLogins<T extends Pick<AgentAccount, "id" | "sameLogin
 	return accounts.filter((account) => account.id === keepId || !twinOf(account));
 }
 
-export function agentAccountLabel(account: Pick<AgentAccount, "id" | "email" | "provider" | "device" | "orgId" | "orgName"> & { signedIn?: boolean }, peers: readonly Pick<AgentAccount, "id" | "email" | "orgId" | "orgName">[], t: AccountNameT): string {
+export function agentAccountLabel(account: Pick<AgentAccount, "id" | "email" | "provider" | "device" | "orgId" | "orgName"> & { signedIn?: boolean; kind?: AgentAccount["kind"]; name?: string }, peers: readonly Pick<AgentAccount, "id" | "email" | "orgId" | "orgName">[], t: AccountNameT): string {
 	const name = agentAccountName(account, t);
 	const email = account.email?.toLowerCase();
 	const orgKnown = (peer: Pick<AgentAccount, "orgId" | "orgName">) => Boolean(peer.orgId || peer.orgName);
@@ -224,6 +258,14 @@ export function useAgentAccountActions(hostId?: HostId) {
 			setAccounts(unwrap(await client(hostId).POST("/api/v1/agents/accounts/{accountId}/default", { params: { path: { accountId } } })).accounts);
 			await queryClient.invalidateQueries({ queryKey: ["agent-models"] });
 		},
+		/** Renames an account and sets its color; an empty color takes the first one no other account of the provider uses. */
+		update: async (accountId: string, change: { name?: string; color?: AgentAccountColor | "" }) => {
+			const updated = unwrap(await client(hostId).PATCH("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId } }, body: change }));
+			await queryClient.invalidateQueries({ queryKey: agentAccountsQueryKeyFor(hostId) });
+			return updated;
+		},
+		replaceApiKey: async (accountId: string, apiKey: string) =>
+			setAccounts(unwrap(await client(hostId).PUT("/api/v1/agents/accounts/{accountId}/api-key", { params: { path: { accountId } }, body: { apiKey } })).accounts),
 		remove: async (accountId: string) =>
 			setAccounts(unwrap(await client(hostId).DELETE("/api/v1/agents/accounts/{accountId}", { params: { path: { accountId } } })).accounts),
 		useReset: async (accountId: string) => {

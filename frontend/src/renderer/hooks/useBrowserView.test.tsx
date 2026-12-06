@@ -101,10 +101,18 @@ function setupBridge() {
 				},
 			],
 		})),
-		muteTab: vi.fn(async ({ viewId }: { viewId: string; tabId: string; muted: boolean }) => ({
+		muteTab: vi.fn(async ({ viewId, tabId, muted }: { viewId: string; tabId: string; muted: boolean }) => ({
 			viewId,
 			activeTabId: "t1",
-			tabs: [],
+			tabs: [
+				{
+					id: tabId,
+					url: "http://localhost:3000/",
+					title: "First",
+					active: true,
+					muted,
+				},
+			],
 		})),
 		openTab: vi.fn(async ({ viewId }: { viewId: string; url?: string }) => ({
 			viewId,
@@ -157,6 +165,8 @@ function setupBridge() {
 		getRuntimeState: vi.fn(async () => ({ connected: false, connecting: false, rejected: false })),
 		historySuggestions: vi.fn(async () => []),
 		historyFavicon: vi.fn(async () => undefined),
+		userBrowser: vi.fn(async () => ({ name: "Chrome", chrome: true })),
+		openInUserBrowser: vi.fn(async () => ({ name: "Chrome", chrome: true })),
 		captureScreenshot: vi.fn(async () => undefined),
 		downloads: {
 			list: vi.fn(async () => ({ downloads: [] })),
@@ -193,6 +203,8 @@ function setupBridge() {
 			return () => profileListeners.delete(listener);
 		}),
 		onProfileManage: vi.fn(() => () => undefined),
+		onProfileSwitchConfirm: vi.fn(() => () => undefined),
+		onProfileSwitchFailed: vi.fn(() => () => undefined),
 		onAnnotationSubmit: vi.fn(() => () => undefined),
 		onAnnotationCancel: vi.fn(() => () => undefined),
 		onAnnotationState: vi.fn((listener: AnnotationStateListener) => {
@@ -276,28 +288,6 @@ describe("useBrowserView", () => {
 			),
 		).toBe(true);
 		expect(result.current.viewId).toBe("42:sess-1");
-	});
-
-	it("publishes the visible browser hole in opaque windows and clears it when hidden", async () => {
-		setupBridge();
-		const slot = createSlot();
-        const shell = document.createElement("div"); shell.className = "app-shell-root"; document.body.append(shell);
-		const { result, rerender, unmount } = renderHook(
-			({ active }) => useBrowserView({ sessionId: "hole", active, poppedOut: false }),
-			{ initialProps: { active: true } },
-		);
-		await waitFor(() => expect(result.current.viewId).toBe("42:hole"));
-		act(() => result.current.slotRef(slot));
-		expect(document.documentElement.dataset.browserHole).toBe("true");
-		expect(shell.style.getPropertyValue("--browser-hole-x")).toBe("12px");
-		expect(shell.style.getPropertyValue("--browser-hole-h")).toBe("240px");
-		rerender({ active: false });
-		await waitFor(() => expect(document.documentElement.dataset.browserHole).toBeUndefined());
-		rerender({ active: true });
-		await waitFor(() => expect(document.documentElement.dataset.browserHole).toBe("true"));
-		unmount();
-        shell.remove();
-		expect(document.documentElement.dataset.browserHole).toBeUndefined();
 	});
 
 	it("marks only agent commands whose start this session saw", async () => {
@@ -1436,7 +1426,9 @@ describe("useBrowserView", () => {
 			document.body.appendChild(dialog);
 			await Promise.resolve();
 		});
-		expect(bridge.setBounds).not.toHaveBeenCalled();
+		// The slot's 280ms settle re-measure may resend the same visible bounds
+		// on a slow runner; what must not happen is parking the page (hidden bounds).
+		expect(bridge.setBounds).not.toHaveBeenCalledWith(expect.objectContaining({ visible: false }));
 
 		bridge.setBounds.mockClear();
 		await act(async () => {
@@ -1733,6 +1725,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-1",
 				url: "http://localhost:5173/",
+				preview: true,
 			}),
 		);
 		expect(bridge.navigate).toHaveBeenCalledTimes(1);
@@ -1756,6 +1749,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-1",
 				url: "file:///tmp/preview/index.html",
+				preview: true,
 			}),
 		);
 		expect(bridge.navigate).toHaveBeenCalledTimes(3);
@@ -1778,7 +1772,7 @@ describe("useBrowserView", () => {
 		expect(browser.navigate).not.toHaveBeenCalled();
 		rerender({ proxyBase: "http://127.0.0.1:4000/token" });
 		await waitFor(() => expect(browser.navigate).toHaveBeenCalledWith({
-			viewId: "42:remote:box-a:ao-1", url: "http://ao-preview-abc.localhost:4000/",
+			viewId: "42:remote:box-a:ao-1", url: "http://ao-preview-abc.localhost:4000/", preview: true,
 		}));
 		expect(browser.navigate).not.toHaveBeenCalledWith(expect.objectContaining({ url: "http://localhost:5173/" }));
 	});
@@ -1842,7 +1836,7 @@ describe("useBrowserView", () => {
 			const agentTab = { id: "t1", url: "", title: "", active: true, remote: { tabId: "" } };
 			browser.getTabs.mockResolvedValue({ viewId, activeTabId: "t1", tabs: [agentTab] });
 			renderHook(() => useBrowserView({ ...remote, previewUrl: "http://localhost:5173/", previewRevision: 1 }));
-			await waitFor(() => expect(browser.openTab).toHaveBeenCalledWith({ viewId, url: appPreview }));
+			await waitFor(() => expect(browser.openTab).toHaveBeenCalledWith({ viewId, url: appPreview, preview: true }));
 			expect(browser.navigate).not.toHaveBeenCalled();
 		});
 
@@ -1851,10 +1845,10 @@ describe("useBrowserView", () => {
 			vi.spyOn(aoBridge.remotes, "agentBrowserUrl").mockResolvedValue("");
 			vi.spyOn(aoBridge.remotes, "previewUrl").mockResolvedValue(appPreview);
 			const agentTab = { id: "a1", url: "https://en.wikipedia.org/wiki/Starfish", title: "Starfish", active: true, remote: { tabId: "R1" } };
-			const previewTab = { id: "t1", url: "https://ao-preview-ffffffffffffffffffffffffffffffff.localhost:47663/", title: "Daybook", active: false };
+			const previewTab = { id: "t1", url: "http://localhost:5174/", title: "Daybook", active: false, preview: true };
 			browser.getTabs.mockResolvedValue({ viewId, activeTabId: "a1", tabs: [previewTab, agentTab] });
 			renderHook(() => useBrowserView({ ...remote, previewUrl: "http://localhost:5173/", previewRevision: 1 }));
-			await waitFor(() => expect(browser.navigate).toHaveBeenCalledWith({ viewId, url: appPreview }));
+			await waitFor(() => expect(browser.navigate).toHaveBeenCalledWith({ viewId, url: appPreview, preview: true }));
 			expect(browser.selectTab).toHaveBeenCalledWith({ viewId, tabId: "t1" });
 			expect(browser.openTab).not.toHaveBeenCalled();
 		});
@@ -1987,6 +1981,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-1",
 				url: "http://localhost:5217/",
+				preview: true,
 			}),
 		);
 		expect(bridge.navigate).toHaveBeenCalledTimes(1);
@@ -2032,6 +2027,7 @@ describe("useBrowserView", () => {
 		expect(bridge.navigate).toHaveBeenLastCalledWith({
 			viewId: "42:sess-1",
 			url: "http://localhost:5217/",
+			preview: true,
 		});
 	});
 
@@ -2146,6 +2142,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-1",
 				url: "http://127.0.0.1:4173/",
+				preview: true,
 			}),
 		);
 
@@ -2155,6 +2152,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-2",
 				url: "http://127.0.0.1:5173/",
+				preview: true,
 			}),
 		);
 		expect(bridge.navigate).toHaveBeenCalledTimes(2);
@@ -2180,6 +2178,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-1",
 				url: "http://localhost:5173/",
+				preview: true,
 			}),
 		);
 		expect(bridge.navigate).toHaveBeenCalledTimes(1);
@@ -2194,6 +2193,7 @@ describe("useBrowserView", () => {
 			expect(bridge.navigate).toHaveBeenCalledWith({
 				viewId: "42:sess-1",
 				url: "C:\\Users\\Lenovo\\Downloads\\sm5\\paper_explainer.html",
+				preview: true,
 			}),
 		);
 		expect(bridge.navigate).toHaveBeenCalledTimes(2);

@@ -21,8 +21,8 @@ type ShellTerminalTabProps = {
 	appearance?: "pill" | "connected";
 	/** Commit a new tab title. Omitted where rename is not wired. */
 	onRename?: (title: string) => void;
-	/** Every shell tab handle in this strip; tabs running the same agent keep their numbers. */
-	stripShellHandleIds?: readonly string[];
+	/** Every shell tab in this strip; tabs running the same agent keep their numbers. */
+	stripShells?: readonly ShellTerminal[];
 };
 
 // One shell tab in the session pane's tab strip (CenterPane). Session-pane
@@ -34,7 +34,7 @@ type ShellTerminalTabProps = {
 // discarded. The close control is a sibling
 // button, not nested inside the tab button - nesting interactive elements is
 // invalid HTML and breaks keyboard traversal. Connected session-strip tabs use
-// the shared TerminalTabFrame, which shows that sibling in the glyph's slot on hover.
+// the shared TerminalTabFrame, which shows that sibling at the tab's right edge.
 export function ShellTerminalTab({
 	shell,
 	isActive,
@@ -42,7 +42,7 @@ export function ShellTerminalTab({
 	onClose,
 	appearance = "pill",
 	onRename,
-	stripShellHandleIds,
+	stripShells,
 }: ShellTerminalTabProps) {
 	const { t } = useTranslation();
 	const [isEditing, setIsEditing] = useState(false);
@@ -61,7 +61,14 @@ export function ShellTerminalTab({
 	// rename edits the stored title, which returns when the agent exits.
 	const defaultNumber = /^Terminal (\d+)$/.exec(shell.title)?.[1];
 	const sharesAgent = useShellAgentStore((state) =>
-		Boolean(agent && stripShellHandleIds?.some((id) => id !== shell.handleId && state.agents[id]?.harness === agent.harness)),
+		Boolean(
+			agent &&
+				stripShells?.some(
+					(other) =>
+						other.handleId !== shell.handleId &&
+						state.agents[other.handleId]?.harness === agent.harness,
+				),
+		),
 	);
 	const agentName = agent && defaultNumber ? agentLabel(agent.harness) : undefined;
 	const terminalTitle = shell.terminalTitle;
@@ -140,7 +147,9 @@ export function ShellTerminalTab({
 		type: "button" as const,
 	};
 	if (appearance === "connected") {
-		const closeAction = isEditing || shell.optimistic ? undefined : (
+		// The close sits at the tab's right edge from the first frame. Closing a
+		// shell still starting cancels it: its create request destroys the shell.
+		const closeAction = (
 			<Pressable {...closeControl} className={terminalTabActionClassName}>
 				<X aria-hidden="true" className="size-icon-sm" />
 			</Pressable>
@@ -148,6 +157,7 @@ export function ShellTerminalTab({
 		const editingContent = isEditing ? (
 			<input
 				aria-label={t("terminal.rename", { title })}
+				data-field="inline"
 				className={terminalTabRenameInputClassName}
 				onBlur={commit}
 				onChange={(event) => setDraft(event.target.value)}
@@ -172,7 +182,7 @@ export function ShellTerminalTab({
 				<TerminalTabFrame
 					wide={Boolean(agent)}
 					action={closeAction}
-					onClose={closeAction ? onClose : undefined}
+					onClose={isEditing ? undefined : onClose}
 					active={isActive}
 					buttonProps={{
 						"aria-current": isActive,
@@ -212,6 +222,7 @@ export function ShellTerminalTab({
 			{isEditing ? (
 				<input
 					aria-label={t("terminal.rename", { title })}
+					data-field="inline"
 					className={cn("min-w-flex-min rounded-sm border border-accent bg-background px-1 font-mono text-control font-semibold text-foreground shadow-sm outline-none ring-1 ring-accent", agent ? "max-w-agent-shell-tab-max" : "max-w-shell-tab-max")}
 					onBlur={commit}
 					onChange={(event) => setDraft(event.target.value)}

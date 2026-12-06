@@ -6,7 +6,7 @@ import { prepareChatComposerDelivery, readChatSessionDraft, writeChatComposerTex
 import { REPORT_PROBLEM_PROMPT } from "../lib/report-problem";
 import type { ApprovalMode, ChatModel } from "../types/conversation";
 import { rememberChatSettingsTemplate } from "../lib/chat-settings-template";
-import type { PickerSource } from "./chat/AgentSwitchPicker";
+import type { AgentSwitchProps, PickerSource } from "./chat/AgentSwitchPicker";
 import type { ChatWorkspaceProps } from "./chat/ChatWorkspace";
 import { NewChatPage } from "./NewChatPage";
 import { useUiStore } from "../stores/ui-store";
@@ -17,11 +17,16 @@ const h = vi.hoisted(() => ({
 	navigate: vi.fn(),
 	launch: vi.fn(),
 	launchFallback: vi.fn(),
+	chooseTurnSettings: vi.fn(),
+	switchAgent: vi.fn(),
 	fallbackAction: undefined as string | undefined,
 	isCloudProject: false,
 	error: undefined as string | undefined,
 	status: undefined as string | undefined,
 	errorAction: undefined as { label: string; onClick: () => void; input?: { label: string; value: string; onChange: (value: string) => void } } | undefined,
+	remoteLoadError: undefined as string | undefined,
+	remoteLoadErrorAction: undefined as { label: string; onClick: () => void } | undefined,
+	canSubmit: true,
 	replay: { agent: "codex", model: "gpt-6", effort: "high", approvalMode: undefined as string | undefined, mode: undefined as string | undefined },
 	workspace: undefined as ChatWorkspaceProps | undefined,
 	harness: "codex",
@@ -33,6 +38,8 @@ const h = vi.hoisted(() => ({
 	modelWarningRetries: true,
 	offering: { ready: false, loaded: false, org: undefined as { id: string } | undefined, features: [] as string[], maxAttachmentBytes: undefined as number | undefined },
 	workspaces: [] as Array<Record<string, unknown>>,
+	preparedSessionId: "",
+	autoCompact: undefined as { value?: "200k" | "1m" | "off"; beforeStart?: boolean; onChange: (value?: "200k" | "1m" | "off") => void } | undefined,
 }));
 
 vi.mock("@tanstack/react-router", () => ({
@@ -40,11 +47,13 @@ vi.mock("@tanstack/react-router", () => ({
 	useRouter: () => ({ preloadRoute: async () => undefined, history: { canGoBack: () => false, back: vi.fn() } }),
 }));
 // What the settings bar's agent and model picker is given; the picker is tested on its own.
-const modelPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined }));
+const modelPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined, agentSwitch: undefined as AgentSwitchProps | undefined, autoCompact: undefined as { kind?: string; value?: string; title?: string; onChange: (value?: "200k" | "1m" | "off") => void } | undefined }));
 vi.mock("./chat/AgentSwitchPicker", async (original) => ({
 	...await original<typeof import("./chat/AgentSwitchPicker")>(),
-	AgentModelPicker: ({ current }: { current: PickerSource }) => {
+	AgentModelPicker: ({ current, agentSwitch, autoCompact }: { current: PickerSource; agentSwitch?: AgentSwitchProps; autoCompact?: typeof modelPicker.autoCompact }) => {
 		modelPicker.current = current;
+		modelPicker.agentSwitch = agentSwitch;
+		modelPicker.autoCompact = autoCompact;
 		return null;
 	},
 }));
@@ -64,19 +73,25 @@ vi.mock("./TaskComposer", () => ({
 		error: h.error,
 		status: h.status,
 		errorAction: h.errorAction,
+		remoteLoadError: h.remoteLoadError,
+		remoteLoadErrorAction: h.remoteLoadErrorAction,
 		submitMode: undefined,
 		isCloudProject: h.isCloudProject,
-		canSubmit: true,
+		canSubmit: h.canSubmit,
 		catalogProjectId: "proj-1",
 		launchSnapshot: () => ({ ...h.replay }),
 		effectiveInterface: "chat",
 		refreshModels: async () => undefined,
+		notePreparationUsed: () => undefined,
+		preparedSessionId: h.preparedSessionId,
 		modelWarning: h.modelWarning,
 		modelWarningRetries: h.modelWarningRetries,
 		chatModels: h.chatModels,
 		turnSettings: { model: h.model, reasoningEffort: "high", approvalMode: h.approvalMode },
 		approvalModes: h.approvalModes,
-		chooseTurnSettings: vi.fn(),
+		chooseTurnSettings: h.chooseTurnSettings,
+		switchAgent: h.switchAgent,
+		autoCompact: h.autoCompact,
 		agent: { value: h.harness },
 		model: {},
 		effort: {},
@@ -107,23 +122,31 @@ beforeEach(() => {
 	h.navigate.mockReset();
 	h.launch.mockReset();
 	h.launchFallback.mockReset();
+	h.chooseTurnSettings.mockReset();
+	h.switchAgent.mockReset();
 	h.fallbackAction = undefined;
 	h.isCloudProject = false;
 	h.error = undefined;
 	h.status = undefined;
 	h.errorAction = undefined;
+	h.remoteLoadError = undefined;
+	h.remoteLoadErrorAction = undefined;
+	h.canSubmit = true;
 	h.replay = { agent: "codex", model: "gpt-6", effort: "high", approvalMode: undefined, mode: undefined };
 	h.workspace = undefined;
 	h.harness = "codex";
 	h.chatModels = [{ id: "gpt-6", displayName: "GPT-6", default: true }];
 	h.model = "gpt-6";
 	modelPicker.current = undefined;
+	modelPicker.autoCompact = undefined;
+	h.autoCompact = undefined;
 	h.approvalMode = "auto";
 	h.approvalModes = undefined;
 	h.modelWarning = undefined;
 	h.modelWarningRetries = true;
 	h.offering = { ready: false, loaded: false, org: undefined, features: [], maxAttachmentBytes: undefined };
 	h.workspaces = [{ id: "proj-1", name: "Project", kind: "project", sessions: [] }];
+	h.preparedSessionId = "";
 	window.localStorage.clear();
 });
 
@@ -154,6 +177,7 @@ describe("NewChatPage", () => {
 		expect(screen.getByText(/isn't available to your Codex account on Cloud/)).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
 	});
+
 	it("shows a confirmed branch choice as status before the next send", () => {
 		h.status = "Branch fix/login selected for your next task.";
 		renderPage();
@@ -216,44 +240,6 @@ describe("NewChatPage", () => {
 		// A cloud session opens on its own surface, so no local echo is seeded for it.
 		expect(queryClientEchos()).toBeUndefined();
 		await waitFor(() => expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { projectId: "proj-1", sessionId: "cloud-sess-1" } })));
-	});
-
-	it("offers Cloud sessions beside the local one where Cloud starts standalone agents", async () => {
-		const user = userEvent.setup();
-		// The project picker sits in the composer's tray.
-		const openPicker = async () => {
-			cleanup();
-			render(<QueryClientProvider client={new QueryClient()}><NewChatPage projectId={STANDALONE_WORKSPACE_ID} /></QueryClientProvider>);
-			const tray = h.workspace?.composerTray;
-			cleanup();
-			render(<QueryClientProvider client={new QueryClient()}>{tray}</QueryClientProvider>);
-			await user.click(screen.getByRole("button", { name: "Project: Sessions" }));
-		};
-		await openPicker();
-		expect(await screen.findByRole("menuitem", { name: "Sessions" })).toBeInTheDocument();
-		expect(screen.queryByRole("menuitem", { name: "Cloud sessions" })).toBeNull();
-
-		h.offering = { ready: true, loaded: true, org: { id: "org-1" }, features: ["share", "standalone_agents"], maxAttachmentBytes: undefined };
-		await openPicker();
-		await user.click(await screen.findByRole("menuitem", { name: "Cloud sessions" }));
-		expect(h.navigate).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: expect.objectContaining({ project: CLOUD_STANDALONE_WORKSPACE_ID }) }));
-	});
-
-	// A Cloud standalone agent starts without files: its own project comes
-	// with its session, so a start the files did not reach would leave it behind.
-	it("offers files on a Cloud project's task where the control plane takes them, and not on a Cloud standalone agent", () => {
-		h.isCloudProject = true;
-		h.offering = { ready: true, loaded: true, org: { id: "org-1" }, features: ["attachments", "standalone_agents"], maxAttachmentBytes: 25 * 1024 * 1024 };
-		renderPage();
-		expect(h.workspace?.holdAttachments).toBe(true);
-		expect(h.workspace?.cloudAttachments).toEqual({ maxBytes: 25 * 1024 * 1024 });
-		expect(h.workspace?.attachmentsRefusal).toBeUndefined();
-		cleanup();
-		render(<QueryClientProvider client={new QueryClient()}><NewChatPage projectId={CLOUD_STANDALONE_WORKSPACE_ID} /></QueryClientProvider>);
-		expect(h.workspace?.holdAttachments).toBe(false);
-		expect(h.workspace?.cloudAttachments).toBeUndefined();
-		// A draft that brought files from another target keeps them, with why this one takes none.
-		expect(h.workspace?.attachmentsRefusal).toBe("Files can't start a standalone agent. Remove them to continue.");
 	});
 
 	// A send whose answer was lost keeps the files it went with until its
@@ -655,6 +641,8 @@ describe("New Chat model menu", () => {
 			["sonnet", "Sonnet 5.5"], ["fable", "Fable 5.2"], ["opus", "Opus 5.5"],
 		]);
 		expect(modelPicker.current?.modelId).toBe("sonnet");
+		// Cloud's chat does not keep Ultracode for later messages, so a Cloud task does not offer it.
+		expect(modelPicker.current?.onToggleUltracode).toBeUndefined();
 	});
 
 	it("keeps the model this computer's agent defaults to in a local task's menu", () => {

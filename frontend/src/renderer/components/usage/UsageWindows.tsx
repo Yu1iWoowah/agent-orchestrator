@@ -53,7 +53,7 @@ export function UsageWindows({ history, now }: { history: UsageLimitWindows; now
 				<section aria-labelledby="usage-windows-weekly" className="flex flex-col gap-4">
 					<SectionHeading id="usage-windows-weekly" title={t("usage.windows.allowance")} help={t("usage.windows.allowanceHelp")} />
 					<div className="grid gap-8 lg:grid-cols-2">
-						{weekly.map(({ login, span }) => <WeeklyAllowance key={`${login.provider}:${login.email}:${span.windowId}`} login={login} span={span} now={now} dateTime={dateTime} />)}
+						{weekly.map(({ login, span }) => <WeeklyAllowance key={`${login.loginId ?? `${login.provider}:${login.email}`}:${span.windowId}`} login={login} span={span} now={now} dateTime={dateTime} />)}
 					</div>
 				</section>
 			) : null}
@@ -64,12 +64,14 @@ export function UsageWindows({ history, now }: { history: UsageLimitWindows; now
 function LoginName({ login }: { login: UsageLimitLogin }) {
 	const { t } = useTranslation();
 	const plan = formatPlanName(login.plan);
+	// One email can hold logins in several organizations; the name tells them apart.
+	const detail = [plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null, login.organizationName || null].filter(Boolean).join(" · ");
 	return (
 		<span className="flex min-w-0 items-center gap-2">
 			<AgentAvatar provider={PROVIDER_HARNESS[login.provider]} decorative className="size-4 shrink-0" />
 			<span className="flex min-w-0 flex-col">
 				<span className="truncate text-xs text-foreground">{login.email || agentAccountProviderNames[login.provider]}</span>
-				{plan ? <span className="truncate text-2xs text-muted-foreground">{t("settings.codexAccounts.planLabel", { name: plan })}</span> : null}
+				{detail ? <span className="truncate text-2xs text-muted-foreground">{detail}</span> : null}
 			</span>
 		</span>
 	);
@@ -151,7 +153,7 @@ function SessionTimeline({ sessions, since, until, now, dateTime }: { sessions: 
 			<SectionHeading id="usage-windows-timeline" title={t("usage.windows.timeline")} help={t("usage.windows.timelineHelp")} />
 			<div className="grid grid-cols-[minmax(0,13rem)_minmax(0,1fr)] gap-x-4 gap-y-2">
 				{sessions.map(({ login, spans }) => (
-					<div key={`${login.provider}:${login.email}:${login.accountId}`} className="contents">
+					<div key={login.loginId ?? `${login.provider}:${login.email}:${login.accountId}`} className="contents">
 						<LoginName login={login} />
 						<div className="relative h-11 overflow-hidden rounded-md bg-muted/60">
 							{midnights.map((ms) => <div key={ms} aria-hidden="true" className="absolute inset-y-0 border-s border-border/70" style={{ insetInlineStart: at(ms) }} />)}

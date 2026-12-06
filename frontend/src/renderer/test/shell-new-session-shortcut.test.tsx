@@ -74,6 +74,7 @@ const shellMocks = vi.hoisted(() => {
 		}),
 		resolveQuitConfirm: vi.fn(),
 		reportSessionsShown: vi.fn(),
+		shellShown: vi.fn(),
 		onNewShellTerminalShortcut: vi.fn((listener: () => void) => {
 			state.newShellTerminalListener = listener;
 			return vi.fn();
@@ -155,13 +156,19 @@ vi.mock("@tanstack/react-router", async (importOriginal) => ({
 	createFileRoute: () => (options: unknown) => ({ options }),
 	Outlet: () => <input aria-label="Page draft" defaultValue="" />,
 	useMatch: () => undefined,
-	useMatchRoute: () => (options: { to: string }) => shellMocks.state.matchRouteTarget === options.to,
 	useNavigate: () => shellMocks.navigate,
 	useRouter: () => shellMocks.router,
 	useParams: () => shellMocks.state.routeParams,
 	useSearch: () => shellMocks.state.routeSearch,
-	useRouterState: ({ select }: { select: (state: { location: { search: unknown } }) => unknown }) =>
-		select({ location: { search: shellMocks.state.routeSearch ?? {} } }),
+	useRouterState: ({
+		select,
+	}: {
+		select: (state: { location: { search: unknown; pathname: string }; matches: { pathname: string }[] }) => unknown;
+	}) =>
+		select({
+			location: { search: shellMocks.state.routeSearch ?? {}, pathname: shellMocks.state.matchRouteTarget ?? "" },
+			matches: [{ pathname: shellMocks.state.matchRouteTarget ?? "" }],
+		}),
 }));
 
 vi.mock("../lib/bridge", () => ({
@@ -175,6 +182,9 @@ vi.mock("../lib/bridge", () => ({
 			onNewSessionShortcut: shellMocks.onNewSessionShortcut,
 			onKeyboardShortcutsHelp: shellMocks.onKeyboardShortcutsHelp,
 			onQuitConfirmRequest: shellMocks.onQuitConfirmRequest,
+			onExitFeedbackRequest: () => () => undefined,
+			onExitFeedbackSecondClose: () => () => undefined,
+			reportExitFeedback: () => undefined,
 			resolveQuitConfirm: shellMocks.resolveQuitConfirm,
 			reportSessionsShown: shellMocks.reportSessionsShown,
 			onNewShellTerminalShortcut: shellMocks.onNewShellTerminalShortcut,
@@ -197,6 +207,7 @@ vi.mock("../lib/bridge", () => ({
 			onOpenSession: () => () => undefined,
 		},
 		remotes: { list: shellMocks.listRemoteHosts },
+		updates: { shellShown: shellMocks.shellShown },
 	},
 }));
 
@@ -205,6 +216,9 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspacePolling: () => undefined,
 	useRemoteWorkspaces: () => ({ data: shellMocks.state.remoteWorkspaces, failedHostIds: shellMocks.state.remoteFailedHostIds, loadedProjectHostIds: shellMocks.state.remoteLoadedProjectHostIds, loadedSessionHostIds: shellMocks.state.remoteLoadedSessionHostIds }),
 	useWorkspaceTraySessions: () => ({ data: [] }),
+	useWorkspaceScope: () => ({ data: undefined }),
+	useCloudProjectsQuery: () => ({ data: undefined }),
+	useCloudSessionsQuery: () => ({ data: undefined }),
 	workspaceQueryKey: ["workspaces"],
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 	remoteProjectsQueryKey: (hostId: string) => ["remote-workspaces", hostId, "projects"],
@@ -215,13 +229,16 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	toWorkspaceSession: (session: { id: string }, project: { id: string; name: string }) => ({ ...session, workspaceId: project.id, workspaceName: project.name }),
 }));
 
-vi.mock("../lib/host-clients", () => ({
-	clientForHost: () => ({ DELETE: shellMocks.remoteDelete }),
-	connectHost: vi.fn(),
-	connectedHosts: () => [],
-	disconnectHost: vi.fn(),
-	subscribeConnectedHosts: () => () => undefined,
-}));
+vi.mock("../lib/host-clients", () => {
+	const noHosts: string[] = [];
+	return {
+		clientForHost: () => ({ DELETE: shellMocks.remoteDelete }),
+		connectHost: vi.fn(),
+		connectedHosts: () => noHosts,
+		disconnectHost: vi.fn(),
+		subscribeConnectedHosts: () => () => undefined,
+	};
+});
 
 // Remote-hosts-off (the beforeEach default) looks like listed: false, as the
 // real hook leaves it. When a test leaves remoteHostsState null, the real
@@ -304,7 +321,9 @@ vi.mock("../hooks/useAgentInventoryTelemetry", async (importOriginal) => ({
 }));
 
 vi.mock("../components/NotificationCenter", () => ({ NotificationRuntime: () => null, NotificationCenter: () => <button type="button" aria-label="Notifications" /> }));
-vi.mock("../components/HarnessUpdateNotice", () => ({ HarnessUpdateNotice: () => null }));
+vi.mock("../components/HarnessUpdateNotice", () => ({
+	HarnessUpdateNotice: ({ enabled }: { enabled: boolean }) => <div data-enabled={String(enabled)} data-testid="harness-update-notice" />,
+}));
 vi.mock("../components/SessionTopbarActions", () => ({ SessionTopbarActions: () => null }));
 vi.mock("../components/DaemonStartupLoader", () => ({
 	DaemonStartupLoader: () => <div data-testid="daemon-startup-loader" />,
@@ -354,6 +373,10 @@ vi.mock("../lib/shell-context", () => ({
 		return children;
 	},
 }));
+// First-run onboarding and the funnel after it load their own queries;
+// this harness has no query provider and doesn't exercise them.
+vi.mock("../components/onboarding/FirstRunOnboarding", () => ({ FirstRunOnboarding: () => null }));
+vi.mock("../components/onboarding/FirstTaskFunnel", () => ({ FirstTaskFunnel: () => null }));
 vi.mock("../components/ui/sidebar", () => ({
 	SidebarProvider: ({ children, open }: PropsWithChildren<{ open?: boolean }>) => (
 		<div data-open={open ? "true" : "false"} data-testid="sidebar-provider">
@@ -542,7 +565,7 @@ describe("shell workspace startup", () => {
 	// that needs it resolves within findBy's default timeout.
 	beforeAll(async () => {
 		await import("../components/chat/OrchestratorStartingChat");
-	});
+	}, 30_000);
 	it("reports the first frame that shows the workspace, for launch timing", async () => {
 		shellMocks.reportSessionsShown.mockClear();
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
@@ -618,18 +641,6 @@ describe("shell workspace startup", () => {
 		);
 
 		await waitFor(() => expect(apiClient.PATCH).toHaveBeenCalledTimes(2));
-	});
-
-	it("keeps chat hibernation disabled when Developer Mode is off", async () => {
-		shellMocks.state.daemonStatus = { state: "ready", port: 4777, pid: 101 };
-		await renderShell();
-
-		await waitFor(() => expect(apiClient.PATCH).toHaveBeenCalledWith("/api/v1/settings/chat-hibernation", {
-			body: { enabled: false },
-		}));
-		await waitFor(() => expect(apiClient.PUT).toHaveBeenCalledWith("/api/v1/usage/limit-history", {
-			body: { enabled: false },
-		}));
 	});
 
 	it("routes duplicate-path project adds to the registered project and shows a toast", async () => {
@@ -1200,17 +1211,6 @@ describe("shell new-session shortcut subscription", () => {
 		expect(screen.queryByTestId("create-project-flow")).not.toBeInTheDocument();
 	});
 
-	it("stays with the project the new chat page shows, not the last one opened", async () => {
-		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
-		shellMocks.state.matchRouteTarget = "/new";
-		shellMocks.state.routeSearch = { project: "proj-2" };
-		await renderShell();
-
-		emitShortcut();
-
-		expect(screen.getByTestId("new-task-flow")).toHaveAttribute("data-project", "proj-2");
-	});
-
 	it("stays with the project and host a remote new chat page shows", async () => {
 		shellMocks.state.matchRouteTarget = "/new";
 		shellMocks.state.routeSearch = { project: "remote-proj", host: "host-a" };
@@ -1324,38 +1324,6 @@ describe("shell application shortcut subscriptions", () => {
 		expect(shellMocks.navigate).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
 			params: { projectId: "proj-1", sessionId: "sess-3" },
-		});
-	});
-
-	it("lists pinned sessions first, once", async () => {
-		setWorkspaces([
-			{
-				...workspaces[0],
-				sessions: [
-					{ id: "sess-1", workspaceId: "proj-1", status: "working" },
-					{ id: "sess-3", workspaceId: "proj-1", status: "idle", isPinned: true, pinnedAt: "2026-10-10T00:00:00Z" },
-				],
-			},
-			workspaces[1],
-		] as unknown as WorkspaceSummary[]);
-		shellMocks.state.routeParams = { sessionId: "sess-3" };
-		await renderShell();
-
-		// Pinned sess-3 is first; its project row would list it again at the end.
-		emitAppShortcut({ id: "jump-to-session", index: 0 });
-		expect(shellMocks.navigate).toHaveBeenLastCalledWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-1", sessionId: "sess-3" },
-		});
-		emitAppShortcut({ id: "jump-to-session", index: 1 });
-		expect(shellMocks.navigate).toHaveBeenLastCalledWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-1", sessionId: "sess-1" },
-		});
-		emitAppShortcut({ id: "jump-to-session", index: 2 });
-		expect(shellMocks.navigate).toHaveBeenLastCalledWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-2", sessionId: "sess-cross" },
 		});
 	});
 

@@ -6,7 +6,7 @@ import { connectHost, disconnectHost } from "../lib/host-clients";
 import { sessionReviewsQueryKey } from "../lib/session-reviews";
 import { agentReadiness } from "../test/agent-readiness-fixtures";
 import type { WorkspaceSession } from "../types/workspace";
-import { SessionInspector } from "./SessionInspector";
+import { ActivityTimeline, SessionInspector } from "./SessionInspector";
 import { TooltipProvider } from "./ui/tooltip";
 
 const { localGet, localPost, localPatch, localPut, remoteConnect } = vi.hoisted(() => ({
@@ -111,6 +111,6 @@ it("identifies a remote account move after account IDs are redacted", async () =
 	await connectHost("http://box-a:3001");
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	const stopped = { ...session("box-a"), status: "exited" as const, activity: { state: "exited" as const, lastActivityAt: "2026-09-28T00:00:00Z" } };
-	render(<QueryClientProvider client={client}><TooltipProvider><SessionInspector hostId="box-a" session={stopped} /></TooltipProvider></QueryClientProvider>);
+	render(<QueryClientProvider client={client}><TooltipProvider><ActivityTimeline hostId="box-a" prs={[]} session={stopped} /></TooltipProvider></QueryClientProvider>);
 	expect(await screen.findByText("Switching account")).toBeInTheDocument();
 });

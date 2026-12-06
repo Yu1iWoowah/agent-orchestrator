@@ -342,6 +342,7 @@ export function SplitPaneHeader({
 	onPress?: () => void;
 }) {
 	const { t } = useTranslation();
+	// Pane headers exist only while the window is split.
 	useShellAgentStream(Boolean(member.agentHandleId));
 	const agents = useShellAgentStore((state) => state.agents);
 	const shown = withMemberAgent(member, agents);
@@ -364,7 +365,7 @@ export function SplitPaneHeader({
 			title={t("splitPane.dragHint", { name: shown.label })}
 		>
 			<span
-				className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-none"
+				className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-4"
 				data-pane-drag-chip
 			>
 				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 opacity-50" />

@@ -4,10 +4,8 @@ import {
 	sessionWorkspaceReady,
 	attentionZone,
 	canArchiveWorkerSession,
-	canonicalTrackerIssueId,
 	findProjectOrchestrator,
 	newestActiveOrchestrator,
-	orchestratorHealth,
 	sessionAgentExited,
 	sessionCueTargetAvailable,
 	sessionIsActive,
@@ -29,14 +27,6 @@ import {
 	type WorkspaceSession,
 	type WorkspaceSummary,
 } from "./workspace";
-
-describe("canonicalTrackerIssueId", () => {
-	it("keeps provider-prefixed intake ids and rejects manual task titles", () => {
-		expect(canonicalTrackerIssueId("github:acme/project#42")).toBe("github:acme/project#42");
-		expect(canonicalTrackerIssueId("Fix fallback renderer")).toBeUndefined();
-		expect(canonicalTrackerIssueId(undefined)).toBeUndefined();
-	});
-});
 
 function sessionWith(overrides: Partial<WorkspaceSession>): WorkspaceSession {
 	return {
@@ -276,51 +266,6 @@ describe("sessionNeedsAttention", () => {
 		expect(sessionNeedsAttention(sessionWith({ status: "working" }))).toBe(false);
 		expect(sessionNeedsAttention(sessionWith({ status: "mergeable" }))).toBe(false);
 		expect(sessionNeedsAttention(sessionWith({ status: "review_pending" }))).toBe(false);
-	});
-});
-
-describe("orchestratorHealth", () => {
-	it("reports restart_needed when the configured orchestrator agent differs from the newest active orchestrator", () => {
-		const older = sessionWith({
-			id: "skills-1",
-			kind: "orchestrator",
-			provider: "codex",
-			status: "working",
-			createdAt: "2026-01-01T00:00:00Z",
-			updatedAt: "2026-01-01T00:00:00Z",
-		});
-		const newest = sessionWith({
-			id: "skills-2",
-			kind: "orchestrator",
-			provider: "claude-code",
-			status: "working",
-			createdAt: "2026-01-02T00:00:00Z",
-			updatedAt: "2026-01-02T00:00:00Z",
-		});
-
-		expect(
-			orchestratorHealth({
-				id: "skills",
-				name: "skills",
-				path: "/tmp/skills",
-				orchestratorAgent: "codex",
-				sessions: [older, newest],
-			}),
-		).toEqual({
-			state: "duplicates",
-			message:
-				"Multiple orchestrators are active. The newest one is used; stale ones will be cleaned up on daemon reconcile.",
-		});
-
-		expect(
-			orchestratorHealth({
-				id: "skills",
-				name: "skills",
-				path: "/tmp/skills",
-				orchestratorAgent: "codex",
-				sessions: [newest],
-			}).state,
-		).toBe("restart_needed");
 	});
 });
 

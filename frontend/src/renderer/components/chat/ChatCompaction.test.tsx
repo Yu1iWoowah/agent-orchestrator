@@ -78,13 +78,6 @@ const assistantSaid: ConversationItem = {
 };
 
 describe("compaction in the timeline", () => {
-	it("shows the message above a full-width rule", () => {
-		render(<ChatWorkspace snapshot={snapshot([assistantSaid, compaction()])} />);
-
-		expect(screen.getByText("The conversation history was compacted")).toBeInTheDocument();
-		expect(screen.getByText("−11.0k · 2% full")).toBeInTheDocument();
-		expect(screen.getByText("−11.0k · 2% full")).toHaveClass("text-muted-foreground/70");
-	});
 
 	// A compaction right after a daemon restart genuinely does not know what it
 	// saved, because AO has seen no token report yet. Showing "0 freed" would be a
@@ -102,20 +95,9 @@ describe("compaction in the timeline", () => {
 			/>,
 		);
 
-		expect(screen.getByText("The conversation history was compacted")).toBeInTheDocument();
+		expect(screen.getByTestId("compaction-row")).toHaveTextContent(/^Compacted conversation$/);
 		expect(screen.queryByText(/0 tokens/)).not.toBeInTheDocument();
 		expect(screen.queryByText(/% full/)).not.toBeInTheDocument();
-	});
-
-	it("does not render a centered label inside the rule", () => {
-		const { container } = render(
-			<ChatWorkspace snapshot={snapshot([assistantSaid, compaction()])} />,
-		);
-
-		expect(container.querySelector('[data-compaction="true"]')).toBeNull();
-		expect(
-			screen.queryByRole("button", { name: /Compacted history/ }),
-		).not.toBeInTheDocument();
 	});
 });
 

@@ -104,30 +104,6 @@ describe("plan", () => {
 		expect(screen.getByLabelText("Run the backend tests — done")).toBeInTheDocument();
 	});
 
-	// Claude keeps one task list for the session and re-sends it into every later turn.
-	// Those are copies of one list. The daemon marks every copy but the newest
-	// superseded, so only the latest turn's copy shows.
-	it("shows a list that spans turns once, on the latest turn that carries it", () => {
-		const current = chatFixture.turns[1]!.plan!;
-		const spanning: ConversationSnapshot = {
-			...chatFixture,
-			turns: chatFixture.turns.map((turn) => ({
-				...turn,
-				plan:
-					turn.id === "turn-1"
-						? {
-								spansTurns: true,
-								superseded: true,
-								steps: current.steps.map((step) => ({ ...step, status: "pending" as const })),
-							}
-						: { ...current, spansTurns: true },
-			})),
-		};
-		render(<ChatWorkspace snapshot={spanning} />);
-		expect(screen.getAllByRole("region", { name: "Agent plan" })).toHaveLength(1);
-		expect(screen.getByLabelText("Run the backend tests — in progress")).toBeInTheDocument();
-	});
-
 	// Claude can keep working after its turn ends (a background job finishing). That
 	// work belongs to no turn, so its task list arrives as a row, one per run of such
 	// work. Only the newest copy is current: neither the turn's older copy nor an

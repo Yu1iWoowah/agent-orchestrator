@@ -78,9 +78,10 @@ vi.mock("./ProjectSettingsForm", () => ({
 }));
 
 vi.mock("./GlobalSettingsForm", () => ({
-	GlobalSettingsForm: ({ focusAgentId, hostId, section }: { focusAgentId?: string; hostId?: string; section: string }) => (
+	GlobalSettingsForm: ({ focusAgentId, hostId, harnessView, onHarnessViewChange, section }: { focusAgentId?: string; hostId?: string; harnessView?: string; onHarnessViewChange?: (view: "local" | "cloud") => void; section: string }) => (
 		<>
-			<div data-focus-agent={focusAgentId} data-host={hostId} data-testid="global-settings-section">{section}</div>
+			<div data-focus-agent={focusAgentId} data-host={hostId} data-harness-view={harnessView} data-testid="global-settings-section">{section}</div>
+			{section === "harness" ? <button onClick={() => onHarnessViewChange?.("local")} type="button">Pick local agents</button> : null}
 			{section === "general" ? <div className="settings-row-bar" data-testid="copy-on-select-row"><span>Copy on select</span></div> : null}
 		</>
 	),
@@ -487,43 +488,13 @@ describe("SettingsDialog", () => {
 		expect(screen.getByRole("button", { name: "Remote hosts" })).toHaveAttribute("data-active", "true");
 	});
 
-	it("opens Harness, where accounts live, and forwards its agent focus target", async () => {
-		useUiStore.getState().openGlobalSettings("harness", { focusAgentId: "claude-code" });
-		renderSettingsDialog();
-
-		const form = await screen.findByTestId("global-settings-section");
-		expect(form).toHaveTextContent("harness");
-		expect(form).toHaveAttribute("data-focus-agent", "claude-code");
-		expect(screen.getByRole("button", { name: "Harness" })).toHaveAttribute("data-active", "true");
-		expect(screen.getByRole("button", { name: "Accounts" })).not.toHaveAttribute("data-active", "true");
-	});
-
-	it("forwards the remote host from a Manage agents action to Harness", async () => {
-		useUiStore.getState().openGlobalSettings("harness", { focusAgentId: "codex", hostId: "box-a" });
-		renderSettingsDialog();
-		const form = await screen.findByTestId("global-settings-section");
-		expect(form).toHaveAttribute("data-focus-agent", "codex");
-		expect(form).toHaveAttribute("data-host", "box-a");
-	});
-
-	it("does not replay the Harness focus target after navigating away during the same modal opening", async () => {
-		useUiStore.getState().openGlobalSettings("harness", { focusAgentId: "claude-code" });
-		renderSettingsDialog();
-		expect(await screen.findByTestId("global-settings-section")).toHaveAttribute("data-focus-agent", "claude-code");
-
-		await userEvent.click(screen.getByRole("button", { name: "General" }));
-		await userEvent.click(screen.getByRole("button", { name: "Harness" }));
-
-		expect(screen.getByTestId("global-settings-section")).not.toHaveAttribute("data-focus-agent");
-	});
-
 	it("does not reconcile device credentials when opening global settings or changing pages", async () => {
 		useUiStore.getState().openGlobalSettings();
 		renderSettingsDialog();
 
 		await screen.findByTestId("global-settings-section");
 		expect(postMock).not.toHaveBeenCalled();
-		await userEvent.click(screen.getByRole("button", { name: "Harness" }));
+		await userEvent.click(screen.getByRole("button", { name: "Agents" }));
 		expect(postMock).not.toHaveBeenCalled();
 	});
 

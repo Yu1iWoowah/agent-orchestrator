@@ -13,6 +13,10 @@ import { createTerminalMux, muxUrlFromApiBase } from "../../lib/terminal-mux";
 import { useResolvedTheme, useUiStore } from "../../stores/ui-store";
 import { CodexAccountsSection } from "./CodexAccountsSection";
 import { ConfirmDialog } from "../ConfirmDialog";
+import { Badge } from "../ui/badge";
+import { Input } from "../ui/input";
+import { AccountEditDialog } from "./AccountEditDialog";
+import { takenAccountColors } from "./AccountColorPicker";
 import { TerminalPane } from "../TerminalPane";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
@@ -56,6 +60,10 @@ export function AgentAccountsPanel({ provider, cliLogin, hostId }: { provider: A
 	const [loggingOut, setLoggingOut] = useState<AgentAccount | null>(null);
 	const addTrigger = useRef<HTMLButtonElement>(null);
 	const [removing, setRemoving] = useState<AgentAccount | null>(null);
+	// The account whose name and color are being edited, and the API key account whose key is being replaced.
+	const [editing, setEditing] = useState<AgentAccount | null>(null);
+	const [replacing, setReplacing] = useState<AgentAccount | null>(null);
+	const [newKey, setNewKey] = useState("");
 	const owners = useAgentAccountUsageOwners(removing?.id);
 	const tokensByAccount = new Map((usage.data ?? []).map((row) => [row.accountId, row.inputTokens + row.outputTokens]));
 	const providerAccounts = (accounts.data ?? []).filter((account) => account.provider === provider);
@@ -256,6 +264,12 @@ export function AgentAccountsPanel({ provider, cliLogin, hostId }: { provider: A
 							setError("");
 							setRemoving(account);
 						}}
+						onEdit={() => setEditing(account)}
+						onReplaceKey={() => {
+							setError("");
+							setNewKey("");
+							setReplacing(account);
+						}}
 					/>
 				))}
                 {!hostId && hasMultipleAccounts ? <AccountHandoffRow /> : null}
@@ -269,6 +283,47 @@ export function AgentAccountsPanel({ provider, cliLogin, hostId }: { provider: A
 					<CodexAccountsSection title={t("settings.agentAccounts.legacyAccountsTitle")} />
 				</div> : null}
 			</div> : null}
+			{editing ? <AccountEditDialog
+				account={editing}
+				label={agentAccountLabel(editing, rows, t)}
+				takenColors={takenAccountColors(providerAccounts, editing, (account) => agentAccountLabel(account, rows, t))}
+				onSave={(change) => actions.update(editing.id, change)}
+				onClose={() => setEditing(null)}
+			/> : null}
+			{replacing ? (
+				<ConfirmDialog
+					open
+					title={t("settings.agentAccounts.replaceKey")}
+					description={agentAccountLabel(replacing, rows, t)}
+					confirmLabel={t(busy === `replace:${replacing.id}` ? "settings.agentAccounts.saving" : "settings.agentAccounts.save")}
+					busy={busy === `replace:${replacing.id}`}
+					error={error || undefined}
+					onConfirm={() => {
+						if (!newKey.trim()) return;
+						void run(`replace:${replacing.id}`, async () => {
+							await actions.replaceApiKey(replacing.id, newKey.trim());
+							setReplacing(null);
+							setNewKey("");
+						});
+					}}
+					onOpenChange={(open) => {
+						if (!open) {
+							setReplacing(null);
+							setNewKey("");
+						}
+					}}
+				>
+					<Input
+						aria-label={t("settings.harness.loginUi.apiKey")}
+						autoComplete="off"
+						disabled={busy !== null}
+						onChange={(event) => setNewKey(event.target.value)}
+						placeholder={t("settings.harness.loginUi.claudeKeyPlaceholder")}
+						type="password"
+						value={newKey}
+					/>
+				</ConfirmDialog>
+			) : null}
 			{loggingOut ? (
 				<ConfirmDialog
 					open
@@ -393,6 +448,8 @@ function AccountRow({
 	onSignInAgain,
 	onLogout,
 	onRemove,
+	onEdit,
+	onReplaceKey,
 }: {
 	account: AgentAccount;
 	name: string;
@@ -405,13 +462,22 @@ function AccountRow({
 	onSignInAgain: () => void;
 	onLogout: () => void;
 	onRemove: () => void;
+	onEdit: () => void;
+	/** Replaces an API key account's key; such an account has no sign-in to repeat. */
+	onReplaceKey: () => void;
 }) {
 	const { t, i18n } = useTranslation();
+	const apiKey = account.kind === "api_key";
 	const plan = formatPlanName(account.plan);
 	const resets = account.limits?.resetCredits ?? 0;
 	const meta = [
-		plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
-		account.signedIn || account.problem ? null : account.loggedIn ? t("settings.agentAccounts.noSubscription") : t("settings.agentAccounts.signedOut"),
+		// An API key account bills per token and has no plan or subscription to show.
+		apiKey
+			? account.keyHint ? t("settings.agentAccounts.apiKeyEnding", { hint: account.keyHint }) : null
+			: plan ? t("settings.codexAccounts.planLabel", { name: plan }) : null,
+		apiKey
+			? account.loggedIn ? t("settings.agentAccounts.apiKeyBilled") : t("settings.agentAccounts.apiKeyMissing")
+			: account.signedIn || account.problem ? null : account.loggedIn ? t("settings.agentAccounts.noSubscription") : t("settings.agentAccounts.signedOut"),
 		aoTokens
 			? t("settings.agentAccounts.aoUsage", {
 					tokens: formatCompactNumber(aoTokens, i18n.language),
@@ -426,9 +492,10 @@ function AccountRow({
 				<div className="min-w-0">
 					<p
 						title={name}
-						className="truncate text-sm font-medium text-foreground"
+						className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-foreground"
 					>
-						{name}
+						<span className="truncate">{name}</span>
+						{apiKey ? <Badge>{t("settings.agentAccounts.apiKeyBadge")}</Badge> : null}
 					</p>
 					<p className="mt-0.5 truncate text-xs text-muted-foreground">{meta}</p>
 				</div>
@@ -443,6 +510,16 @@ function AccountRow({
 							onClick={cliLogin.onSignIn}
 						>
 							{t("settings.agentAccounts.signInAgain")}
+						</Button>
+					) : apiKey ? (
+						<Button
+							type="button"
+							size="sm"
+							variant="ghost"
+							disabled={busy !== null}
+							onClick={onReplaceKey}
+						>
+							{t("settings.agentAccounts.replaceKey")}
 						</Button>
 					) : !account.device ? (
 						<Button
@@ -471,6 +548,15 @@ function AccountRow({
 							{t("settings.agentAccounts.makeDefault")}
 						</Button>
 					) : null}
+					<Button
+						type="button"
+						size="sm"
+						variant="ghost"
+						disabled={busy !== null}
+						onClick={onEdit}
+					>
+						{t("settings.agentAccounts.edit")}
+					</Button>
 					{resets > 0 ? (
 						<Tooltip>
 							<TooltipTrigger asChild>

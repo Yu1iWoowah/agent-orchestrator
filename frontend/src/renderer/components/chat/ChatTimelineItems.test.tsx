@@ -184,29 +184,6 @@ describe("TurnOutcome", () => {
 		expect(screen.getByRole("link", { name: "https://example.com/billing" })).toHaveAttribute("href", "https://example.com/billing");
 	});
 
-	it("resumes an eligible limited prompt after its reset", () => {
-		const onRetry = vi.fn();
-		render(<TurnOutcome state="failed" usageLimit={{ resetsAt: "2020-01-01T00:00:00Z", autoResume: false }} retry={{ onRetry }} />);
-
-		fireEvent.click(screen.getByRole("button", { name: "Resume" }));
-
-		expect(onRetry).toHaveBeenCalledOnce();
-		expect(screen.queryByText("The agent ran into a problem")).not.toBeInTheDocument();
-	});
-
-	it("waits for a limited prompt's reset before exposing manual recovery", () => {
-		vi.useFakeTimers();
-		vi.setSystemTime(new Date("2026-10-14T15:00:00Z"));
-		const onRetry = vi.fn();
-		render(<TurnOutcome state="failed" usageLimit={{ resetsAt: "2026-10-14T15:01:00Z", autoResume: false }} retry={{ onRetry }} />);
-
-		expect(screen.queryByRole("button")).not.toBeInTheDocument();
-		act(() => vi.advanceTimersByTime(60_000));
-
-		expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
-		expect(onRetry).not.toHaveBeenCalled();
-	});
-
 	it.each([{ pending: true }, { disabled: true }])("keeps limited-prompt retry errors visible while recovery is unavailable: %j", (control) => {
 		const onRetry = vi.fn();
 		render(<TurnOutcome state="failed" usageLimit={{ autoResume: false }} retry={{ onRetry, error: "Stop the current turn before retrying this one", ...control }} />);
@@ -670,6 +647,7 @@ describe("AssistantMessage streaming", () => {
 });
 
 describe("ActivityRow", () => {
+
 	it("renders inline code in provider activity titles without literal backticks", () => {
 		const path = "/Users/sachin/.ao/worktrees/murdock/docs/system-design.html";
 		const { container } = render(

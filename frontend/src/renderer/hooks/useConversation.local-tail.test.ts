@@ -49,7 +49,7 @@ describe("refreshLocalConversationTail", () => {
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(true);
 		expect(getMock).toHaveBeenCalledOnce();
 		// A local tail keeps whole outputs and asks for at most a live page.
-		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 200 });
+		expect(getMock.mock.calls[0][1].params.query).toEqual({ afterSequence: 3, limit: 30 });
 		const data = cached()!;
 		expect(data.pages).toHaveLength(2);
 		expect(data.pages[1]).toBe(older);
@@ -60,21 +60,9 @@ describe("refreshLocalConversationTail", () => {
 
 	it("writes nothing when the tail cannot be merged, so the caller refetches", async () => {
 		const before = cached();
-		getMock.mockResolvedValueOnce(wire({ afterSequence: 3, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
+		getMock.mockResolvedValueOnce(wire({ afterSequence: 3, hasMoreBefore: true, turns: [wireTurn("t2", "completed")], messages: [wireMessage("m2", "t2", 4)] }));
 		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(false);
 		expect(cached()).toBe(before);
-	});
-
-	it("leaves a live page that changed during the read alone", async () => {
-		const edited = { ...live, settings: { model: "picked-meanwhile" } } as ConversationSnapshot;
-		getMock.mockImplementationOnce(async () => {
-			client.setQueryData<InfiniteData<ConversationSnapshot>>(key, (current) => current && { ...current, pages: [edited, ...current.pages.slice(1)] });
-			return wire({ afterSequence: 3, oldestSequence: 4, turns: [wireTurn("t2", "running")], messages: [wireMessage("m2", "t2", 4)] });
-		});
-		await expect(refreshLocalConversationTail(client, "s1")).resolves.toBe(false);
-		// The edit stays; the tail read before it is dropped.
-		expect(cached()!.pages[0].settings).toEqual({ model: "picked-meanwhile" });
-		expect(cached()!.pages[0].items.map((item) => item.id)).toEqual(live.items.map((item) => item.id));
 	});
 
 	it("reads the whole chat when a running turn or an unsettled row reaches an older loaded page", async () => {

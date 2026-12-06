@@ -1366,9 +1366,9 @@ describe("steering refusals", () => {
 		);
 	});
 
-	async function steerFailingWith(code: string) {
+	async function steerFailingWith(code: string, message = "a compaction turn is running.") {
 		apiErrorCodeMock.mockReturnValue(code);
-		apiErrorMessageMock.mockReturnValue("a compaction turn is running.");
+		apiErrorMessageMock.mockReturnValue(message);
 		postMock.mockResolvedValue({ data: undefined, error: { code } });
 
 		const { result } = renderHook(() => useConversationCommands("ao-1"), { wrapper });
@@ -1442,8 +1442,7 @@ describe("steering refusals", () => {
 
 	// Daemon messages usually end without a full stop, so the advice would run on.
 	it("ends the daemon's sentence before the advice", async () => {
-		apiErrorMessageMock.mockReturnValueOnce("the agent did not collect the guidance within 5s");
-		const result = await steerFailingWith("CHAT_TURN_NOT_STEERABLE");
+		const result = await steerFailingWith("CHAT_TURN_NOT_STEERABLE", "the agent did not collect the guidance within 5s");
 		await waitFor(() => {
 			expect(result.current.steerRefusal).toBe(
 				"the agent did not collect the guidance within 5s. Try again once it finishes.",
@@ -1622,17 +1621,19 @@ describe("useConversationSkills polling", () => {
 		}
 	});
 
-	it("keeps polling once the catalog loads", async () => {
+	it("rechecks an early empty list quickly, then polls at the normal pace", async () => {
 		vi.useFakeTimers();
 		try {
-			// An empty catalog is a real answer, not a failure: polling continues so a
-			// skill published later becomes visible without a second event channel.
+			// An ACP agent publishes its commands a few seconds after it starts, so the
+			// first answer is often empty. It is asked again every few seconds until the
+			// empty answer has held for the grace period, then once a minute: an empty
+			// catalog is still a real answer, and a skill published later shows up.
 			getMock.mockResolvedValue({ data: { skills: [] } });
 			const queryClient = new QueryClient({
 				defaultOptions: { queries: { retry: false } },
 			});
 
-			renderHook(() => useConversationSkills("ao-skills-ok", true), {
+			const { result } = renderHook(() => useConversationSkills("ao-skills-ok", true), {
 				wrapper: skillsWrapper(queryClient),
 			});
 
@@ -1640,11 +1641,34 @@ describe("useConversationSkills polling", () => {
 				await vi.advanceTimersByTimeAsync(0);
 			});
 			expect(getMock).toHaveBeenCalledTimes(1);
+			expect(result.current.loading).toBe(true);
+			// Not yet the list to remember: it may still be filled in.
+			expect(result.current.settled).toBe(false);
 
 			await act(async () => {
-				await vi.advanceTimersByTimeAsync(60_000);
+				await vi.advanceTimersByTimeAsync(10_000);
 			});
-			expect(getMock).toHaveBeenCalledTimes(2);
+			expect(getMock.mock.calls.length).toBeGreaterThanOrEqual(4);
+
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(15_000);
+			});
+			// Believed now: `/` is an ordinary character again, and the empty list is
+			// what gets remembered, so removed skills stop being offered.
+			expect(result.current.loading).toBe(false);
+			expect(result.current.skills).toEqual([]);
+			expect(result.current.settled).toBe(true);
+			const settledCalls = getMock.mock.calls.length;
+
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(30_000);
+			});
+			expect(getMock).toHaveBeenCalledTimes(settledCalls);
+
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(35_000);
+			});
+			expect(getMock).toHaveBeenCalledTimes(settledCalls + 1);
 		} finally {
 			vi.useRealTimers();
 		}
