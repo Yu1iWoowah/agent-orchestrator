@@ -425,7 +425,7 @@ describe("SessionsBoardView", () => {
 					{ number: 12, state: "merged", url: "https://example.com/pull/12" },
 				]}
 				renderAvatar={(provider) => <span role="img" aria-label={provider}>C</span>}
-				session={{ ...baseSession, branch: "feat/portable", trackerIssueId: "github:42" }}
+				session={{ ...baseSession, branch: "feat/portable" }}
 				usage={{ accessibleLabel: "12,400 tokens", compactLabel: "12.4K tok" }}
 			/>,
 		);
@@ -457,7 +457,6 @@ describe("SessionsBoardView", () => {
 		expect(screen.getByText("5m ago")).toHaveAttribute("title", "Updated 2026-08-09T10:00:00Z");
 		expect(screen.getByText("feat/portable")).toHaveClass("text-muted-foreground");
 		expect(screen.getByText("5m ago")).toHaveClass("tabular-nums", "text-muted-foreground");
-		expect(screen.queryByText("github:42")).not.toBeInTheDocument();
 
 		fireEvent.click(screen.getByRole("button", { name: "portable task" }));
 		expect(onOpen).toHaveBeenCalledOnce();
@@ -486,11 +485,14 @@ describe("SessionsBoardView", () => {
 			/>,
 		);
 
-		// Ten open PRs share one state, so they share one row. The row has to wrap
-		// them; the alternative it must never fall back to is squeezing them into
-		// a single line, where the numbers paint over each other and past the card.
+		// Ten open PRs share one state, so they share one row. The card caps
+		// them initially and wraps the full row once expanded; it must never
+		// squeeze entries into a single line past the card edge.
 		const row = screen.getByRole("link", { name: "PR #5146 open" }).parentElement;
 		expect(row).toHaveClass("flex", "flex-wrap");
+
+		expect(screen.getAllByRole("link", { name: /^PR #\d+ open$/ })).toHaveLength(6);
+		fireEvent.click(screen.getByTestId("session-pr-overflow-toggle"));
 
 		const links = screen.getAllByRole("link", { name: /^PR #\d+ open$/ });
 		expect(links).toHaveLength(10);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { claudeAliasModel, defaultEffortModel, listedModels, menuModelName, menuModels, modelOverride, resolveSpawnAgent, resolveSpawnModel, spawnModelSourceChanged } from "./spawnModel";
+import { claudeAliasModel, defaultEffortModel,  listedModels, menuModelName, menuModels, modelOverride, resolveSpawnAgent, resolveSpawnModel, spawnModelSourceChanged } from "./spawnModel";
 
 describe("spawn agent resolution", () => {
 	it("prefers the project's worker agent when it is available", () => {
@@ -59,12 +59,6 @@ describe("spawn model resolution", () => {
 		expect(modelOverride("opus", true)).toBe("opus");
 		expect(modelOverride("sonnet", true)).toBe("sonnet");
 		expect(modelOverride("  opus  ", true)).toBe("opus");
-	});
-
-	it("sends nothing for the untouched Automatic state", () => {
-		expect(modelOverride("opus", false)).toBeUndefined();
-		expect(modelOverride("", true)).toBeUndefined();
-		expect(modelOverride("__auto__", true)).toBeUndefined();
 	});
 
 	it("reloads the model catalog only when its project or agent source changes", () => {

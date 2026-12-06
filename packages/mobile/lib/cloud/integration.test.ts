@@ -185,6 +185,7 @@ describe("board actions on cloud rows", () => {
 });
 
 describe("spawn sheet sources", () => {
+
 	it("offers only the agents this account has connected", () => {
 		const catalog = cloudAgentCatalog([connection("codex"), connection("claude-code")]);
 		expect(catalog.supported.map((agent) => agent.id)).toEqual(["claude-code", "codex", "cursor", "opencode"]);

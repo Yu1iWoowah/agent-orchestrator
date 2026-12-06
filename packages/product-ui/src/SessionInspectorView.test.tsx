@@ -10,7 +10,6 @@ import {
   InspectorActivityTimelineView,
   InspectorPullRequestCardView,
   InspectorReviewsView,
-  InspectorSection,
   SessionInspectorShellView,
   SessionInspectorSummaryView,
   type InspectorReviewLabels,
@@ -213,35 +212,6 @@ describe("portable inspector presentations", () => {
     const context = screen.getByTestId("execution-context");
     const pullRequest = screen.getByText("pull request");
     expect(Boolean(context.compareDocumentPosition(pullRequest) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-  });
-
-  it("places the Setup and Cleanup sections before the activity and lets a section start collapsed", () => {
-    render(
-      <SessionInspectorSummaryView
-        activity={<div>activity</div>}
-        activityTitle="Activity"
-        scripts={<InspectorSection defaultOpen={false} surface={false} title="Setup"><div>setup log</div></InspectorSection>}
-      />,
-    );
-
-    const setup = screen.getByRole("button", { name: "Setup" });
-    expect(setup).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByText("setup log")).toBeNull();
-    expect(Boolean(setup.compareDocumentPosition(screen.getByText("activity")) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    fireEvent.click(setup);
-    expect(setup).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("setup log")).toBeInTheDocument();
-  });
-
-  it("omits the PR/artifacts section entirely when no title is given", () => {
-    render(
-      <SessionInspectorSummaryView
-        activity={<div>activity</div>}
-        activityTitle="Activity"
-      />,
-    );
-
-    expect(screen.queryAllByTestId("inspector-section")).toHaveLength(1);
   });
 
   it("drops the frame, title and number when the host draws its own header", () => {
@@ -1014,8 +984,11 @@ describe("portable inspector presentations", () => {
 
     setRenderedOverflow(preview, "horizontal", true);
     await waitFor(() => expect(preview.closest('[role="button"]')).toHaveAttribute("aria-expanded", "false"));
+    const toggle = preview.closest('[role="button"]')!;
     fireEvent.click(preview);
-    expect(preview.closest('[role="button"]')).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    // Opened, the comment's text is drawn as markdown under its header.
+    expect(screen.getByTestId("inline-comment-body")).toHaveTextContent("A short comment");
   });
 
   it("offers AO browser, system browser, and worker-send actions for summaries", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildMobileContext, MOBILE_TELEMETRY_SCHEMA_VERSION } from "./context";
+import { buildMobileContext,  MOBILE_TELEMETRY_SCHEMA_VERSION } from "./context";
 
 describe("buildMobileContext", () => {
 	it("tags the native app as client=mobile with the OS platform", () => {

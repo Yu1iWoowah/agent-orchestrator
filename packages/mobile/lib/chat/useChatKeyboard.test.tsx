@@ -1,5 +1,5 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach,  expect, it, vi } from "vitest";
 
 type Listener = (event?: { height?: number; endCoordinates?: { height: number } }) => void;
 const fixture = vi.hoisted(() => ({
@@ -21,7 +21,7 @@ vi.mock("react-native-keyboard-controller", () => ({
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 24 }) }));
 vi.mock("expo-router/build/react-navigation/elements", () => ({ useHeaderHeight: () => 64 }));
 import { PLATFORM_KEYBOARD_SETTLE_MS } from "../session/keyboardInset";
-import { useChatKeyboard } from "./useChatKeyboard";
+import {  useChatKeyboard } from "./useChatKeyboard";
 
 let renderer: ReactTestRenderer | undefined;
 let latest: ReturnType<typeof useChatKeyboard> | undefined;

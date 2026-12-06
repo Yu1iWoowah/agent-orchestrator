@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const openedBy = vi.hoisted(() => vi.fn());
+const completeSignIn = vi.hoisted(() => vi.fn(async () => null));
+vi.mock("./account", () => ({ completeSignInFromCallback: completeSignIn }));
+vi.mock("./telemetry/uiUsageRegistry", async (importOriginal) => ({ ...(await importOriginal<object>()), reportOpenedBy: openedBy }));
+
 import { redirectSystemPath } from "./auth-callback-intent";
+
+beforeEach(() => openedBy.mockClear());
 
 describe("redirectSystemPath", () => {
 	it("drops the Android sign-in redirect while the app is running", () => {
@@ -29,3 +37,4 @@ describe("redirectSystemPath", () => {
 		expect(redirectSystemPath({ path: "ao-app://agent-login", initial: true })).toBe("/");
 	});
 });
+

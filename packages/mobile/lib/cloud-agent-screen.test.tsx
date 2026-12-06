@@ -10,6 +10,13 @@ const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: () => "#000000" }),
 }));
 
+vi.mock("./headerPill", async () => {
+	const React = await import("react");
+	return {
+		PillHeaderRight: ({ children }: { children?: React.ReactNode }) => children ?? null,
+		HeaderPillButton: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("HeaderPillButton", props, children),
+	};
+});
 vi.mock("expo-router", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);

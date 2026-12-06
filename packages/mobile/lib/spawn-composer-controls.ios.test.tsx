@@ -49,7 +49,7 @@ vi.mock("@expo/ui/swift-ui/modifiers", () => {
 	const record = (name: string) => (...args: unknown[]) => ({ modifier: name, args });
 	return {
 		...Object.fromEntries([
-			"accessibilityIdentifier", "accessibilityLabel", "aspectRatio", "backgroundOverlay", "buttonStyle", "clipShape", "contentShape", "controlSize", "disabled", "font",
+			"accessibilityIdentifier", "accessibilityLabel", "aspectRatio", "backgroundOverlay", "buttonStyle", "clipShape", "contentShape", "controlSize", "disabled", "dynamicTypeSize", "font",
 			"foregroundStyle", "frame", "glassEffect", "labelStyle", "layoutPriority", "lineLimit", "menuOrder", "opacity", "padding", "resizable", "tint", "truncationMode",
 		].map((name) => [name, record(name)])),
 		shapes: { rectangle: () => ({ shape: "rectangle" }) },
@@ -61,7 +61,7 @@ vi.mock("./spawn-composer", async () => {
 	// The shared shell is tested on its own; here it only holds the settings.
 	return { SpawnComposer: ({ settings, ...props }: { settings?: React.ReactNode }) => React.createElement("SpawnComposer", props, settings) };
 });
-import { SpawnComposerControls } from "./spawn-composer-controls.ios";
+import {  SpawnComposerControls } from "./spawn-composer-controls.ios";
 import { rootTouchStart } from "./touchOutside";
 import { touchTarget } from "./tokens";
 

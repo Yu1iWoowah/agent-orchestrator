@@ -10,6 +10,7 @@ const fixture = vi.hoisted(() => ({
 	options: [] as unknown[] | Error,
 	models: [] as unknown[],
 	harness: "claude-code",
+	skills: [] as unknown[],
 	patch: undefined as Promise<unknown[]> | undefined,
 }));
 vi.mock("../api", () => ({ apiRequest: fixture.request, ApiError: class extends Error {}, ATTACHMENT_REQUEST_TIMEOUT_MS: 1 }));
@@ -18,6 +19,8 @@ vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} } }));
 vi.mock("./conversationEvents", () => ({ subscribeConversationEvents: () => () => {} }));
 vi.mock("./conversationPoll", () => ({ conversationPollIntervalFor: () => null }));
+// Saving the transcript for after a restart is not under test here.
+vi.mock("./savedConversations", () => ({ conversationSaver: { schedule: () => {}, flush: async () => {} }, loadSavedConversation: async () => null }));
 import { useMobileConversation, type MobileConversation } from "./useConversation";
 
 const config = {} as ServerConfig;
@@ -37,7 +40,7 @@ async function open(id: string) {
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixture.controller = "ready"; fixture.capabilities = ["config_options"]; fixture.options = []; fixture.models = [];
-	fixture.harness = "claude-code"; fixture.patch = undefined;
+	fixture.harness = "claude-code"; fixture.patch = undefined; fixture.skills = [];
 	fixture.request.mockReset().mockImplementation(async (_cfg: ServerConfig, path: string) => {
 		if (path.includes("/conversation/config-options/")) return { json: async () => ({ options: await fixture.patch }) };
 		if (path.endsWith("/conversation/config-options")) {
@@ -45,6 +48,7 @@ beforeEach(() => {
 			return { json: async () => ({ options: fixture.options }) };
 		}
 		if (path.endsWith("/conversation/models")) return { json: async () => ({ models: fixture.models }) };
+		if (path.endsWith("/conversation/skills")) return { json: async () => ({ skills: fixture.skills }) };
 		return { json: async () => ({ controller: fixture.controller, capabilities: fixture.capabilities, harness: fixture.harness, messages: [] }) };
 	});
 });

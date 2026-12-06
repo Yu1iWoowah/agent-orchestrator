@@ -18,6 +18,7 @@ function deferred<T>() {
 }
 
 describe("createDesktopIdentitySync", () => {
+
 	it("discards a slow response from an obsolete connection set", async () => {
 		const a = deferred<DesktopTelemetryIdentity>();
 		const adopted: (DesktopTelemetryIdentity | null)[] = [];

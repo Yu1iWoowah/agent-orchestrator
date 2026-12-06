@@ -1,23 +1,27 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const fixtures = vi.hoisted(() => ({ platform: "android" as "android" | "ios" }));
+const fixtures = vi.hoisted(() => ({ platform: "android" as "android" | "ios", router: { canGoBack: () => true, back: () => {}, replace: () => {} }, navigation: { setOptions: vi.fn() } }));
 
 vi.mock("react-native", () => ({
 	Platform: { get OS() { return fixtures.platform; } },
 	StyleSheet: { create: (styles: object) => styles },
 	Pressable: "Pressable",
+	Text: "Text",
 	View: "View",
 }));
+vi.mock("expo-router", () => ({ useRouter: () => fixtures.router, useNavigation: () => fixtures.navigation }));
+vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 80 }));
+vi.mock("./frost", () => ({ Frost: "Frost", BAR_SEAM: 16, pillFrostStops: (height: number, tail: number) => [[0, height], [1, tail]] }));
 vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
 vi.mock("./cupertinoChevron", () => ({ CupertinoChevron: "CupertinoChevron" }));
 vi.mock("./pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: undefined, pressed: {} }) }));
 vi.mock("./ThemeProvider", () => {
-	const theme = { bgSurface: "#surface", borderDefault: "#border", textPrimary: "#text" };
+	const theme = { bgSurface: "#surface", borderDefault: "#border", textPrimary: "#text", textTertiary: "#tertiary" };
 	return { useTheme: () => theme, useThemedStyles: (make: (t: typeof theme) => object) => make(theme) };
 });
 
-import { HeaderPill, pillBackOptions } from "./headerPill";
+import { HeaderPill,   pillBackOptions } from "./headerPill";
 
 let renderer: ReactTestRenderer | undefined;
 

@@ -39,15 +39,8 @@ describe("session header controls", () => {
 	});
 
 	it("opens the session's files from the composer's changes strip", () => {
-		expect(session).toContain("changes={changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined}");
-	});
-
-	// Pull Requests is a page of its own, opened over the session so back
-	// returns to it.
-	it("opens the Pull Requests page over the session for several PRs", () => {
-		expect(session).toContain('else openPage("/prs");');
-		expect(session).not.toContain("/(tabs)/prs");
-		expect(session).not.toMatch(/dismissTo\(\{\s*pathname: "\/prs"/);
+		expect(session).toContain("changeSummary?.files ? { ...changeSummary, onOpen: filesNavigation.openChanges } : undefined");
+		expect(session).toContain("changes={composerChanges}");
 	});
 
 	it("goes back down to the board from the session route's empty states", () => {

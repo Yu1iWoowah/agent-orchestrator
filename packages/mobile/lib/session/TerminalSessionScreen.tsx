@@ -59,6 +59,7 @@ import { useTerminalMux } from "./useTerminalMux";
 import { InterfaceSwitchCard } from "./InterfaceSwitchCard";
 import { createPaintDetector, TERMINAL_PAINT_WAIT_MS } from "./terminalPaint";
 import { useInterfaceHandoff } from "./useInterfaceHandoff";
+import { useSessionContentShown } from "../telemetry/useSessionSurface";
 
 const FONT_SIZE = 12;
 
@@ -193,7 +194,9 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 				if (!switchingRef.current) showNotice(terminalExitedCopy(code), code === 0 ? "info" : "error");
 				setNotFound(true);
 			},
-			onOutput: (bytes) => {
+			// Only output that reached a ready xterm: a chunk held while the
+			// WebView is replaced is not on screen yet.
+			onDrawn: (bytes) => {
 				if (paintedRef.current || !detectPaintRef.current(bytes)) return;
 				paintedRef.current = true;
 				setPainted(true);
@@ -272,6 +275,7 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 	const dead = notFound || (!shellOnly && known ? isRuntimeGone(known) : false);
 	// Polled so the globe can advertise the optional App preview tab.
 	const hasPreview = useSessionPreview(activeConfig, id, !shellOnly);
+	// Only an agent session can hold a simulator or emulator for the menu to open.
 	// The terminal's artifacts, in its "⋯" once the agent has written something.
 	const artifactCount = !shellOnly && known && "artifacts" in known ? deliverableArtifacts(known.artifacts ?? []).length : 0;
 	const openArtifacts = useCallback(() => {
@@ -382,6 +386,9 @@ export default function TerminalScreen({ session: resolved }: { session?: RouteS
 		restartPaintWait();
 	}, [restartPaintWait, terminalHandleId]);
 	const startLoaderShown = !painted && !paintWaitOver && !dead && !viewGone && !switchCardShown && status !== "error";
+	// Opening the session is timed until its first output is drawn and nothing
+	// covers it: not the terminated or dead-view overlays, nor the switch card.
+	useSessionContentShown(painted && !dead && !viewGone && !switchCardShown);
 
 	useLayoutEffect(() => {
 		xtermReadyRef.current = false;

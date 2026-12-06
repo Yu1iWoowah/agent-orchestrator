@@ -2,17 +2,19 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HostedSession } from "./hostedRows";
 import type { HostSnapshot } from "./otherHosts";
-import type { SessionPRSummary } from "./api";
+import type {  SessionPRSummary } from "./api";
 
 const fixture = vi.hoisted(() => ({
 	allSessions: [] as HostedSession[], hostStates: [] as HostSnapshot[],
 	cardRenders: [] as string[], params: {} as { hostId?: string; projectId?: string },
 	configForHost: vi.fn(() => ({ host: "ao.test", httpPort: "3011", muxPort: "3011", password: "test" })),
 	summaries: new Map<string, SessionPRSummary>(),
-	reload: vi.fn(), focus: undefined as (() => void) | undefined, summaryTargets: [] as unknown[][],
+	reload: vi.fn(), refreshAll: vi.fn(async () => {}), focus: undefined as (() => void) | undefined, summaryTargets: [] as unknown[][],
+	getArchivedPRSessions: vi.fn(),
 	theme: new Proxy({}, { get: () => "#888888" }),
 	router: { push: vi.fn(), navigate: vi.fn(), back: vi.fn(), canGoBack: () => true, replace: vi.fn() },
 }));
+vi.mock("./useHeaderOverlap", () => ({ useGlassBarInset: () => 0, useHeaderOverlap: () => 0 }));
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	return {
@@ -45,7 +47,8 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: {} }));
 vi.mock("expo-secure-store", () => ({}));
 vi.mock("./installId", () => ({}));
 vi.mock("./sentry", () => ({}));
-vi.mock("./store", () => ({ useApp: () => ({ ...fixture, activeProjectId: "all", refreshAll: vi.fn() }) }));
+vi.mock("./api", async (importOriginal) => ({ ...(await importOriginal<typeof import("./api")>()), getArchivedPRSessions: fixture.getArchivedPRSessions }));
+vi.mock("./store", () => ({ useApp: () => ({ ...fixture, activeProjectId: "all" }) }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixture.theme, useThemeState: () => ({ scheme: "dark" }), useThemedStyles: (factory: (theme: object) => object) => factory(fixture.theme) }));
 vi.mock("./icons", () => ({ Feather: "Feather" }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn() } }));
@@ -59,9 +62,11 @@ vi.mock("./Toast", () => ({ ToastHost: "ToastHost" }));
 vi.mock("./pageNavigation", () => ({ useOpenPage: () => vi.fn() }));
 vi.mock("./pr-filter-control", () => ({ PRFilterControl: "PRFilterControl" }));
 vi.mock("./ProjectSwitcher", () => ({ ProjectSwitcher: "ProjectSwitcher" }));
-vi.mock("./StaleBanner", () => ({ StaleBanner: "StaleBanner" }));
+vi.mock("./FreshnessLine", () => ({ FreshnessLine: "FreshnessLine" }));
 vi.mock("./UnpairedState", () => ({ UnpairedState: "UnpairedState" }));
-vi.mock("./useBoardFailure", () => ({ useBoardFailure: () => ({}) }));
+vi.mock("./useBoardFailure", () => ({ useBoardFailure: () => ({}), useBoardFailureKind: () => "unreachable" }));
+// Its own focus effect would replace the screen's in this file's single-callback focus fixture.
+vi.mock("./telemetry/useErrorShown", () => ({ useErrorShown: () => {} }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 vi.mock("./usePRSummaries", () => ({ PR_SUMMARY_REUSE_MS: 60_000, usePRSummaries: (targets: unknown[]) => {
 	fixture.summaryTargets.push(targets);
@@ -75,6 +80,7 @@ vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({ sessionsLoaded: tru
 vi.mock("./cloud/useCloudPRSummaries", () => ({ useCloudPRSummaries: () => cloudLookup }));
 
 import PRsScreen from "../app/prs/index";
+import {  resetPRMerges } from "./prMergeTracker";
 let renderer: ReactTestRenderer | undefined;
 function session(hostId: string): HostedSession {
 	return {
@@ -89,11 +95,13 @@ beforeEach(() => {
 	fixture.allSessions = [session("mac"), session("windows")];
 	fixture.hostStates = fixture.allSessions.map(s => ({
 		hostId: s.hostId, name: s.hostName, appearance: { symbol: "desktop" }, endpoints: [], config: null,
-		sessions: [s], connection: "open", notificationsUnread: 0, loading: false, error: null, errorStatus: null,
+		sessions: [s], reach: { phase: "connected", attempting: false }, connection: "open", notificationsUnread: 0, loading: false, error: null, errorStatus: null,
 		projects: [], projectsKnown: true, orchestrators: [], orchestratorId: null, stats: {}, lastSyncAt: 0,
 	}));
 	fixture.cardRenders = []; fixture.params = {}; fixture.summaries.clear();
-	fixture.reload.mockClear(); fixture.focus = undefined; fixture.summaryTargets = [];
+	fixture.reload.mockClear(); fixture.refreshAll.mockReset(); fixture.refreshAll.mockImplementation(async () => {}); fixture.focus = undefined; fixture.summaryTargets = [];
+	fixture.getArchivedPRSessions.mockReset();
+	resetPRMerges();
 });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -146,6 +154,7 @@ it("redraws only the card whose rich summary has loaded", () => {
 	expect(fixture.cardRenders).toHaveLength(1);
 	expect(fixture.cardRenders[0]).toContain("Rich PR title");
 });
+
 it("scopes PRs to the requested host and project", () => {
 	fixture.params = { hostId: "windows", projectId: "same-project" };
 	act(() => { renderer = create(<PRsScreen />); });

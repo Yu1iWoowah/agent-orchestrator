@@ -10,7 +10,9 @@ const fixtures = vi.hoisted(() => ({
 	unregister: undefined as unknown as Fn,
 	register: undefined as unknown as Fn,
 	forgetDrafts: undefined as unknown as Fn,
-	accountChanged: undefined as undefined | ((account: { id: string; email: string } | null) => void),
+	forgetAccountState: undefined as unknown as Fn,
+	accountChanged: undefined as undefined | ((account: { id: string; email: string } | null, change?: { expired?: true }) => void),
+	accountState: { kind: "signed-in", account: { id: "u1", email: "u@example.com" } } as { kind: string; account?: { id: string; email: string } },
 	signOutOfAccount: undefined as unknown as Fn,
 }));
 
@@ -20,8 +22,9 @@ vi.mock("expo/fetch", () => ({ fetch: () => undefined }));
 vi.mock("expo-router", () => ({ router: { push: () => undefined } }));
 vi.mock("../account", () => ({
 	getAccountAccessToken: async () => "token",
-	loadAccount: async () => ({ id: "u1", email: "u@example.com" }),
-	onAccountChange: (listener: (account: { id: string; email: string } | null) => void) => {
+	loadAccountState: async () => fixtures.accountState,
+	getAccountState: () => fixtures.accountState,
+	onAccountChange: (listener: (account: { id: string; email: string } | null, change?: { expired?: true }) => void) => {
 		fixtures.accountChanged = listener;
 		return () => {};
 	},
@@ -31,6 +34,7 @@ vi.mock("../account", () => ({
 vi.mock("../accountHosts", () => ({ clearAccountHosts: async () => {}, syncAccountHosts: async () => {} }));
 vi.mock("../appStatePoll", () => ({ shouldPoll: () => false }));
 vi.mock("./drafts", () => ({ forgetCloudDrafts: (...args: unknown[]) => fixtures.forgetDrafts(...args) }));
+vi.mock("../forgetLocalState", () => ({ forgetAccountState: (...args: unknown[]) => fixtures.forgetAccountState(...args) }));
 vi.mock("./push", () => ({
 	registerCloudPush: (...args: unknown[]) => fixtures.register(...args),
 	unregisterCloudPush: (...args: unknown[]) => fixtures.unregister(...args),
@@ -67,7 +71,9 @@ beforeEach(() => {
 	fixtures.unregister = vi.fn(async () => true);
 	fixtures.register = vi.fn(async () => ({ ok: true }));
 	fixtures.forgetDrafts = vi.fn(async () => {});
+	fixtures.forgetAccountState = vi.fn(async () => {});
 	fixtures.signOutOfAccount = vi.fn(async () => {});
+	fixtures.accountState = { kind: "signed-in", account: { id: "u1", email: "u@example.com" } };
 	fixtures.client = {
 		getMe: vi.fn(async () => me("a")),
 		listProjects: vi.fn(async (orgId: string) => page([project(`${orgId}-p`, orgId)])),
@@ -156,8 +162,11 @@ describe("CloudProvider", () => {
 		expect(fixtures.forgetDrafts).not.toHaveBeenCalled();
 		await act(async () => { fixtures.accountChanged?.({ id: "u2", email: "v@example.com" }); await flush(); });
 		expect(fixtures.forgetDrafts).toHaveBeenCalledTimes(1);
+		// With what the app kept across being closed while that account was signed in.
+		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u1");
 		await act(async () => { fixtures.accountChanged?.(null); await flush(); });
 		expect(fixtures.forgetDrafts).toHaveBeenCalledTimes(2);
+		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u2");
 	});
 
 	// The clearing runs in the background: the next account's Cloud screens,

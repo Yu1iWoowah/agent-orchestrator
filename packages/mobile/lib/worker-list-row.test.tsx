@@ -1,10 +1,10 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { describe, expect, it, vi } from "vitest";
+import {  describe, expect, it, vi } from "vitest";
 import type { DashboardSession } from "./api";
 import { createContext, createElement, useContext, useImperativeHandle, Fragment } from "react";
 
 const appContext = createContext({ currentHostId: "host-1", notificationsUnread: 0 });
-const counters = vi.hoisted(() => ({ renders: 0, scrollToOffset: vi.fn(), foreground: (_state: string) => {}, focus: () => {} }));
+const counters = vi.hoisted(() => ({ openPage: vi.fn(), renders: 0, scrollToOffset: vi.fn(), foreground: (_state: string) => {}, focus: () => {} }));
 const boardStore = vi.hoisted(() => ({
 	// The board reads each machine's freshness; no live sync time belongs to any here.
 	getPrimaryLastSyncAt: () => undefined,
@@ -16,6 +16,7 @@ const boardStore = vi.hoisted(() => ({
 const archivePages = vi.hoisted(() => ({
 	requests: [] as { hostId?: string; cursor?: string | null; resolve(page: { sessions: unknown[]; nextCursor: string | null }): void; reject(cause: unknown): void }[],
 }));
+vi.mock("./chat/LatticeCometLoader", () => ({ LatticeCometLoader: () => null }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() } }));
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
@@ -60,7 +61,7 @@ vi.mock("./agentsView", async (importOriginal) => ({
 	workerRowPresentation: () => { counters.renders++; return { title: "Polish workers", project: "Agent Orchestrator", branch: "feat/mobile", trailing: "2m", trailingKind: "time" }; },
 	workerStatusGlyph: () => undefined,
 }));
-vi.mock("./prView", () => ({ toneColor: () => "tone" }));
+vi.mock("./prView", async (importOriginal) => ({ ...await importOriginal<typeof import("./prView")>(), toneColor: (_t: unknown, tone: string) => `tone:${tone}` }));
 vi.mock("./theme", () => ({ statusVisual: () => ({ label: "Working", color: "orange", breathing: false }) }));
 vi.mock("./ThemeProvider", () => {
 	const theme = {
@@ -70,7 +71,7 @@ vi.mock("./ThemeProvider", () => {
 		blue: "blue", green: "green", purple: "purple", orange: "orange", amber: "amber",
 		tintBlue: "blue-tint", tintGreen: "green-tint", tintPurple: "purple-tint", tintOrange: "orange-tint", tintAmber: "amber-tint",
 	};
-	return { useTheme: () => theme, useThemedStyles: (factory: (value: typeof theme) => unknown) => factory(theme) };
+	return { useTheme: () => theme, useThemeState: () => ({ scheme: "dark" }), useThemedStyles: (factory: (value: typeof theme) => unknown) => factory(theme) };
 });
 vi.mock("./worker-action-model", async (importOriginal) => ({
 	...await importOriginal<typeof import("./worker-action-model")>(),
@@ -84,7 +85,12 @@ vi.mock("./store", () => ({ useApp: () => ({ ...boardStore, ...useContext(appCon
 vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaListener: "SafeAreaListener" }));
 vi.mock("react-native-reanimated", () => ({
-	default: { FlatList: TestList },
+	default: { FlatList: TestList, View: "AnimatedView" },
+	useSharedValue: (value: number) => ({ value }),
+	useAnimatedStyle: (style: () => object) => style(),
+	withSequence: (...steps: number[]) => steps.at(-1),
+	withSpring: (value: number) => value,
+	withTiming: (value: number) => value,
 	LayoutAnimationConfig: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 	LinearTransition: { duration: () => ({}) },
 }));
@@ -93,10 +99,10 @@ function TestList({ ref, ...props }: { ref?: React.Ref<unknown>; data: {key: str
 	useImperativeHandle(ref, () => ({ scrollToOffset: counters.scrollToOffset }), []);
 	return createElement("virtual-list", props, props.data.map(item => <Fragment key={item.key}>{props.renderItem({ item })}</Fragment>));
 }
-vi.mock("./pageNavigation", () => ({ useOpenPage: () => vi.fn() }));
-vi.mock("./reviewView", () => ({ reviewRouteForSession: () => undefined }));
+vi.mock("./pageNavigation", () => ({ useOpenPage: () => counters.openPage }));
+vi.mock("./reviewView", async (importOriginal) => ({ ...await importOriginal<typeof import("./reviewView")>(), reviewRouteForPR: (sessionId: string, pr: { number: number }) => ({ pathname: "/review/[sessionId]", params: { sessionId, prNumber: String(pr.number) } }) }));
 
-import { WorkerListRow } from "./worker-list-row";
+import {  WorkerListRow } from "./worker-list-row";
 import { WorkerBoardList } from "./worker-board-list";
 
 const session: DashboardSession = {
@@ -237,15 +243,13 @@ describe("WorkerListRow", () => {
 			renderer = create(<WorkerListRow session={session} projectName="Agent Orchestrator" unreachable isRenaming={false} nowBucket={1} {...handlers} />);
 		});
 		const dimmed = renderer.root.findAll((node) => Array.isArray(node.props.style) && node.props.style.some((value: { opacity?: number } | false) => value && value.opacity === 0.5));
-		expect(dimmed.length).toBeGreaterThanOrEqual(2);
+		// The whole row dims as one, lead and lines together.
+		expect(dimmed.length).toBeGreaterThanOrEqual(1);
 		expect(renderer.root.findAll((node) => typeof node.props.accessibilityLabel === "string" && node.props.accessibilityLabel.endsWith("Last known; its machine can't be reached.")).length).toBeGreaterThan(0);
 	});
 
 });
 
-// Haptics mark an outcome or a destructive confirmation; opening a row,
-// pressing a rail control or folding a section stays silent, and one action
-// never buzzes twice.
 describe("worker board haptics", () => {
 	it("fires one warning as Archive asks to confirm, and nothing for the presses before it", async () => {
 		const { haptics } = await import("./haptics");

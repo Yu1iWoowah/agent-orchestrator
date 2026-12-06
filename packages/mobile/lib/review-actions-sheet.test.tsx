@@ -127,12 +127,6 @@ function sheet(overrides: Partial<ReviewActionsSheetProps> = {}): ReviewActionsS
 		onPolicyChange: vi.fn(),
 		externalReviewers: [{ id: "octocat", detail: "2 comments", busy: false }, { id: "hubot", detail: "1 comment", busy: true }],
 		onRerequest: vi.fn(),
-		feedback: [{
-			id: "unresolved",
-			title: "Unresolved comments",
-			footer: "Use ⋯ to open the exact GitHub file and line.",
-			items: [{ key: "c1", author: "octocat", meta: "GitHub · open", location: "src/a.ts:4", body: "Rename this.", bodyMissing: false, notInjected: true, sent: true, menuLabel: "Actions for octocat's comment", actions: [], working: false }],
-		}],
 		...overrides,
 	};
 }
@@ -167,7 +161,7 @@ describe("review actions sheet on Android", () => {
 	it("marks section titles as headers", async () => {
 		const root = await render(<ReviewActionsSheet {...sheet()} />);
 		const headers = root.findAll((node) => node.type === ("Text" as never) && node.props.accessibilityRole === "header");
-		expect(headers.map((node) => node.props.children)).toEqual(["Automation", "Orchestrator reviewer", "External reviewers", "Unresolved comments"]);
+		expect(headers.map((node) => node.props.children)).toEqual(["Automation", "Orchestrator reviewer", "External reviewers"]);
 	});
 
 	it("announces failures", async () => {
@@ -201,14 +195,6 @@ describe("review actions sheet on iOS", () => {
 		expect(busy.findAllByType("ProgressView" as never)).toHaveLength(1);
 		idle.props.onPress();
 		expect(onRerequest).toHaveBeenCalledWith("octocat");
-	});
-
-	it("lists feedback with its menu and whether it was sent", async () => {
-		const root = await render(<IOSReviewActionsSheet {...sheet()} />);
-		expect(root.findByType("ItemActionsPullDown" as never).props).toMatchObject({ accessibilityLabel: "Actions for octocat's comment", disabled: false });
-		const texts = root.findAllByType("SwiftText" as never).map((text) => text.props.children);
-		expect(texts).toEqual(expect.arrayContaining(["Rename this.", "Not automatically sent to the worker"]));
-		expect(root.findAll((node) => node.type === ("Label" as never) && node.props.title === "Sent to worker")).toHaveLength(1);
 	});
 
 	it("reads each new failure aloud once", async () => {

@@ -1,13 +1,19 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const keyboard = vi.hoisted(() => ({ height: { value: 0 } }));
-vi.mock("react-native-keyboard-controller", () => ({ useReanimatedKeyboardAnimation: () => keyboard }));
+const keyboard = vi.hoisted(() => ({ height: { value: 0 }, onStart: undefined as undefined | ((event: { height: number }) => void) }));
+vi.mock("react-native-keyboard-controller", () => ({
+	useReanimatedKeyboardAnimation: () => keyboard,
+	useKeyboardHandler: (handler: { onStart(event: { height: number }): void }) => { keyboard.onStart = handler.onStart; },
+	useReanimatedFocusedInput: () => ({ input: { value: null } }),
+}));
 vi.mock("react-native-reanimated", async () => {
 	const React = await import("react");
 	return {
 		default: { View: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("AnimatedView", props, children) },
 		useAnimatedStyle: (style: () => unknown) => style,
+		useSharedValue: <T,>(value: T) => React.useRef({ value }).current,
+		runOnJS: <F,>(fn: F) => fn,
 	};
 });
 

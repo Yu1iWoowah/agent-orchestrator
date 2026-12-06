@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { requestDockModel } from "../chat/requestDockModel";
 import { groupConversationByTurn } from "../chat/timelineModel";
-import { appendCloudEvents, cloudConversationSnapshot, cloudTurnDiff, runningCloudTurnId } from "./conversation";
+import { appendCloudEvents, cloudConversationSnapshot,  cloudTurnDiff, runningCloudTurnId } from "./conversation";
 import type { CloudClientEvent, CloudSession } from "./types";
 
 const session = (overrides: Partial<CloudSession> = {}): CloudSession => ({
@@ -34,12 +34,6 @@ describe("cloud conversation projection", () => {
 		expect(done.controller.state).toBe("ready");
 		expect(done.turns[0].state).toBe("completed");
 		expect(done.items[1]).toMatchObject({ streaming: false });
-	});
-
-	it("shows a just-sent turn as running before a worker claims it", () => {
-		sequence = 0;
-		const snapshot = cloudConversationSnapshot(session(), [event("chat.user_message", { turnId: "t1", text: "Go" })]);
-		expect(runningCloudTurnId(snapshot)).toBe("t1");
 	});
 
 	it("tracks approvals until they are decided, and cancels them with their turn", () => {

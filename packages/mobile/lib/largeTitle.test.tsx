@@ -11,10 +11,10 @@ const fixtures = vi.hoisted(() => ({
 
 vi.mock("expo-router", () => ({ useNavigation: () => ({ setOptions: fixtures.setOptions }) }));
 vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 80 }));
-vi.mock("./frost", () => ({ Frost: "Frost", FROST_TAIL: 32, BAR_SEAM: 16, frostStops: (height: number, tail?: number) => (tail === undefined ? [[0, height]] : [[0, height], [1, tail]]) }));
+vi.mock("./frost", () => ({ Frost: "Frost", FROST_TAIL: 32, BAR_SEAM: 16, SEAM_STOPS: [[0, 0.9], [1, 0]], frostStops: (height: number, tail?: number) => (tail === undefined ? [[0, height]] : [[0, height], [1, tail]]) }));
 vi.mock("react-native", () => ({
 	Platform: { get OS() { return fixtures.platform; } },
-	StyleSheet: { create: (styles: object) => styles, hairlineWidth: 0.5 },
+	StyleSheet: { create: (styles: object) => styles, hairlineWidth: 0.5, absoluteFill: { position: "absolute" } },
 	View: "View",
 }));
 vi.mock("react-native-reanimated", async () => {
@@ -23,32 +23,32 @@ vi.mock("react-native-reanimated", async () => {
 	return {
 		default: { Text: host("AnimatedText"), View: host("AnimatedView") },
 		// Records each write under the value's place in creation order (the
-		// title's collapse first, then the frost's), so a test can tell a
+		// title's collapse first, then the solid bar's seam), so a test can tell a
 		// crossing from a repeat.
 		useSharedValue: (initial: number) => {
 			const id = React.useRef(fixtures.values++).current;
 			return React.useRef({
 				_value: initial,
 				get value() { return this._value; },
-				set value(next: number) { fixtures.writes.push(`${id === 0 ? "title" : "frost"}:${next}`); this._value = next; },
+				set value(next: number) { fixtures.writes.push(`${id === 0 ? "title" : "seam"}:${next}`); this._value = next; },
 			}).current;
 		},
 		useAnimatedStyle: () => ({}),
 		withTiming: (value: number) => value,
 	};
 });
-vi.mock("./ThemeProvider", () => ({ useTheme: () => ({ textPrimary: "#textPrimary", borderDefault: "#borderDefault" }) }));
+vi.mock("./ThemeProvider", () => ({ useTheme: () => ({ textPrimary: "#textPrimary", borderDefault: "#borderDefault", bgBase: "#bgBase" }) }));
 
-import { LARGE_TITLE_COLLAPSE_AT, largeTitleCollapsed, useLargeTitle } from "./largeTitle";
+import { LARGE_TITLE_COLLAPSE_AT, largeTitleCollapsed,   useLargeTitle } from "./largeTitle";
 
 type Result = ReturnType<typeof useLargeTitle>;
 
 let renderer: ReactTestRenderer | undefined;
 
-function renderHook(onScroll?: Parameters<typeof useLargeTitle>[1]): { current: Result } {
+function renderHook(onScroll?: Parameters<typeof useLargeTitle>[1], options?: Parameters<typeof useLargeTitle>[2]): { current: Result } {
 	const ref = { current: undefined as unknown as Result };
 	function Probe() {
-		ref.current = useLargeTitle("Workers", onScroll);
+		ref.current = useLargeTitle("Workers", onScroll, options);
 		return null;
 	}
 	act(() => { renderer = create(<Probe />); });
@@ -112,19 +112,10 @@ describe("useLargeTitle", () => {
 
 	it("scales the title on its crossings alone, and still calls the page's own handler on every move", () => {
 		const onScroll = vi.fn();
-		const result = renderHook(onScroll);
+		const result = renderHook(onScroll, { backdrop: "frost" });
 		for (const y of [10, 20, 40, 60, 80, 20, 5, 0]) result.current.onScroll!(scrollTo(y));
 		expect(fixtures.writes).toEqual(["title:1", "title:0"]);
 		expect(onScroll).toHaveBeenCalledTimes(8);
-	});
-
-	it("always frosts the bar and its tail, even at rest, so the bar never reads as see-through", () => {
-		const result = renderHook();
-		const edge = mount(<>{result.current.edge}</>);
-		const frost = edge.root.findByType("Frost" as never);
-		expect(frost.props).toMatchObject({ from: "top", stops: [[0, 80]] });
-		expect(Object.assign({}, ...frost.props.style).height).toBe(80 + 32);
-		expect(edge.root.findAllByType("AnimatedView" as never)).toHaveLength(0);
 	});
 });
 
@@ -132,7 +123,7 @@ describe("the title's accessory", () => {
 	function renderWith(accessory: React.ReactNode): { current: Result } {
 		const ref = { current: undefined as unknown as Result };
 		function Probe() {
-			ref.current = useLargeTitle("Workers", undefined, { accessory });
+			ref.current = useLargeTitle("Workers", undefined, { accessory, backdrop: "frost" });
 			return null;
 		}
 		act(() => { renderer = create(<Probe />); });

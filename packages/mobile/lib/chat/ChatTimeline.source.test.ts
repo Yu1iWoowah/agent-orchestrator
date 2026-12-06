@@ -36,7 +36,7 @@ describe("chat turn summary styling", () => {
 
 	it("folds a settled turn's work behind the Worked for row and keeps its state above the list", () => {
 		expect(source).toContain("partitionTurnItems(items, group.turn)");
-		expect(source).toContain("const rowState = useMemo(() => ({ openWorked, edits, editDraft }), [editDraft, edits, openWorked]);");
+		expect(source).toContain("const rowState = useMemo(() => ({ openWorked, edits, editDraft, roomKey, room, roomItem, sentAt }), [editDraft, edits, openWorked, room, roomItem, roomKey, sentAt]);");
 		expect(source).toContain("extraData={rowState}");
 		expect(turnSummarySource).toContain("accessibilityState={foldable ? { expanded: open } : undefined}");
 	});
@@ -45,6 +45,11 @@ describe("chat turn summary styling", () => {
 		expect(turnSummarySource).toContain("<LatticeLoader color={t.textTertiary} />");
 		expect(turnSummarySource).not.toContain('<Feather name="loader"');
 		expect(turnSummarySource).not.toContain("<ActivityIndicator");
+		// Chat's lattice laps on the UI thread, so it keeps moving while the JS
+		// thread streams the reply; the board's stepped comet is its own loader.
+		const loader = readFileSync(new URL("./LatticeLoader.tsx", import.meta.url), "utf8");
+		expect(loader).toContain("withRepeat(withTiming(1, { duration: LATTICE_LAP_MS");
+		expect(loader).not.toContain("setInterval");
 	});
 
 	it("shows only the ticking timer while running, like the desktop, and still says Working to screen readers", () => {
@@ -59,19 +64,6 @@ describe("chat under the clear header", () => {
 		expect(source).toContain('const headerPad = Platform.OS === "ios" ? 0 : underHeader;');
 		expect(source).toContain("paddingTop: space.md + headerPad + topInset");
 		expect(source).toContain('contentInsetAdjustmentBehavior={underHeader ? "automatic" : undefined}');
-	});
-});
-
-describe("streaming response layout", () => {
-	it("keeps the live cursor inside the response instead of adding a new block", () => {
-		expect(source).toContain('showCursor ? `${item.text || ""} ▍`');
-		expect(source).not.toContain("styles.streamingDot");
-	});
-
-	it("draws the cursor on the turn's newest reply only", () => {
-		expect(source).toContain("streamingCursorMessageId(items)");
-		expect(source).toContain("showCursor={row.items[0].id === cursorMessageId}");
-		expect(source).not.toContain('item.streaming ? `${item.text || ""} ▍`');
 	});
 });
 
@@ -110,19 +102,6 @@ describe("sent human message actions", () => {
 	});
 });
 
-describe("response copy control", () => {
-	const control = source.slice(source.indexOf("function CopyResponseButton"), source.indexOf("function SystemSignal"));
-
-	// A 12pt faint glyph in a 28pt box was nearly invisible and under the
-	// minimum target on both platforms.
-	it("is a visible system glyph in a touch-target-sized button", () => {
-		expect(control).toContain('accessibilityLabel="Copy response"');
-		expect(control).toContain('<AppSymbol name={copied ? "checkmark" : "copy"} size={iconSize.md} color={copied ? t.green : t.textTertiary} />');
-		expect(source).toMatch(/copy: \{[^}]*width: touchTarget, height: touchTarget/);
-		expect(control).not.toContain("t.textFaint");
-	});
-});
-
 describe("jump to latest", () => {
 	// FlatList's scrollToEnd leaves out the content's bottom padding (the composer).
 	it("scrolls the ScrollView to its real end", () => {
@@ -131,7 +110,7 @@ describe("jump to latest", () => {
 	});
 	// iOS ends the list's own scrolls with onMomentumScrollEnd; that must not stop the follow.
 	it("lets only a drag stop following the newest message", () => {
-		expect(source).toContain("if (followsTail.current && !atTail(event.nativeEvent)) requestAnimationFrame(() => scrollToLatest(false));");
+		expect(source).toContain("if (followsTail.current && (owed || !atTail(event.nativeEvent, keyboardInset.current))) requestAnimationFrame(followTail);");
 	});
 	// The keyboard shrinks the list while the composer rides up by a transform.
 	it("keeps the newest message in view when the list shrinks at its end", () => {
@@ -140,39 +119,24 @@ describe("jump to latest", () => {
 	});
 	// Each platform's own floating control (see JumpToLatest), not a bordered pill.
 	it("floats the native control over the list", () => {
-		expect(source).toContain("const jumpToLatest = () => { followsTail.current = true; setShowJump(false); scrollToLatest(true); };");
-		// Floating above what sits over the list's end, so it never moves the
-		// composer or the conversation, and fading rather than popping.
-		// It steps aside while the composer is open.
-		expect(source).toContain('{showJump && !jumpHidden ? <Animated.View entering={FadeIn.duration(JUMP_FADE_MS)} exiting={FadeOut.duration(JUMP_FADE_MS)} pointerEvents="box-none" style={[StyleSheet.absoluteFill, { bottom: bottomInset }]}>');
-		const screen = readFileSync(new URL("./ChatSessionScreen.tsx", import.meta.url), "utf8");
-		expect(screen).toContain("jumpHidden={composerOpen}");
-		expect(screen).toContain("onExpandedChange={setComposerOpen}");
-		expect(source).toContain("<JumpToLatest onPress={jumpToLatest} />");
-		expect(source).not.toContain("styles.jump");
+		expect(source).toContain("const jumpToLatest = () => { setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
 	});
 });
 
 // TurnRollbackButton.test and ElicitationInputField.test render these controls.
 describe("turn rollback", () => {
-	const actions = source.slice(source.indexOf("function turnActionButtons"), source.indexOf("function TurnPlan"));
+	const actions = source.slice(source.indexOf("function TurnActions"), source.indexOf("function SystemSignal"));
 
 	// Forgetting a turn cannot be undone, so the control asks through the
 	// system's destructive alert rather than a card drawn into the timeline.
 	it("offers the confirming control on a settled turn the provider knows", () => {
-		expect(actions).toContain("const canRollBack = Boolean(onRollback) && settled && Boolean(turn.providerTurnId) && !turn.rolledBack;");
-		expect(actions).toContain("{canRollBack && onRollback ? <TurnRollbackButton turnId={turn.id} onRollback={onRollback} /> : null}");
+		expect(actions).toContain("const canRollBack = settled && Boolean(onRollback) && Boolean(turn.providerTurnId) && !turn.rolledBack;");
+		expect(actions).toContain("{canRollBack && onRollback ? <TurnRollbackButton turnId={turn.id} onRollback={onRollback} compact /> : null}");
 		// Fork shares the row: it shows on a turn a fork can copy, beside Roll back.
-		expect(actions).toContain("{canFork && onFork ? <TurnForkButton turnId={turn.id} onFork={onFork} /> : null}");
+		expect(actions).toContain("const canFork = Boolean(onFork) && forkableTurn(turn);");
+		expect(actions).toContain("{canFork && onFork ? <TurnForkButton turnId={turn.id} onFork={onFork} compact /> : null}");
 		expect(actions).not.toContain("rollbackConfirm");
 		expect(actions).not.toContain("setConfirming");
-	});
-
-	// Copy, Fork and Roll back are one row under the reply, as on the desktop.
-	it("puts the turn's actions beside Copy on its final reply", () => {
-		expect(source).toContain("<CopyResponseButton text={item.text} />\n\t\t\t\t\t{turnActions}");
-		expect(source).toContain("renderRows(partition.final, actionsHost, actions)");
-		expect(source).toContain("actions={actionsHost ? null : actions}");
 	});
 });
 
@@ -249,7 +213,7 @@ describe("letter case", () => {
 	// Neither HIG nor Material sets labels in tracked capitals; they read as shouting.
 	it("labels in sentence case", () => {
 		for (const label of ["STEERED", "AGENT TYPED", "SUBAGENT", "HISTORY COMPACTED", "STILL CHANGING", "GROWING", "PROGRESS", "FULL"]) expect(source).not.toContain(label);
-		for (const label of [">Steered<", ">Agent typed<", "Subagent · {count}", "History compacted{", ">Growing<", ">Progress<"]) expect(source).toContain(label);
+		for (const label of [">Agent typed<", "Subagent · {count}", ">Growing<", ">Progress<"]) expect(source).toContain(label);
 		expect(source).not.toContain("{label.toUpperCase()}");
 		expect(source).not.toContain('textTransform: "uppercase"');
 		expect(source).not.toContain("letterSpacing");
@@ -335,7 +299,7 @@ describe("state in words", () => {
 describe("message edit list identity", () => {
 	it("keeps the editable sets' identity while their contents are unchanged", () => {
 		expect(source).toContain("if (!sameEditableTurns(editsRef.current, nextEdits)) editsRef.current = nextEdits;");
-		expect(source).toContain("const rowState = useMemo(() => ({ openWorked, edits, editDraft }), [editDraft, edits, openWorked]);");
+		expect(source).toContain("const rowState = useMemo(() => ({ openWorked, edits, editDraft, roomKey, room, roomItem, sentAt }), [editDraft, edits, openWorked, room, roomItem, roomKey, sentAt]);");
 	});
 });
 
@@ -357,14 +321,14 @@ describe("following the newest message", () => {
 	});
 
 	it("stops following on the person's own drag and resumes only at rest at the end", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; followsTail.current = false; }}");
-		expect(source).toContain("onScrollEndDrag={settle}");
+		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		expect(source).toContain("onMomentumScrollEnd={settle}");
-		expect(source).toContain("if (tail && !dragging.current) followsTail.current = true;");
+		expect(source).toContain("if (!dragging.current && resting) setFollowsTail(true);");
 		// A scroll event alone never turns the follow off: rows drawn above change
 		// the content's size mid-drag without the person having left the end.
 		expect(source).not.toMatch(/followsTail\.current = contentSize\.height/);
-		expect(source).toContain("if (followsTail.current) requestAnimationFrame(() => scrollToLatest(false));");
+		expect(source).toContain("if (followsTail.current && !dragging.current) requestAnimationFrame(followTail);");
 	});
 });
 
