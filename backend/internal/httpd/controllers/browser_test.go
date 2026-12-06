@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
 
 type fakeBrowserRuntime struct {
@@ -26,6 +27,10 @@ type fakeBrowserRuntime struct {
 
 func (f *fakeBrowserRuntime) Status(_ context.Context, _ domain.SessionID, _ string) (browserruntime.Status, error) {
 	return f.status, nil
+}
+
+func (f *fakeBrowserRuntime) ExecuteRemote(context.Context, domain.SessionID, string, []string, map[string]string) (browsersvc.RemoteResponse, error) {
+	return browsersvc.RemoteResponse{}, nil
 }
 
 func (f *fakeBrowserRuntime) Execute(

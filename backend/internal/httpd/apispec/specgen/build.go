@@ -1118,17 +1118,21 @@ func operations() []operation {
 	ops = append(ops, awakeOperations()...)
 	ops = append(ops, mobileDeviceOperations()...)
 	ops = append(ops, browserOperations()...)
+	ops = append(ops, approvalOperations()...)
 	ops = append(ops, appDiagnosticsOperations()...)
 
 	ops = append(ops, paneOperations()...)
 	ops = append(ops, shellTerminalOperations()...)
 	ops = append(ops, cueOperations()...)
+	ops = append(ops, botOperations()...)
+	ops = append(ops, botFolderOperations()...)
 	ops = append(ops, systemOperations()...)
 	ops = append(ops, computerUseOperations()...)
 	ops = append(ops, identityOperations()...)
 	ops = append(ops, endpointsOperations()...)
 	ops = append(ops, telemetryIdentityOperations()...)
 	ops = append(ops, linkPreviewOperations()...)
+	ops = append(ops, prPreviewOperations()...)
 	ops = append(ops, sessionSearchOperations()...)
 	return ops
 }
@@ -1529,6 +1533,21 @@ func browserOperations() []operation {
 				{http.StatusUnprocessableEntity, envelope.APIError{}},
 				{http.StatusServiceUnavailable, envelope.APIError{}},
 				{http.StatusGatewayTimeout, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/browser/remote-commands", id: "executeRemoteBrowserCommand", tag: "browser",
+			summary:    "Run an agent-browser command on this host's self-hosted agent browser, after the approval gate",
+			pathParams: []any{controllers.BrowserCapabilityHeader{}},
+			reqBody:    controllers.BrowserRemoteCommandRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.BrowserRemoteCommandResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusServiceUnavailable, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
@@ -2521,6 +2540,63 @@ func shellTerminalOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/background-tasks", id: "listBackgroundTasks", tag: "conversations",
+			summary:    "List native background work for attached session controllers",
+			pathParams: []any{controllers.ListUsageSessionsQuery{}},
+			resps:      []respUnit{{http.StatusOK, controllers.ListBackgroundTasksResponse{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/background-tasks", id: "getBackgroundTasks", tag: "conversations",
+			summary:    "Inspect native background work without waking the session",
+			pathParams: []any{controllers.SessionIDParam{}},
+			resps:      []respUnit{{http.StatusOK, controllers.BackgroundTasksResponse{}}, {http.StatusNotFound, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/background-tasks/{taskId}/output", id: "getBackgroundTaskOutput", tag: "conversations",
+			summary:    "Read one background task's recent output without waking the session",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.BackgroundTaskIDParam{}},
+			resps:      []respUnit{{http.StatusOK, controllers.BackgroundTaskOutputResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/background-tasks/{taskId}/stop", id: "stopBackgroundTask", tag: "conversations",
+			summary:    "Stop one native background task without waking the session",
+			pathParams: []any{controllers.SessionIDParam{}, controllers.BackgroundTaskIDParam{}},
+			resps:      []respUnit{{http.StatusNoContent, nil}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/commit-attribution", id: "updateCommitAttribution", tag: "settings",
+			summary: "Choose whether new sessions credit Orchestrator on their commits and PRs (beta)",
+			reqBody: controllers.UpdateCommitAttributionRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/skill-sharing", id: "updateSkillSharing", tag: "settings",
+			summary: "Turn sharing the user's skills with every agent on or off",
+			reqBody: controllers.UpdateSkillSharingRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/settings/bots-experience", id: "updateBotsExperience", tag: "settings",
+			summary: "Show or hide bots in the app",
+			reqBody: controllers.UpdateBotsExperienceRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
 	}
 }
 
@@ -3048,6 +3124,34 @@ func agentOperations() []operation {
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
 				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/agents/accounts/{accountId}", id: "updateAgentAccount", tag: "agents",
+			summary: "Rename an account and set its color", pathParams: []any{controllers.AgentAccountIDParam{}},
+			reqBody: controllers.UpdateAgentAccountRequest{},
+			resps:   []respUnit{{http.StatusOK, controllers.AgentAccountResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/agents/accounts/{accountId}/api-key", id: "replaceAgentAccountAPIKey", tag: "agents",
+			summary: "Save a new key for an API key account, once the provider accepts it", pathParams: []any{controllers.AgentAccountIDParam{}},
+			reqBody: controllers.ReplaceAgentAccountAPIKeyRequest{},
+			resps:   []respUnit{{http.StatusOK, controllers.AgentAccountsResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/agents/accounts/api-keys", id: "addAgentAccountAPIKey", tag: "agents",
+			summary: "Add an account that runs the provider's CLI with an API key, once the provider accepts the key",
+			reqBody: controllers.AddAgentAccountAPIKeyRequest{},
+			resps:   []respUnit{{http.StatusOK, controllers.AgentAccountsResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusConflict, envelope.APIError{}}, {http.StatusServiceUnavailable, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/agents/{agent}/skills", id: "listAgentSkills", tag: "agents",
+			summary:    "List the skills an agent offers in a project, read from its skill folders without a session",
+			pathParams: []any{controllers.AgentIDParam{}, controllers.AgentSkillsQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ConversationSkillsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
 			},
 		},
 	}
@@ -4530,8 +4634,10 @@ func sessionOperations() []operation {
 			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/restore", id: "restoreSession", tag: "sessions",
 			summary:    "Restore a terminated session",
 			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.RestoreSessionRequest{}, optionalReqBody: true,
 			resps: []respUnit{
 				{http.StatusOK, controllers.RestoreSessionResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
 				{http.StatusNotFound, envelope.APIError{}},
 				{http.StatusConflict, envelope.APIError{}},
 				{http.StatusInternalServerError, envelope.APIError{}},
@@ -4791,6 +4897,19 @@ func sessionOperations() []operation {
 				{http.StatusNotImplemented, envelope.APIError{}},
 			},
 		},
+		{
+			method: http.MethodPost, path: "/api/v1/sessions/{sessionId}/attachments/leases", id: "updateSessionAttachmentLeases", tag: "sessions",
+			summary:    "Release or renew files staged for an unsent chat draft",
+			pathParams: []any{controllers.SessionIDParam{}},
+			reqBody:    controllers.UpdateSessionAttachmentLeasesRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.UpdateSessionAttachmentLeasesResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
 	}
 }
 
@@ -4934,6 +5053,20 @@ func prOperations() []operation {
 			method: http.MethodGet, path: "/api/v1/github/repos", id: "listGitHubRepos", tag: "github",
 			summary: "List repositories accessible with the stored GitHub token",
 			resps:   []respUnit{{http.StatusOK, map[string]any{"repos": []githubpat.Repo{}}}, {http.StatusUnauthorized, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/prs/{id}/dequeue", id: "dequeuePR", tag: "prs",
+			summary:    "Remove a pull request from its base branch's merge queue",
+			pathParams: []any{controllers.PRIDParam{}},
+			reqBody:    controllers.DequeuePRRequest{},
+			resps: []respUnit{
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusOK, controllers.DequeuePRResponse{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusUnprocessableEntity, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
 		},
 	}
 }
@@ -5089,5 +5222,164 @@ func guardianOperations() []operation {
 	return []operation{
 		{method: http.MethodGet, path: "/api/v1/sessions/{sessionId}/guardian-observability", id: "getGuardianObservability", tag: "sessions", summary: "Read local metadata-only guardian observations", pathParams: []any{controllers.GuardianObservabilityQuery{}}, resps: []respUnit{{http.StatusOK, controllers.GuardianObservabilityResponse{}}, {http.StatusBadRequest, envelope.APIError{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}},
 		{method: http.MethodDelete, path: "/api/v1/sessions/{sessionId}/guardian-observability", id: "purgeGuardianObservability", tag: "sessions", summary: "Purge local guardian observation metadata", pathParams: []any{controllers.GuardianPurgeQuery{}}, resps: []respUnit{{http.StatusOK, controllers.GuardianPurgeResponse{}}, {http.StatusForbidden, envelope.APIError{}}, {http.StatusNotFound, envelope.APIError{}}, {http.StatusInternalServerError, envelope.APIError{}}, {http.StatusNotImplemented, envelope.APIError{}}}},
+	}
+}
+
+// approvalOperations declares the /approvals operations: the prompt that holds
+// consequential agent actions for the user, its policy, and the audit log.
+func approvalOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/approvals", id: "listApprovals", tag: "approvals",
+			summary: "List agent actions waiting for the user's approval",
+			resps: []respUnit{
+				{http.StatusOK, controllers.ApprovalListResponse{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/approvals/stream", id: "streamApprovals", tag: "approvals",
+			summary: "Stream approval requests as they arrive and end",
+			resps: []respUnit{
+				{http.StatusOK, ""},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+			contentTypes: map[int]string{http.StatusOK: "text/event-stream"},
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/approvals/{id}/decision", id: "decideApproval", tag: "approvals",
+			summary:    "Allow once, always allow on this site, or deny a pending agent action",
+			pathParams: []any{controllers.ApprovalIDParam{}},
+			reqBody:    controllers.ApprovalDecisionRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ApprovalDecisionResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusConflict, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/approvals/audit", id: "listApprovalAudit", tag: "approvals",
+			summary:    "Read the log of gated agent actions and how each was decided",
+			pathParams: []any{controllers.ApprovalAuditQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ApprovalAuditResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/approvals/policy", id: "getApprovalPolicy", tag: "approvals",
+			summary:    "Read a session's approval mode and the sites always allowed",
+			pathParams: []any{controllers.ApprovalPolicyQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ApprovalPolicyResponse{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/approvals/policy", id: "setApprovalPolicy", tag: "approvals",
+			summary: "Change when a session asks before acting: off, risky actions, or every form submission",
+			reqBody: controllers.ApprovalPolicyRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ApprovalPolicyResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/approvals/sites", id: "removeApprovalSiteRule", tag: "approvals",
+			summary:    "Forget an always-allow choice for a site and category",
+			pathParams: []any{controllers.ApprovalSiteRuleQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.ApprovalPolicyResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusForbidden, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
+	}
+}
+
+// botOperations declares the local bot surface: bots and their repos. Bots
+// have no project.
+func botOperations() []operation {
+	errs := func(statuses ...int) []respUnit {
+		out := make([]respUnit, 0, len(statuses))
+		for _, status := range statuses {
+			out = append(out, respUnit{status, envelope.APIError{}})
+		}
+		return out
+	}
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/bots", id: "listBots", tag: "bots",
+			summary: "List bots with their repos",
+			resps: append([]respUnit{{http.StatusOK, controllers.ListBotsResponse{}}},
+				errs(http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodPost, path: "/api/v1/bots", id: "createBot", tag: "bots",
+			summary: "Create a bot with its repos and start its home session",
+			reqBody: controllers.CreateBotRequest{},
+			resps: append([]respUnit{{http.StatusCreated, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented, http.StatusServiceUnavailable)...),
+		},
+		{
+			method: http.MethodGet, path: "/api/v1/bots/{botId}", id: "getBot", tag: "bots",
+			summary:    "Get a bot with its settings and repos. A bot being deleted answers 409 BOT_DELETING until the delete ends",
+			pathParams: []any{controllers.BotIDParam{}},
+			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodPatch, path: "/api/v1/bots/{botId}", id: "updateBot", tag: "bots",
+			summary:    "Change a bot's name, color, objective or settings",
+			pathParams: []any{controllers.BotIDParam{}},
+			reqBody:    controllers.UpdateBotRequest{},
+			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodDelete, path: "/api/v1/bots/{botId}", id: "deleteBot", tag: "bots",
+			summary:    "Delete a bot. Returns at once; the bot's sessions are stopped, its folder removed (keeping session folders with uncommitted changes) and the bot deleted in the background",
+			pathParams: []any{controllers.BotIDParam{}},
+			resps: append([]respUnit{{http.StatusNoContent, nil}},
+				errs(http.StatusBadRequest, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+		{
+			method: http.MethodPut, path: "/api/v1/bots/{botId}/repos", id: "replaceBotRepos", tag: "bots",
+			summary:    "Replace a bot's repos",
+			pathParams: []any{controllers.BotIDParam{}},
+			reqBody:    controllers.ReplaceBotReposRequest{},
+			resps: append([]respUnit{{http.StatusOK, controllers.BotEnvelope{}}},
+				errs(http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusNotFound, http.StatusConflict, http.StatusInternalServerError, http.StatusNotImplemented)...),
+		},
+	}
+}
+
+// prPreviewOperations declares the chat's pull request preview. Must stay 1:1
+// with the routes PRPreviewController.Register mounts (enforced by the parity
+// test).
+func prPreviewOperations() []operation {
+	return []operation{
+		{
+			method: http.MethodGet, path: "/api/v1/pr-preview", id: "getPRPreview", tag: "link-preview",
+			summary:    "Read the state and summary of a GitHub pull request a chat links to",
+			pathParams: []any{controllers.PRPreviewQuery{}},
+			resps: []respUnit{
+				{http.StatusOK, controllers.PRPreviewResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusNotFound, envelope.APIError{}},
+				{http.StatusBadGateway, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		},
 	}
 }

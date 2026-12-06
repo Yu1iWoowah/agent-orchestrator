@@ -476,11 +476,11 @@ func TestObserve_CIStates(t *testing.T) {
 			wantCI: domain.CIPending,
 		},
 		{
-			name: "cancelled with nothing running is unknown",
+			name: "cancelled with nothing running is failing",
 			nodes: []any{
 				map[string]any{"__typename": "CheckRun", "name": "deploy", "status": "COMPLETED", "conclusion": "CANCELLED"},
 			},
-			wantCI: domain.CIUnknown,
+			wantCI: domain.CIFailing,
 		},
 		{
 			name: "legacy statuscontext failure",
@@ -1081,21 +1081,13 @@ func TestGHTokenSourceUsesInjectedHook(t *testing.T) {
 	}
 }
 
-// TestObserve_CIPaginationDegradesPassingToUnknown pins the safety
-// guard for the GraphQL contexts pagination: when GitHub reports
-// hasNextPage=true, a visible "all passing" set could be hiding a
-// failure on the next page. The provider must degrade Passing /
-// Pending / Unknown to CIUnknown so downstream code doesn't treat a
-// possibly-broken PR as ready. A FAILING verdict from the visible
-// page is still safe (and must NOT degrade).
-func TestObserve_CIPaginationDegradesPassingToUnknown(t *testing.T) {
-	f := newFakeGH(t)
+// A partial visible set can hide a failing context on a later page.
+func TestCISummary_CIPaginationDegradesPassingToUnknown(t *testing.T) {
 	fx := basePRFixture()
-	fx.prData(func(pr map[string]any) {
-		commits := pr["commits"].(map[string]any)["nodes"].([]any)[0].(map[string]any)
-		commit := commits["commit"].(map[string]any)
-		roll := commit["statusCheckRollup"].(map[string]any)
-		ctxs := roll["contexts"].(map[string]any)
+	var pr map[string]any
+	fx.prData(func(m map[string]any) {
+		pr = m
+		ctxs := statusRollup(m)["contexts"].(map[string]any)
 		// One visible passing context, but hasNextPage=true so a
 		// failure could be hiding in the unseen tail.
 		ctxs["nodes"] = []any{
@@ -1103,40 +1095,24 @@ func TestObserve_CIPaginationDegradesPassingToUnknown(t *testing.T) {
 		}
 		ctxs["pageInfo"] = map[string]any{"hasNextPage": true}
 	})
-	fx.install(t, f)
-	p := newProviderForTest(t, f)
-
-	obs, err := p.Observe(ctx(), fx.prURL())
-	if err != nil {
-		t.Fatalf("Observe: %v", err)
-	}
-	if obs.CI != domain.CIUnknown {
-		t.Fatalf("CI = %q, want CIUnknown (hasNextPage must degrade passing)", obs.CI)
+	if got := ciSummaryFromGraphQL(pr); got != domain.CIUnknown {
+		t.Fatalf("CI = %q, want CIUnknown (hasNextPage must degrade passing)", got)
 	}
 }
 
-func TestObserve_CIPaginationDoesNotMaskKnownFailure(t *testing.T) {
-	f := newFakeGH(t)
+func TestCISummary_CIPaginationDoesNotMaskUnmatchableFailure(t *testing.T) {
 	fx := basePRFixture()
-	fx.prData(func(pr map[string]any) {
-		commits := pr["commits"].(map[string]any)["nodes"].([]any)[0].(map[string]any)
-		commit := commits["commit"].(map[string]any)
-		roll := commit["statusCheckRollup"].(map[string]any)
-		ctxs := roll["contexts"].(map[string]any)
+	var pr map[string]any
+	fx.prData(func(m map[string]any) {
+		pr = m
+		ctxs := statusRollup(m)["contexts"].(map[string]any)
 		ctxs["nodes"] = []any{
 			map[string]any{"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE", "databaseId": float64(0)},
 		}
 		ctxs["pageInfo"] = map[string]any{"hasNextPage": true}
 	})
-	fx.install(t, f)
-	p := newProviderForTest(t, f)
-
-	obs, err := p.Observe(ctx(), fx.prURL())
-	if err != nil {
-		t.Fatalf("Observe: %v", err)
-	}
-	if obs.CI != domain.CIFailing {
-		t.Fatalf("CI = %q, want CIFailing (a known failure on page 1 must NOT degrade)", obs.CI)
+	if got := ciSummaryFromGraphQL(pr); got != domain.CIFailing {
+		t.Fatalf("CI = %q, want CIFailing for a check without workflow metadata", got)
 	}
 }
 
@@ -1275,7 +1251,8 @@ func TestSCMObservationUsesRollupStateWhenContextsPaginated(t *testing.T) {
 func actionsCheckRun(workflow, name, conclusion string, id float64) map[string]any {
 	n := map[string]any{"__typename": "CheckRun", "name": name, "status": "COMPLETED", "conclusion": conclusion, "databaseId": id}
 	if workflow != "" {
-		n["checkSuite"] = map[string]any{"workflowRun": map[string]any{"event": "pull_request", "workflow": map[string]any{"name": workflow}}}
+		workflowIDs := map[string]float64{"Go": 1, "Frontend": 2, "CLI E2E": 3, "CI": 4}
+		n["checkSuite"] = map[string]any{"workflowRun": map[string]any{"event": "pull_request", "runNumber": id, "runAttempt": 1, "workflow": map[string]any{"name": workflow, "databaseId": workflowIDs[workflow]}}}
 	}
 	return n
 }
@@ -1355,7 +1332,7 @@ func TestCISummaryIgnoresSupersededCheckRuns(t *testing.T) {
 // GitHub's rollup state stays FAILURE for cancelled checks, so every case here
 // starts from that rollup. PR #7964: runs cancelled by a PR body edit showed
 // "CI failing" while their replacements ran.
-func TestCISummaryCancelledChecksAreNotFailures(t *testing.T) {
+func TestCISummaryCancelledCheckTransitions(t *testing.T) {
 	inProgress := func(workflow, name string, id float64) map[string]any {
 		n := actionsCheckRun(workflow, name, "", id)
 		n["status"] = "IN_PROGRESS"
@@ -1373,25 +1350,28 @@ func TestCISummaryCancelledChecksAreNotFailures(t *testing.T) {
 			wantCI: domain.CIPending,
 		},
 		{
-			name:   "another check still running",
-			nodes:  []any{actionsCheckRun("Go", "lint", "CANCELLED", 1), inProgress("Frontend", "build", 2)},
-			wantCI: domain.CIPending,
+			name:       "unrelated check running does not hide current cancellation",
+			nodes:      []any{actionsCheckRun("Go", "lint", "CANCELLED", 1), inProgress("Frontend", "build", 2)},
+			wantCI:     domain.CIFailing,
+			wantFailed: []string{"lint"},
 		},
 		{
-			name:   "cancelled by hand with no replacement settles as unknown",
-			nodes:  []any{actionsCheckRun("Go", "lint", "CANCELLED", 1)},
-			wantCI: domain.CIUnknown,
+			name:       "cancelled by hand with no replacement fails",
+			nodes:      []any{actionsCheckRun("Go", "lint", "CANCELLED", 1)},
+			wantCI:     domain.CIFailing,
+			wantFailed: []string{"lint"},
 		},
 		{
-			name:   "cancelled beside passing checks is not passing",
-			nodes:  []any{actionsCheckRun("Go", "lint", "CANCELLED", 1), actionsCheckRun("Go", "build", "SUCCESS", 2)},
-			wantCI: domain.CIUnknown,
+			name:       "cancelled beside passing checks fails",
+			nodes:      []any{actionsCheckRun("Go", "lint", "CANCELLED", 1), actionsCheckRun("Go", "build", "SUCCESS", 2)},
+			wantCI:     domain.CIFailing,
+			wantFailed: []string{"lint"},
 		},
 		{
-			name:       "a real failure still wins and lists only itself",
+			name:       "a real failure still wins and lists both actionable checks",
 			nodes:      []any{actionsCheckRun("Go", "lint", "CANCELLED", 1), actionsCheckRun("Go", "build", "FAILURE", 2)},
 			wantCI:     domain.CIFailing,
-			wantFailed: []string{"build"},
+			wantFailed: []string{"lint", "build"},
 		},
 	}
 	for _, tc := range cases {
@@ -1465,16 +1445,18 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 		wantFailed []string
 	}{
 		{
-			name:       "replacement run still going",
+			name:       "newest cancelled gate still fails while sibling jobs rerun",
 			nodes:      append(slices.Clone(cancelledRun), running("Go", "lint", 10), running("Go", "backend-core (0)", 11)),
 			wantStatus: domain.PRCheckCancelled,
-			wantCI:     domain.CIPending,
+			wantCI:     domain.CIFailing,
+			wantFailed: []string{"build-test"},
 		},
 		{
-			name:       "cancelled run with no replacement settles as unknown",
+			name:       "cancelled run with no replacement fails",
 			nodes:      cancelledRun,
 			wantStatus: domain.PRCheckCancelled,
-			wantCI:     domain.CIUnknown,
+			wantCI:     domain.CIFailing,
+			wantFailed: []string{"lint", "backend-core (0)", "build-test"},
 		},
 		{
 			name: "real failures before cancellation stay failed",
@@ -1485,7 +1467,7 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 				suiteCheckRun("CI", "ci-ok", "FAILURE", "CANCELLED", 131435963322),
 			},
 			wantCI:     domain.CIFailing,
-			wantFailed: []string{"go / lint", "go / storage-race", "ci-ok"},
+			wantFailed: []string{"go / lint", "go / storage-race", "go / backend-core (1)", "ci-ok"},
 		},
 		{
 			name: "gate failure in a run that failed is still a failure",
@@ -1522,7 +1504,7 @@ func TestCISummaryGateFailureInCancelledSuiteIsNotAFailure(t *testing.T) {
 			},
 			wantStatus: domain.PRCheckFailed,
 			wantCI:     domain.CIFailing,
-			wantFailed: []string{"build-test"},
+			wantFailed: []string{"lint", "build-test"},
 		},
 	}
 	for _, tc := range cases {
@@ -1631,7 +1613,7 @@ func TestFetchPullRequestsToleratesWorkflowRunAccessErrors(t *testing.T) {
 	basePRFixture().prData(func(m map[string]any) { pr = m })
 	fake.on(http.MethodPost, "/graphql", func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if !strings.Contains(string(body), "checkSuite{ conclusion id workflowRun{ event workflow{ name } } }") {
+		if !strings.Contains(string(body), "checkSuite{ conclusion id workflowRun{ event runNumber runAttempt workflow{ databaseId } } }") {
 			t.Fatalf("batch query should request each check run's suite conclusion and workflow, body=%s", body)
 		}
 		w.Header().Set("Content-Type", "application/json")

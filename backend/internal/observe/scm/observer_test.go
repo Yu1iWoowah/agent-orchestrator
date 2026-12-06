@@ -163,6 +163,7 @@ type fakeProvider struct {
 	fetchBatches     [][]ports.SCMPRRef
 	logCalls         int
 	reviewCalls      int
+	reviewRefs       []ports.SCMPRRef
 	identity         ports.SCMIdentity
 	identityErr      error
 	identityCalls    int
@@ -272,6 +273,7 @@ func (p *fakeProvider) FetchReviewThreads(_ context.Context, ref ports.SCMPRRef)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.reviewCalls++
+	p.reviewRefs = append(p.reviewRefs, ref)
 	if p.reviewErr != nil {
 		return ports.SCMReviewObservation{}, p.reviewErr
 	}
@@ -279,6 +281,7 @@ func (p *fakeProvider) FetchReviewThreads(_ context.Context, ref ports.SCMPRRef)
 }
 
 type fakeLifecycle struct {
+	mu       sync.Mutex
 	observed []ports.SCMObservation
 	err      error
 }
@@ -287,6 +290,8 @@ func (l *fakeLifecycle) ApplySCMObservation(_ context.Context, _ domain.SessionI
 	if l.err != nil {
 		return l.err
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.observed = append(l.observed, obs)
 	return nil
 }
@@ -1335,18 +1340,22 @@ func TestPoll_CIETagChangeRefreshesWhenRepoUnchanged(t *testing.T) {
 	}
 }
 
-// stallingLifecycle hangs on one session's reaction until its context ends,
-// like a merge-conflict nudge stuck on a wedged agent pane or chat host.
+// stallingLifecycle hangs on the stalled sessions' reactions until their
+// context ends, like a merge-conflict nudge stuck on a wedged agent pane or
+// chat host. Any other reaction completes unless its context already ended.
 type stallingLifecycle struct {
 	mu       sync.Mutex
-	stall    domain.SessionID
+	stall    map[domain.SessionID]bool
 	observed []domain.SessionID
 }
 
 func (l *stallingLifecycle) ApplySCMObservation(ctx context.Context, id domain.SessionID, _ ports.SCMObservation) error {
-	if id == l.stall {
+	if l.stall[id] {
 		<-ctx.Done()
 		return ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -1369,7 +1378,7 @@ func TestPoll_StalledLifecycleDoesNotBlockOtherSessions(t *testing.T) {
 	conflicted := testObs(1)
 	conflicted.Mergeability = ports.SCMMergeabilityObservation{State: string(domain.MergeConflicting), Conflict: true}
 	provider.observations[prKey(testRepo, 1)] = conflicted
-	lc := &stallingLifecycle{stall: "p-1"}
+	lc := &stallingLifecycle{stall: map[domain.SessionID]bool{"p-1": true}}
 	obs := newTestObserver(store, provider, lc, time.Unix(1, 0).UTC())
 	obs.lifecycleTimeout = 20 * time.Millisecond
 
@@ -1939,6 +1948,11 @@ func TestPoll_ReviewOnlyRefreshPreservesLocalCIAndMetadata(t *testing.T) {
 	}
 	if len(write.checks) != 1 || write.checks[0].Name != "build" {
 		t.Fatalf("review-only local reconstruction should include current-head checks only: %#v", write.checks)
+	}
+	// No PR metadata was fetched, so the metadata max-age clock must not move:
+	// a queued PR relies on it to have its queue entry read again.
+	if got, ok := obs.Cache.LastPRFetchAt[prKey(testRepo, 1)]; ok {
+		t.Fatalf("LastPRFetchAt advanced to %s on a review-only refresh", got)
 	}
 }
 
@@ -3978,6 +3992,8 @@ func TestPoll_RequestedReviewRefreshFetchesThreadsOnce(t *testing.T) {
 	obs := newTestObserver(store, provider, lc, time.Unix(200, 0).UTC())
 	obs.Cache.RepoPRListETag[prKey(testRepo, 0)] = "repo"
 	obs.Cache.LastSyncCursor[prKey(testRepo, 0)] = time.Unix(190, 0).UTC()
+	// Read recently, so the max-age backstop has nothing to do on the first poll.
+	obs.Cache.LastPRFetchAt[prKey(testRepo, 1)] = time.Unix(195, 0).UTC()
 
 	if err := obs.Poll(context.Background()); err != nil {
 		t.Fatal(err)

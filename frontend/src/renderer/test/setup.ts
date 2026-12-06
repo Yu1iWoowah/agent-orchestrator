@@ -138,6 +138,10 @@ if (typeof window !== "undefined") {
 		});
 	};
 	installLocalStorage();
+	// Interface v2 is on by default. Existing tests expect the classic UI unless
+	// they opt in, so start with it off; a test that wants it sets
+	// `newDesktopUi: true` on the store (or clears localStorage before booting).
+	localStorageStub.setItem("ao.newDesktopUi", "false");
 	// A test can spy on the getter and return a Storage that has no clear().
 	// The next file's beforeEach calls clear(). Put the stub back first.
 	beforeEach(() => {
@@ -153,8 +157,12 @@ if (typeof window !== "undefined") {
 	document.elementFromPoint = (() => null) as typeof document.elementFromPoint;
 
 	window.ao = {
+		awake: {
+			pushes: false,
+			onState: () => () => undefined,
+		},
 		dictation: {
-			start: async () => undefined,
+			start: async () => true,
 			stop: async () => undefined,
 			cancel: async () => undefined,
 			onEvent: () => () => undefined,
@@ -172,6 +180,8 @@ if (typeof window !== "undefined") {
 			checkAncestorRepo: async () => undefined,
 			getRepositoryBranch: async () => undefined,
 			getGitHubLogin: async (_repoPath?: string) => "",
+			findArtifactIssues: async () => [],
+			publishIssueArtifact: async () => { throw new Error("GitHub is unavailable in this test."); },
 			listGitHubRepos: async () => [],
 		getCachedGitHubOwners: async () => [],
 			refreshGitHubOwners: async () => [],
@@ -183,6 +193,9 @@ if (typeof window !== "undefined") {
 			onKeyboardShortcutsHelp: () => () => undefined,
 			onQuitConfirmRequest: () => () => undefined,
 			resolveQuitConfirm: () => undefined,
+			onExitFeedbackRequest: () => () => undefined,
+			onExitFeedbackSecondClose: () => () => undefined,
+			reportExitFeedback: () => undefined,
 			onNewShellTerminalShortcut: () => () => undefined,
 			onCloseShellTerminalShortcut: () => () => undefined,
 			setCloseShellTerminalShortcutEnabled: () => undefined,
@@ -194,6 +207,7 @@ if (typeof window !== "undefined") {
 			onNextTabShortcut: () => () => undefined,
 			onDocumentEscape: () => () => undefined,
 			onShortcut: (listener: Parameters<typeof appShortcutBus.subscribe>[0]) => appShortcutBus.subscribe(listener),
+			onShortcutPressed: () => () => undefined,
 			reportSessionsShown: () => undefined,
 			setMenuAvailability: () => undefined,
 			onMenuAction: () => () => undefined,
@@ -207,6 +221,10 @@ if (typeof window !== "undefined") {
 		artifactZoom: {
 			setEngaged: () => undefined,
 			onShortcut: () => () => undefined,
+		},
+		artifactEscape: {
+			setArmed: () => undefined,
+			onEscape: () => () => undefined,
 		},
 		window: {
 			getZoomFactor: async () => 1,
@@ -222,6 +240,7 @@ if (typeof window !== "undefined") {
 			persistTerminal: async () => undefined,
 			setWindowBackground: async () => undefined,
 			setWindowTranslucent: async () => undefined,
+			setInterfaceV2: async () => undefined,
 		},
 		menu: {
 			action: async () => undefined,
@@ -331,7 +350,11 @@ if (typeof window !== "undefined") {
 			setCloudUser: async () => false,
 			getGithubLogin: async () => null,
 			getLifetimeSessions: async () => null,
+			takeLaunchStart: async () => null,
+			takeResourceSummary: async () => null,
+			launchSteps: async () => null,
 			claimFirstOpen: async () => "ineligible" as const,
+			sendExitFeedbackEvent: () => undefined,
 			getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "test", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false }),
 			setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "test", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false }),
 			onPolicy: () => () => false,
@@ -422,6 +445,7 @@ if (typeof window !== "undefined") {
 			getTabs: async (viewId: string) => ({ viewId, activeTabId: "t1", tabs: [] }),
 			selectTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			closeTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
+			muteTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			openTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
 			getProfile: async (viewId: string) => ({ viewId, profileId: null, temporary: true }),
 			showProfileMenu: async () => undefined,
@@ -455,6 +479,15 @@ if (typeof window !== "undefined") {
 			onAnnotationCancel: () => () => undefined,
 			onAnnotationState: () => () => undefined,
 		},
+		vault: {
+			list: async () => ({ available: false, items: [] }),
+			save: async () => {
+				throw new Error("Saved passwords need the desktop app");
+			},
+			delete: async () => undefined,
+			audit: async () => [],
+			reset: async () => undefined,
+		},
 		browserProfiles: {
 			list: async () => ({ profiles: [], defaultProfileId: null }),
 			create: async (name: string) => {
@@ -476,6 +509,7 @@ if (typeof window !== "undefined") {
 		notifications: {
 			show: async () => undefined,
 			setBadge: async () => undefined,
+			keepAlertingInBackground: async () => undefined,
 			devBounce: async () => undefined,
 			onClick: () => () => undefined,
 			onPlaySound: () => () => undefined,
@@ -494,10 +528,10 @@ if (typeof window !== "undefined") {
 			markFirstRunProjectPromptSeen: async () => undefined,
 		},
 		cliLink: {
-			setEnabled: async () => undefined,
 			inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 			link: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 			unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
+			addToPath: async () => ({ ok: false as const, code: "unsupported" as const, message: "unavailable" }),
 		},
 		cliShadow: {
 			inspect: async () => ({ kind: "unknown" as const }),
@@ -526,6 +560,7 @@ if (typeof window !== "undefined") {
 			install: async () => undefined,
 			isPostUpdateRelaunch: async () => false,
 			relaunch: async () => undefined,
+			shellShown: () => undefined,
 			onStatus: () => () => undefined,
 		onTelemetry: () => () => undefined,
 		},

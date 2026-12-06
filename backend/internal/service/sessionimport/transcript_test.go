@@ -14,6 +14,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
 
@@ -497,12 +498,12 @@ func TestClaudePromptOnlyStripsCommandRecords(t *testing.T) {
 		"<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>PR 12</command-args>": "/review PR 12",
 		"<command-message>review</command-message>\n<command-name>/review</command-name>":                                     "/review",
 	} {
-		if got, command := claudePrompt(input); got != want || !command {
+		if got, command := claudecode.TypedPrompt(input); got != want || !command {
 			t.Errorf("claudePrompt(%q) = %q, %v", input, got, command)
 		}
 	}
 	quoted := "why does my log show <command-name>/model</command-name> here?"
-	if got, command := claudePrompt(quoted); got != quoted || command {
+	if got, command := claudecode.TypedPrompt(quoted); got != quoted || command {
 		t.Fatalf("a prompt quoting command tags became %q, %v", got, command)
 	}
 }

@@ -432,6 +432,10 @@ func (f *fakeSessionService) Restore(_ context.Context, id domain.SessionID) (se
 	return sessionsvc.RestoreOutcome{Session: s, Mode: sessionsvc.RestoreModeView("native")}, nil
 }
 
+func (f *fakeSessionService) RestoreWithSettings(ctx context.Context, id domain.SessionID, _ sessionsvc.RestoreSettings) (sessionsvc.RestoreOutcome, error) {
+	return f.Restore(ctx, id)
+}
+
 func (f *fakeSessionService) ExitAgent(_ context.Context, id domain.SessionID) (sessionsvc.ExitAgentOutcome, error) {
 	s := f.sessions[id]
 	s.Activity.State = domain.ActivityExited

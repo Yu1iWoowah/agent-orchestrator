@@ -3,7 +3,9 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"path/filepath"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -61,6 +63,21 @@ var (
 	_ botContextMarks     = (*sessionmanager.Manager)(nil)
 	_ chatsvc.TurnContext = (*botsvc.Service)(nil)
 )
+
+// botDeletesDir holds one file per bot being deleted, under the data dir.
+const botDeletesDir = "bot-deletes"
+
+// wireBotDeletes wraps the bot service for the API so a bot delete returns at
+// once and ends the bot's sessions in the background. Deletes a previous run
+// left unfinished keep their bots hidden and start again on Resume, which the
+// daemon calls after its startup reconcile.
+func wireBotDeletes(ctx context.Context, bots *botsvc.Service, dataDir string, log *slog.Logger) (*botsvc.Deletes, error) {
+	deletes, err := botsvc.NewDeletes(ctx, bots, filepath.Join(dataDir, botDeletesDir), log)
+	if err != nil {
+		return nil, fmt.Errorf("wire bot deletes: %w", err)
+	}
+	return deletes, nil
+}
 
 // wireBots builds the bot service.
 func wireBots(store *sqlite.Store, sessions botSessionService, folders any, log *slog.Logger) (*botsvc.Service, error) {

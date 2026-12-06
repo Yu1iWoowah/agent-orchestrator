@@ -120,6 +120,8 @@ func sessionJSON(id, project, kind, status string, terminated bool) string {
 		"projectId":    project,
 		"kind":         kind,
 		"harness":      "codex",
+		"model":        "gpt-6.1-sol",
+		"effort":       "high",
 		"displayName":  "Current Name",
 		"activity":     map[string]any{"state": "idle", "lastActivityAt": "2026-06-02T12:00:00Z"},
 		"isTerminated": terminated,
@@ -155,7 +157,7 @@ func TestSessionList_ProjectFilterAndDefaultFiltering(t *testing.T) {
 	if !strings.Contains(out, "1 terminated session hidden") {
 		t.Fatalf("hidden terminated hint missing:\n%s", out)
 	}
-	if !strings.Contains(out, "2 orchestrator sessions hidden. Use --all or `ao orchestrator ls` to show.") {
+	if !strings.Contains(out, "2 orchestrator sessions hidden (1 terminated). Use --all or `ao orchestrator ls` to show, and add --include-terminated for the terminated ones.") {
 		t.Fatalf("hidden orchestrator hint missing:\n%s", out)
 	}
 	want := []string{
@@ -190,8 +192,15 @@ func TestSessionList_HintsWhenOnlyTerminatedOrchestratorIsHidden(t *testing.T) {
 	if err != nil {
 		t.Fatalf("session ls failed: %v\nstderr=%s", err, errOut)
 	}
-	if !strings.Contains(out, "1 orchestrator session hidden. Use --all or `ao orchestrator ls` to show.") {
+	// --all alone requests active sessions only, so the hint must name
+	// --include-terminated too.
+	if !strings.Contains(out, "1 terminated orchestrator session hidden. Use --all --include-terminated to show.") {
 		t.Fatalf("terminated orchestrator hint missing:\n%s", out)
+	}
+	// Nothing is active, so "no active worker sessions" would wrongly suggest
+	// an orchestrator is still running.
+	if !strings.Contains(out, "(no active sessions)") {
+		t.Fatalf("empty list with only a terminated orchestrator should say no active sessions:\n%s", out)
 	}
 	if strings.Contains(out, "terminated session hidden") {
 		t.Fatalf("terminated orchestrator should not be reported as visible via --include-terminated alone:\n%s", out)
@@ -219,6 +228,11 @@ func TestSessionList_JSONOutputDecodes(t *testing.T) {
 	if got.Meta.HiddenOrchestratorCount != 2 {
 		t.Fatalf("hiddenOrchestratorCount = %d, want 2", got.Meta.HiddenOrchestratorCount)
 	}
+	// Agents often read only --json; the hidden footer must reach them too.
+	if !strings.Contains(got.Meta.Hint, "2 orchestrator sessions hidden (1 terminated). Use --all or `ao orchestrator ls` to show, and add --include-terminated for the terminated ones.") ||
+		!strings.Contains(got.Meta.Hint, "1 terminated session hidden.") {
+		t.Fatalf("meta.hint = %q, want the hidden-session footer", got.Meta.Hint)
+	}
 	if len(got.Data) != 1 {
 		t.Fatalf("len(data) = %d, want 1; data=%#v", len(got.Data), got.Data)
 	}
@@ -228,6 +242,9 @@ func TestSessionList_JSONOutputDecodes(t *testing.T) {
 	// `session get --json` already carries the display name; `ls --json` must too so scripts can tell sessions apart.
 	if got.Data[0].DisplayName != "Current Name" {
 		t.Fatalf("displayName = %q, want %q", got.Data[0].DisplayName, "Current Name")
+	}
+	if got.Data[0].Model != "gpt-6.1-sol" || got.Data[0].Effort != "high" {
+		t.Fatalf("list selection = %q/%q, want gpt-6.1-sol/high", got.Data[0].Model, got.Data[0].Effort)
 	}
 }
 
@@ -403,7 +420,8 @@ func TestSessionGet_SuccessWithProjectScope(t *testing.T) {
 	if err != nil {
 		t.Fatalf("session get failed: %v\nstderr=%s", err, errOut)
 	}
-	if !strings.Contains(out, "id: demo-1") || !strings.Contains(out, "project: demo") {
+	if !strings.Contains(out, "id: demo-1") || !strings.Contains(out, "project: demo") ||
+		!strings.Contains(out, "model: gpt-6.1-sol") || !strings.Contains(out, "effort: high") {
 		t.Fatalf("unexpected get output:\n%s", out)
 	}
 	want := []string{"GET /api/v1/sessions/demo-1"}
@@ -427,7 +445,8 @@ func TestSessionGet_JSONOutputDecodes(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
 		t.Fatalf("session get --json output is not decodable: %v\noutput=%s", err, out)
 	}
-	if got.Session.ID != "demo-1" || got.Session.ProjectID != "demo" || got.Session.Status != "working" {
+	if got.Session.ID != "demo-1" || got.Session.ProjectID != "demo" || got.Session.Status != "working" ||
+		got.Session.Model != "gpt-6.1-sol" || got.Session.Effort != "high" {
 		t.Fatalf("unexpected session JSON: %#v", got.Session)
 	}
 }
@@ -454,6 +473,9 @@ func TestSessionGet_PrintsArtifactsWithPublicLinks(t *testing.T) {
 	if !strings.Contains(out, "artifacts:\n  explainer.html (public link: https://share.test/abc)\n  notes.md\n") {
 		t.Fatalf("artifacts not listed with their links:\n%s", out)
 	}
+	if strings.Contains(out, "model:") || strings.Contains(out, "effort:") {
+		t.Fatalf("older daemon response must omit unknown selection:\n%s", out)
+	}
 
 	out, errOut, err = executeCLI(t, deps, "session", "get", "demo-1", "--json")
 	if err != nil {
@@ -465,6 +487,9 @@ func TestSessionGet_PrintsArtifactsWithPublicLinks(t *testing.T) {
 	}
 	if want := []sessionArtifactDTO{{Path: "explainer.html", Kind: "html", ShareURL: "https://share.test/abc"}, {Path: "notes.md", Kind: "markdown"}}; !reflect.DeepEqual(got.Session.ArtifactFiles, want) {
 		t.Fatalf("artifactFiles = %#v, want %#v", got.Session.ArtifactFiles, want)
+	}
+	if got.Session.Model != "" || got.Session.Effort != "" {
+		t.Fatalf("older daemon selection = %q/%q, want empty", got.Session.Model, got.Session.Effort)
 	}
 }
 
