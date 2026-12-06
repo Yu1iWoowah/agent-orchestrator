@@ -383,7 +383,7 @@ function VersionSwitchPopover({ staleBinary, hostId, harness, agentStopped }: { 
 				<PopoverContent align="end" aria-label={title} className="flex w-80 max-w-[calc(100vw-1rem)] flex-col gap-2 p-3.5">
 					<h2 className="text-control font-medium text-foreground">{title}</h2>
 					<p className="text-xs leading-normal text-muted-foreground">
-						{t(agentStopped ? "chat.versionSwitch.stoppedHint" : "chat.versionSwitch.pendingBody")}
+						{t(agentStopped ? "chat.versionSwitch.stoppedHint" : "chat.versionSwitch.pendingHint")}
 					</p>
 					{agentStopped ? null : <p className="text-xs leading-normal text-muted-foreground">{t("chat.versionSwitch.waitReason")}</p>}
 				</PopoverContent>

@@ -228,6 +228,17 @@ describe("VersionSwitchChip", () => {
 		expect(screen.getByRole("status")).toBeEmptyDOMElement();
 	});
 
+	it("explains when a pending version switch can happen", async () => {
+		const user = userEvent.setup();
+		render(<VersionSwitchChip staleBinary={stale} harness="claude-code" />);
+		await user.click(screen.getByRole("button", { name: /^Update ready/ }));
+		expect(screen.getByRole("dialog", { name: "Claude Code v2.1.300 is installed" })).toHaveTextContent(
+			"By default, the chat must be idle for about 10 minutes, with no active turn, queued messages, or pending approvals. " +
+				"Once eligible, the background switch waits until you leave this chat. " +
+				"If you stay, AO tries to switch before passing your next message to the agent.",
+		);
+	});
+
 	it("asks for a resume instead of promising a switch when the agent stopped", async () => {
 		const user = userEvent.setup();
 		render(<VersionSwitchChip staleBinary={{ version: "2.1.308", since: "2026-10-20T00:00:00Z" }} harness="claude-code" agentStopped />);
