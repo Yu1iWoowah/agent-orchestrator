@@ -378,7 +378,7 @@ test("composer waits for acceptance and preserves a rejected choice for retry @T
 	const picker = page.getByRole("group", { name: "Turn settings", exact: true });
 	const trigger = picker.locator('[data-shortcut-target="model-picker"]');
 	await trigger.click();
-	await page.getByRole("menuitem", { name: /^Model/ }).first().hover();
+	// The picker lists the agent's models inline, next to its agent rail.
 	await page.getByRole("menu").getByText("pending-model", { exact: true }).last().click();
 	await page.keyboard.press("Escape");
 	await page.keyboard.press("Escape");

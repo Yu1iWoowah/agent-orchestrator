@@ -13,6 +13,28 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("UsageLimitNotice", () => {
+	it("shows only controls and reveals Resume when the reset time passes", () => {
+		const onResume = vi.fn();
+		const onAutoResumeChange = vi.fn();
+		render(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: false }} onResume={onResume} onAutoResumeChange={onAutoResumeChange} />);
+
+		expect(screen.queryByText("Usage limit reached")).not.toBeInTheDocument();
+		expect(document.querySelector("time")).not.toBeInTheDocument();
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Auto-resume at reset" })).toBeEnabled();
+		expect(screen.getAllByRole("button")).toHaveLength(1);
+
+		act(() => vi.advanceTimersByTime(65_000));
+
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
+		expect(screen.queryByRole("button", { name: "Auto-resume at reset" })).not.toBeInTheDocument();
+		expect(onResume).not.toHaveBeenCalled();
+		expect(onAutoResumeChange).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+		expect(onResume).toHaveBeenCalledOnce();
+	});
 
 	it("opts into automatic resume and lets the user cancel it", () => {
 		const onAutoResumeChange = vi.fn();
@@ -56,8 +78,10 @@ describe("UsageLimitNotice", () => {
 		expect(onAutoResumeChange).toHaveBeenLastCalledWith(false);
 
 		view.rerender(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: false }} onResume={onResume} onAutoResumeChange={onAutoResumeChange} />);
-		expect(screen.queryByTestId("usage-limit-notice")).not.toBeInTheDocument();
-		expect(onResume).not.toHaveBeenCalled();
+		expect(screen.queryByRole("status")).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Cancel auto-resume" })).not.toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+		expect(onResume).toHaveBeenCalledOnce();
 	});
 
 	it.each([undefined, "not-a-date"])("offers only manual resume when the reset time is %s", (resetsAt) => {
@@ -69,6 +93,21 @@ describe("UsageLimitNotice", () => {
 		expect(screen.queryByText(/Auto-resume is scheduled/)).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Resume" }));
 		expect(onResume).toHaveBeenCalledOnce();
+	});
+
+	it.each([{ pending: true }, { disabled: true }])("prevents scheduling and manual resume while unavailable: %j", (props) => {
+		const onResume = vi.fn();
+		const onAutoResumeChange = vi.fn();
+		render(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: false }} onResume={onResume} onAutoResumeChange={onAutoResumeChange} {...props} />);
+
+		expect(screen.queryByRole("button", { name: "Resume" })).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Auto-resume at reset" })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name: "Auto-resume at reset" }));
+		act(() => vi.advanceTimersByTime(65_000));
+		expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+		expect(onAutoResumeChange).not.toHaveBeenCalled();
+		expect(onResume).not.toHaveBeenCalled();
 	});
 
 	it("allows cancellation while new work is disabled, including after reset", () => {
@@ -126,12 +165,20 @@ describe("UsageLimitNotice", () => {
 		expect(vi.getTimerCount()).toBe(0);
 	});
 
+	it("renders nothing before the reset when only manual resume is offered", () => {
+		const { container } = render(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: false }} onResume={vi.fn()} />);
+
+		expect(container).toBeEmptyDOMElement();
+		act(() => vi.advanceTimersByTime(65_000));
+		expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
+	});
+
 	it("refreshes an expired reset immediately when returning to the window", () => {
-		const { container } = render(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: false }} onResume={vi.fn()} onAutoResumeChange={vi.fn()} />);
+		render(<UsageLimitNotice usageLimit={{ resetsAt, autoResume: false }} onResume={vi.fn()} />);
 		vi.setSystemTime(new Date(resetsAt));
 
 		fireEvent.focus(window);
 
-		expect(container).toBeEmptyDOMElement();
+		expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
 	});
 });
