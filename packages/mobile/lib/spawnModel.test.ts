@@ -61,6 +61,12 @@ describe("spawn model resolution", () => {
 		expect(modelOverride("  opus  ", true)).toBe("opus");
 	});
 
+	it("sends nothing for the untouched Automatic state", () => {
+		expect(modelOverride("opus", false)).toBeUndefined();
+		expect(modelOverride("", true)).toBeUndefined();
+		expect(modelOverride("__auto__", true)).toBeUndefined();
+	});
+
 	it("reloads the model catalog only when its project or agent source changes", () => {
 		expect(spawnModelSourceChanged(
 			{ projectId: "project-1", agentId: "codex" },

@@ -1,7 +1,7 @@
-import {  fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { SessionInspectorRail, inspectorSizing } from "./SessionInspectorRail";
+import { INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "./SessionInspectorRail";
 
 vi.mock("motion/react", () => ({ useReducedMotion: () => false }));
 
@@ -71,4 +71,31 @@ describe("SessionInspectorRail session navigation", () => {
 		rerender(closing("second", false));
 		expect(onClose).toHaveBeenCalledTimes(1);
 	});
+	it("settles an in-session close when its slide never reports an end", () => {
+		vi.useFakeTimers();
+		try {
+			const onClose = vi.fn();
+			const closing = (isOpen: boolean) => <SessionInspectorRail
+				sessionKey="first"
+				isOpen={isOpen}
+				settledClosed={false}
+				onCloseAnimationComplete={onClose}
+				sizing={inspectorSizing("summary")}
+				splitRef={splitRef}
+			><span data-testid="inspector-child">content</span></SessionInspectorRail>;
+			const { rerender } = render(closing(true));
+			rerender(closing(false));
+			// A child's transition is not the panel's slide.
+			const childEnd = new Event("transitionend", { bubbles: true });
+			Object.defineProperty(childEnd, "propertyName", { value: "transform" });
+			fireEvent(screen.getByTestId("inspector-child"), childEnd);
+			expect(onClose).not.toHaveBeenCalled();
+			act(() => vi.advanceTimersByTime(INSPECTOR_SPRING_MS + 100));
+			expect(onClose).toHaveBeenCalledTimes(1);
+			expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "instant");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 });

@@ -84,6 +84,20 @@ describe("orchestrator worker updates", () => {
 	});
 	const startedReply = { ...reply("t1", 1, "Worker started."), sequence: 13 };
 
+	it("hides the matching action as soon as the command completes during a running turn", () => {
+		const spawn = {
+			...command("t1", 1, "ao spawn --project proj"),
+			detail: { command: "ao spawn --project proj", output: 'spawned session proj-288 "Audit" (idle)' },
+		};
+		const action: ConversationActivity = {
+			kind: "activity", id: "ao-action:session.spawned:proj-288", sequence: 13, revision: 0,
+			activityKind: "ao_action", status: "completed", summary: "Spawned an agent", createdAt: at(1),
+			detail: { action: "session.spawned", operationId: "proj-288", targetSessionId: "proj-288" },
+		};
+		renderOrchestrator([automation("t1", 1, "Check usage."), spawn, action], vi.fn(), [], "orchestrator", "running");
+		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
+	});
+
 	it.each([
 		["provisioning", { provisionState: "provisioning" }, "Starting", true],
 		["active", { status: "working", activity: { state: "active" } }, "Working", true],

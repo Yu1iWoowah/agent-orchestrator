@@ -141,6 +141,13 @@ describe("TurnChangedFiles", () => {
 		expect(onOpenFile).toHaveBeenCalledWith(path);
 	});
 
+	it("shows the full path on basename hover", async () => {
+		const user = userEvent.setup();
+		render(<TurnChangedFiles diff={diff()} />);
+		await user.hover(screen.getByText("a.ts"));
+		expect(await screen.findByRole("tooltip")).toHaveTextContent("src/a.ts");
+	});
+
 	it("resolves a turn-diff basename against the turn's Edited path for the tooltip", async () => {
 		const user = userEvent.setup();
 		render(

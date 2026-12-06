@@ -3452,6 +3452,69 @@ describe("SessionInspector summary reviews", () => {
     });
   });
 
+  it("configures session auto-review and disables manual controls", async () => {
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/agents/readiness") {
+        const agents = ["claude-code", "codex", "opencode"].map((id) => agentReadiness(id));
+        return { data: { agents } };
+      }
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        return {
+          data: {
+            reviewerHandleId: "",
+            reviews: [reviewState(3, "needs_review")],
+          },
+        };
+      }
+      if (path === "/api/v1/projects/{id}") {
+        return {
+          data: {
+            status: "ok",
+            project: {
+              id: "ws-1",
+              kind: "git",
+              name: "my-app",
+              path: "/repo",
+              repo: "my-app",
+              defaultBranch: "main",
+              config: { reviewers: [{ harness: "codex" }] },
+            },
+          },
+        };
+      }
+      return { data: undefined };
+    });
+
+    renderWithQuery(
+      <SessionInspector
+        session={session([pr(3, "open")], { autoReviewEnabled: true })}
+      />,
+    );
+    await openReviewsSection();
+
+    expect(
+      screen.getByRole("button", { name: "Review latest commit" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Select reviewer agent" }),
+    ).toBeDisabled();
+    const toggle = screen.getByRole("switch", { name: "Auto review" });
+    expect(toggle).toBeChecked();
+    await userEvent.click(toggle);
+    await waitFor(() =>
+      expect(putMock).toHaveBeenCalledWith(
+        "/api/v1/sessions/{sessionId}/auto-review",
+        {
+          params: { path: { sessionId: "sess-1" } },
+          body: { enabled: false },
+        },
+      ),
+    );
+    expect(
+      screen.queryByRole("button", { name: "Re-run review" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("enables auto-review for the current session", async () => {
     mockCommonGets([], "", [reviewState(3, "needs_review")]);
     renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
@@ -3469,6 +3532,36 @@ describe("SessionInspector summary reviews", () => {
         },
       ),
     );
+  });
+
+  it.each(["chat", "tui"])("archives a %s reviewer and refreshes its conversation without changing review history", async (mode) => {
+    const reviews = [reviewState(3, "up_to_date")];
+    const common = commonGetsResponder([], "", reviews);
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/reviews"
+      ? { data: { reviewerHandleId: mode === "tui" ? "terminal-pane" : "", reviewerSurface: { mode, reviewId: "review-1", harness: "codex" }, reviews } }
+      : common(path));
+    postMock.mockResolvedValue({ data: { reviewerHandleId: "", reviews } });
+    const { queryClient } = renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    await openReviewsSection();
+    const stop = await screen.findByRole("button", { name: "Archive reviewer" });
+    expect(stop).toBeEnabled();
+    expect(stop.textContent).toBe("");
+    await userEvent.hover(stop);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Archive reviewer");
+    await userEvent.unhover(stop);
+    await userEvent.click(stop);
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/reviews/kill", { params: { path: { sessionId: "sess-1" } } }));
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["reviewer-conversation", "review-1"] }));
+    expect(queryClient.getQueryData<{ reviews: unknown[] }>(["session-reviews", "sess-1"])?.reviews).toEqual(reviews);
+    expect(putMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/auto-review", expect.anything());
+  });
+
+  it("shows a disabled Archive reviewer control before any reviewer exists", async () => {
+    mockCommonGets([], "", []);
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+    expect(screen.getByRole("button", { name: "Archive reviewer" })).toBeDisabled();
   });
 
   it("removes the archived Chat surface while the reviews refresh is pending", async () => {
@@ -3562,6 +3655,38 @@ describe("SessionInspector summary reviews", () => {
 
   // An agent can ask a reviewer other than the selected one. The selected
   // reviewer stays selected; the working one must still be reachable.
+  it("offers to open each of several live reviewers", async () => {
+    const base = commonGetsResponder([], "claude-pane", [
+      { ...reviewState(3, "running"), latestRun: { ...approvedReview, status: "running", verdict: "", body: "" } },
+    ]);
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews") {
+        return {
+          data: {
+            reviewerHandleId: "claude-pane",
+            reviews: [{ ...reviewState(3, "running"), latestRun: { ...approvedReview, status: "running", verdict: "", body: "" } }],
+            activeReviewers: [
+              { mode: "tui", reviewId: "review-claude", harness: "claude-code", handleId: "claude-pane" },
+              { mode: "tui", reviewId: "review-codex", harness: "codex", handleId: "codex-pane" },
+            ],
+          },
+        };
+      }
+      return base(path);
+    });
+    const onOpenReviewerTerminal = vi.fn();
+
+    renderWithQuery(
+      <SessionInspector onOpenReviewerTerminal={onOpenReviewerTerminal} session={session([pr(3, "open")])} />,
+    );
+    await openReviewsSection();
+
+    const openButtons = await screen.findAllByRole("button", { name: "Open" });
+    expect(openButtons).toHaveLength(2);
+    await userEvent.click(openButtons[1]!);
+    expect(onOpenReviewerTerminal).toHaveBeenCalledWith({ handleId: "codex-pane", harness: "codex" });
+  });
+
   it("offers to open a working reviewer that is not the selected one", async () => {
     const base = commonGetsResponder([], "", [
       { ...reviewState(3, "running"), latestRun: { ...approvedReview, status: "running", verdict: "", body: "" } },
@@ -3591,6 +3716,21 @@ describe("SessionInspector summary reviews", () => {
   });
 
   // Reviews an agent asked for must be distinguishable from a person's click.
+  it("hides review summary sections when no review data exists", async () => {
+    mockCommonGets([], "", []);
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+
+    expect(
+      await screen.findByRole("button", { name: "Run review" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Orchestrator code reviews")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("Reviews on the pull request"),
+    ).not.toBeInTheDocument();
+  });
+
   it("labels an agent-requested review run", async () => {
     mockCommonGets([], "reviewer-pane", [{
       ...reviewState(3, "up_to_date", "abc123"),
@@ -4001,6 +4141,69 @@ describe("SessionInspector summary reviews", () => {
     expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(1);
   });
 
+  it("shows suggested reviewer models after reopening the selected reviewer picker", async () => {
+    getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
+      if (path === "/api/v1/agents/{agent}/models") {
+        const agent = options?.params?.path?.agent ?? "";
+        if (agent === "opencode") {
+          return {
+            data: {
+              agentId: agent,
+              selectionMode: "text",
+              models: [
+                { id: "suggested-a", label: "Suggested A" },
+                { id: "suggested-b", label: "Suggested B" },
+              ],
+              allowCustom: true,
+              source: "manual",
+              fetchedAt: "2026-08-30T00:00:00Z",
+              stale: false,
+            },
+            error: undefined,
+          };
+        }
+        return {
+          data: {
+            agentId: agent,
+            selectionMode: "catalog",
+            models: [],
+            allowCustom: false,
+            source: "manual",
+            fetchedAt: "2026-08-30T00:00:00Z",
+            stale: false,
+          },
+          error: undefined,
+        };
+      }
+      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-1")])(path);
+    });
+    postMock.mockResolvedValue({
+      data: { reviewerHandleId: "", reviews: [] },
+      error: undefined,
+      response: { status: 200 },
+    });
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Select reviewer agent/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^opencode$/i }));
+    await waitFor(() =>
+      expect(postMock).toHaveBeenCalledWith(
+        "/api/v1/sessions/{sessionId}/reviews/switch",
+        {
+          params: { path: { sessionId: "sess-1" } },
+          body: { harness: "opencode" },
+        },
+      ),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: /Select reviewer agent/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /^opencode$/i }));
+    expect(await screen.findByRole("menuitem", { name: "Suggested A" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /^custom opencode model$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /custom opencode/i })).not.toBeInTheDocument();
+  });
+
   it("allows selecting a text-selection reviewer harness without exposing custom reviewer entry", async () => {
     getMock.mockImplementation(async (path: string, options?: { params?: { path?: { agent?: string } } }) => {
       if (path === "/api/v1/agents/{agent}/models") {
@@ -4178,6 +4381,43 @@ describe("SessionInspector summary reviews", () => {
         },
       ),
     );
+  });
+
+  it("names the reviewer that is actually running, not whichever PR comes first", async () => {
+    // One PR reviewed earlier by claude-code, another running under codex.
+    const done = {
+      ...reviewState(3, "up_to_date", "sha-a"),
+      latestRun: {
+        ...approvedReview,
+        id: "run-done",
+        harness: "claude-code",
+        status: "completed",
+      },
+    };
+    const running = {
+      ...reviewState(4, "running", "sha-b"),
+      latestRun: {
+        ...approvedReview,
+        id: "run-live",
+        harness: "codex",
+        status: "running",
+        verdict: "",
+        createdAt: "2026-01-02T00:00:00Z",
+      },
+    };
+    mockCommonGets([], "reviewer-pane", [done, running], "active");
+
+    renderWithQuery(
+      <SessionInspector session={session([pr(3, "open"), pr(4, "open")])} />,
+    );
+    await openReviewsSection();
+
+    expect(
+      await screen.findByText("Reviewing... · Codex"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Reviewing... · Claude Code"),
+    ).not.toBeInTheDocument();
   });
 
   it("locks the reviewer choice while one is running", async () => {
@@ -4371,6 +4611,20 @@ describe("SessionInspector summary reviews", () => {
     expect(screen.queryByText("sess-1")).not.toBeInTheDocument();
     expect(screen.queryByText("review session")).not.toBeInTheDocument();
     expect(screen.getAllByText("Changes requested")).not.toHaveLength(0);
+  });
+
+  it("does not list a failed run without a verdict and still allows reviewing the latest commit", async () => {
+    mockCommonGets([failedReview], "reviewer-pane", [
+      { ...reviewState(3, "needs_review", "abc123"), latestRun: failedReview },
+    ]);
+
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+
+    expect(screen.queryByText("Failed")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Review latest commit" }),
+    ).toBeEnabled();
   });
 
   it("surfaces the latest automatic review failure while auto review is enabled", async () => {

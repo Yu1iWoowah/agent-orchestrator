@@ -7,4 +7,13 @@ describe("canonicalLanguage", () => {
 		expect(canonicalLanguage("Go")).toBe("go");
 		expect(canonicalLanguage("JSON")).toBe("json");
 	});
+	it("returns nothing for a label with no grammar, so no chunk is fetched", () => {
+		expect(canonicalLanguage("brainfuck")).toBeUndefined();
+		expect(canonicalLanguage("text")).toBeUndefined();
+		expect(canonicalLanguage("log")).toBeUndefined();
+		expect(canonicalLanguage("constructor")).toBeUndefined();
+		expect(canonicalLanguage("__proto__")).toBeUndefined();
+		expect(canonicalLanguage(undefined)).toBeUndefined();
+	});
+
 });

@@ -99,6 +99,17 @@ describe("compaction in the timeline", () => {
 		expect(screen.queryByText(/0 tokens/)).not.toBeInTheDocument();
 		expect(screen.queryByText(/% full/)).not.toBeInTheDocument();
 	});
+	it("does not render a centered label inside the rule", () => {
+		const { container } = render(
+			<ChatWorkspace snapshot={snapshot([assistantSaid, compaction()])} />,
+		);
+
+		expect(container.querySelector('[data-compaction="true"]')).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: /Compacted history/ }),
+		).not.toBeInTheDocument();
+	});
+
 });
 
 describe("the compact control", () => {

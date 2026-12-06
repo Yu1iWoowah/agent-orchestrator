@@ -59,6 +59,17 @@ describe("remote conversation tail", () => {
 		expect(merged).toMatchObject({ oldestSequence: 1, hasMoreBefore: true, latestSequence: 7 });
 	});
 
+	it("refuses a tail when a turn changed, history was taken back, the branch moved or rows are missing", () => {
+		const settled = page([turn("t2", "completed")], [message("m2", "t2", 4)]);
+		expect(mergeRemoteConversationTail(prior, settled, 3)).toBeUndefined();
+		const started = page([turn("t2", "running"), turn("t3", "queued")], [message("m2", "t2", 4)]);
+		expect(mergeRemoteConversationTail(prior, started, 3)).toBeUndefined();
+		const undone = page([turn("t2", "running", { rolledBack: true })], []);
+		expect(mergeRemoteConversationTail(prior, undone, 3)).toBeUndefined();
+		expect(mergeRemoteConversationTail(prior, page([turn("t2", "running")], [], { activeBranchId: "b2" }), 3)).toBeUndefined();
+		expect(mergeRemoteConversationTail(prior, page([turn("t2", "running")], [], { hasMoreBefore: true }), 3)).toBeUndefined();
+	});
+
 	it("refuses a tail that brings a new copy of a list kept across turns", () => {
 		// The daemon marks t1's copy superseded, and that row is below the floor.
 		const listed = page([turn("t1", "completed"), turn("t2", "running")], [message("m1", "t1", 1), plan("p1", "t1", 2), message("m2", "t2", 3)]);

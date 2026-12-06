@@ -104,6 +104,18 @@ describe("render activity", () => {
 		expect(inline.getAttribute("src")).toBe(src);
 	});
 
+	it("shows a note instead of a frame in a remote host's chat", () => {
+		// The local daemon has no copy of a remote host's render, and the remote
+		// proxy URL carries a capability token the page could read.
+		render(
+			<ChatImageSourceProvider sessionId="proj-1" remoteHost>
+				<ActivityRow activity={renderActivity()} />
+			</ChatImageSourceProvider>,
+		);
+		expect(document.querySelector("iframe")).toBeNull();
+		expect(screen.getByText(/Turns by day/)).toHaveTextContent("Turns by day · Open this session on its host to see the page.");
+	});
+
 	it("frames the page in a local chat", () => {
 		render(
 			<ChatImageSourceProvider sessionId="proj-1">

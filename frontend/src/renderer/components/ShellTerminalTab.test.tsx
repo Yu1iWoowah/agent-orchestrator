@@ -164,6 +164,13 @@ describe("ShellTerminalTab rename", () => {
 		expect(indicator).toHaveClass("bottom-0", "h-0.5");
 	});
 
+	it("closes from the glyph slot without selecting the tab", () => {
+		const { onClose, onSelect } = renderTab({ appearance: "connected" });
+		fireEvent.click(screen.getByRole("button", { name: "Close terminal ao" }));
+		expect(onClose).toHaveBeenCalledOnce();
+		expect(onSelect).not.toHaveBeenCalled();
+	});
+
 	it("closes on a middle-click", () => {
 		const { onClose, onSelect } = renderTab({ appearance: "connected" });
 		const frame = screen.getByRole("tab", { name: "ao" }).closest("[data-terminal-tab-frame]")!;
