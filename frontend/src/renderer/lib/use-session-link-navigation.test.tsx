@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import { useSessionLinkNavigation } from "./use-session-link-navigation";
+import { DocumentReadingContext } from "./document-reading-context";
+import { useDocumentReadingStore } from "../stores/document-reading-store";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn(), restore: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn() }));
 vi.mock("./navigate-to-session", () => ({ useNavigateToSession: () => mocks.navigate }));
@@ -43,6 +45,49 @@ describe("useSessionLinkNavigation", () => {
 				{ id: "project", sessions: [{ id: "session", title: "renamed", isTerminated: false }, { id: "terminated", isTerminated: true }] },
 			],
 		});
+	});
+ it("rejects inaccessible project documents without falling back", () => {
+ useUiStore.setState({ projectDocumentTarget: null });
+ const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+ act(() => expect(result.current("ao://projects/missing/shared/doc.md")).toBe(false));
+ expect(useUiStore.getState().projectDocumentTarget).toBeNull();
+ expect(mocks.navigate).not.toHaveBeenCalled();
+ });
+
+ it("opens project files without selecting a source session", () => {
+ useUiStore.setState({ projectDocumentTarget: null });
+ const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+ act(() => expect(result.current("ao://projects/project/shared/handoff/doc.md")).toBe(true));
+ expect(useUiStore.getState().projectDocumentTarget).toEqual({ kind: "shared", projectId: "project", path: "handoff/doc.md" });
+ expect(mocks.navigate).not.toHaveBeenCalled();
+ });
+
+	it("uses the current screen's own viewer outside a reader context", () => {
+		useDocumentReadingStore.getState().register({ key: "hidden-chat", sessionId: "hidden", connection: { kind: "local", identity: "local" } });
+		useUiStore.setState({ workspaceFileOpenRequest: null, projectDocumentTarget: null });
+		const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper });
+		act(() => expect(result.current("ao://projects/project/shared/guide.md")).toBe(true));
+		expect(useUiStore.getState().projectDocumentTarget).toEqual({ kind: "shared", projectId: "project", path: "guide.md" });
+		act(() => expect(result.current("ao://sessions/project/session/artifacts/guide.md")).toBe(true));
+		expect(useUiStore.getState().workspaceFileOpenRequest).toEqual(expect.objectContaining({ sessionId: "session", path: "guide.md", source: "artifact" }));
+		expect(mocks.navigate).toHaveBeenCalledWith("project", "session");
+		expect(useDocumentReadingStore.getState().sessions["hidden-chat"]?.opening).toBeUndefined();
+	});
+
+	it("routes documents to this screen's reader instead of the last registered Chat", () => {
+		const current = { key: "current", sessionId: "orchestrator", connection: { kind: "local", identity: "local" } } as const;
+		useDocumentReadingStore.getState().register({ ...current, key: "hidden-chat" });
+		const readerWrapper = ({ children }: { children: ReactNode }) => wrapper({ children: <DocumentReadingContext.Provider value={current}>{children}</DocumentReadingContext.Provider> });
+		const { result } = renderHook(() => useSessionLinkNavigation(), { wrapper: readerWrapper });
+		for (const url of ["ao://sessions/other-project/other-session/artifacts/a.md", "ao://projects/other-project/shared/a.md", "/managed/a.md", "file:///managed/a.md"]) {
+			act(() => expect(result.current(url)).toBe(true));
+			expect(useDocumentReadingStore.getState().sessions.current?.opening).toBeDefined();
+			expect(useDocumentReadingStore.getState().sessions.current?.opening).not.toBeNull();
+		}
+		expect(useDocumentReadingStore.getState().sessions["hidden-chat"]?.opening).toBeUndefined();
+		expect(mocks.navigate).not.toHaveBeenCalled();
+		act(() => expect(result.current("ao://sessions/other-project/other-session")).toBe(true));
+		expect(mocks.navigate).toHaveBeenCalledWith("other-project", "other-session");
 	});
 
 	it("selects the exact cross-project session by stable ID", () => {

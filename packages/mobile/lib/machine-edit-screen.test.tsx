@@ -301,3 +301,11 @@ describe("an account machine", () => {
 		}), "ios");
 	});
 });
+
+describe("saving on Android", () => {
+	it("labels the top app bar's icon-only save for TalkBack", async () => {
+		fixtures.platform.OS = "android";
+		await open();
+		expect(renderer!.root.findByType("HeaderPillButton" as never).props).toMatchObject({ label: "Save machine changes", disabled: true });
+	});
+});

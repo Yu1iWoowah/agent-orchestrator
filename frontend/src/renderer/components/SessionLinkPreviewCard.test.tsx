@@ -5,6 +5,7 @@ import { appI18n } from "../i18n";
 import type { SessionLinkSource } from "../lib/use-session-link-navigation";
 import type { PullRequestFacts, SessionArtifact, WorkspaceSession, WorkspaceSummary } from "../types/workspace";
 import { ArtifactLinkPreviewCard, SessionLinkPreviewCard, artifactExcerpt, markdownPreviewSource } from "./SessionLinkPreviewCard";
+import userEvent from "@testing-library/user-event";
 
 const mocks = vi.hoisted(() => ({ source: vi.fn(), artifactFile: vi.fn(), dismiss: vi.fn() }));
 
@@ -128,6 +129,18 @@ describe("SessionLinkPreviewCard", () => {
 		expect(screen.getByText("PR #3").parentElement).toHaveTextContent("Ready to merge");
 		expect(screen.getByText("PR #4").parentElement).toHaveTextContent(/merged/i);
 		expect(container.innerHTML).not.toContain("text-[");
+	});
+
+	it("opens the session when a live card is clicked", async () => {
+		mocks.source.mockReturnValue(source({ workspaces: [workspace(session())] }));
+		const onOpen = vi.fn();
+
+		const { container } = render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" onOpen={onOpen} />);
+		const card = container.firstElementChild as HTMLElement;
+		expect(card).toHaveClass("cursor-pointer");
+
+		await userEvent.click(card);
+		expect(onOpen).toHaveBeenCalledTimes(1);
 	});
 
 	it("localizes the PR count instead of adding an English suffix", () => {

@@ -124,6 +124,18 @@ describe("ao://sessions links in the conversation", () => {
 	});
 });
 
+describe("the composer and the keyboard", () => {
+	// In a long chat, or one still loading as it opened, focusing the field kept
+	// the JS thread busy for most of a second, and the keyboard came up over a
+	// composer still at the bottom: the padded root held it back.
+	it("rides the keyboard outside the padded root, by a transform", () => {
+		const root = screenSource.indexOf("</KeyboardGestureArea>");
+		const follower = screenSource.indexOf("<KeyboardFollower lift={chatKeyboard.composerLift} style={styles.floatingComposer} onLayout={measureComposer}>");
+		expect(follower).toBeGreaterThan(root);
+		expect(screenSource.indexOf("<StableChatComposer")).toBeGreaterThan(follower);
+	});
+});
+
 // iOS 26's glass blurred only the status bar over the conversation and left
 // the title over sharp text; iOS 27's covers the whole bar.
 describe("the bar over the conversation", () => {

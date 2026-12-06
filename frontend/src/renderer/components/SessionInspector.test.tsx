@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import {
   act,
   fireEvent,
@@ -42,8 +42,11 @@ import type {
 } from "../types/workspace";
 import { STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { noPRDetails } from "../lib/pr-display";
+import { agentSettingsSnapshot } from "../test/agent-settings-fixtures";
+import type { components } from "../../api/schema";
+import { usePinReviewerAgentSettings } from "../hooks/useReviewerAgentSettings";
 
-const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock, postMock } = vi.hoisted(
+const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock, postMock, hasTrustedApiBaseUrlMock } = vi.hoisted(
   () => ({
     cloudCpMock: {
       cancelSessionReviews: vi.fn(),
@@ -60,6 +63,7 @@ const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock,
       triggerSessionReviews: vi.fn(),
       updateSessionPreferences: vi.fn(),
     },
+    hasTrustedApiBaseUrlMock: vi.fn(() => false),
     getMock: vi.fn(),
     sessionHostMock: vi.fn(),
     navigateMock: vi.fn(),
@@ -89,7 +93,7 @@ vi.mock("../lib/api-client", () => ({
     PUT: putMock,
   },
   getApiBaseUrl: () => "http://127.0.0.1:3001",
-  hasTrustedApiBaseUrl: () => false,
+  hasTrustedApiBaseUrl: hasTrustedApiBaseUrlMock,
   subscribeApiBaseUrl: () => () => {},
   apiErrorCode: () => undefined,
   apiErrorMessage: (error: unknown, fallback = "Request failed") => {
@@ -333,6 +337,8 @@ const reviewState = (n: number, status: string, targetSha = `sha-${n}`) => ({
 });
 
 beforeEach(() => {
+  hasTrustedApiBaseUrlMock.mockReset().mockReturnValue(false);
+
   resetReviewSentStore();
   resetPRFocus();
   resetPRTabs();
@@ -401,11 +407,29 @@ afterEach(() => {
 });
 
 describe("SessionInspector tabs", () => {
+	it("keeps current, pending and provider evidence separate", async () => {
+		renderWithQuery(<SessionInspector session={session([], { provider: "codex", mode: "chat" })} />, undefined, (client) => {
+			client.setQueryData(["session-agent-settings", "sess-1", null], agentSettingsSnapshot());
+		});
+		await userEvent.click(screen.getByRole("button", { name: "Agent settings" }));
+		const panel = await screen.findByRole("region", { name: "Agent settings" });
+		expect(within(within(panel).getByRole("group", { name: "Current selection" })).getByText("committed-model")).toBeVisible();
+		expect(within(within(panel).getByRole("group", { name: "Pending for next turn" })).getByText("pending-model")).toBeVisible();
+		expect(within(within(panel).getByRole("group", { name: "Provider effective values" })).getByText("Not provided")).toBeVisible();
+	});
   it("gives an orchestrator Summary and Browser, with its account but no branch", () => {
     renderWithQuery(<SessionInspector orchestrator session={session([], { kind: "orchestrator" })} />);
     expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Browser"]);
     expect(screen.getByTestId("session-account-summary")).toBeInTheDocument();
     expect(screen.queryByTestId("inspector-branch")).not.toBeInTheDocument();
+  });
+
+  it("gives a remote orchestrator the same tabs without loopback-only account controls", () => {
+    renderWithQuery(<SessionInspector orchestrator hostId="box-a" session={session([], { kind: "orchestrator", hostId: "box-a" })} />);
+    expect(screen.getByRole("tab", { name: "Summary" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Browser" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Files" })).not.toBeInTheDocument();
+    expect(screen.queryByTestId("session-account-summary")).not.toBeInTheDocument();
   });
 
   it("shows an orchestrator's direct and rendered HTML artifacts beside Summary and Browser", async () => {
@@ -3204,6 +3228,19 @@ describe("SessionInspector summary reviews", () => {
     }
   };
 
+
+  it.each([undefined, "fake-remote"])("shows reviewer binding only on its local host (%s)", async (hostId) => {
+    const common = commonGetsResponder();
+    const binding = {accountId: "reviewer-private", provider: "codex", label: "reviewer-own@example.test", source: "explicit", available: false};
+    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/reviews"
+      ? {data: {reviewerHandleId: "", reviews: [reviewState(3, "needs_review")], runs: [], activeReviewers: [], reviewerSurface: {mode: "chat", harness: "codex", reviewId: "fake-review", accountBinding: binding}}}
+      : common(path));
+    renderWithQuery(<SessionInspector hostId={hostId} session={session([pr(3, "open")])} />);
+    await openReviewsSection();
+    if (hostId) expect(screen.queryByText(/reviewer-own@example.test/)).not.toBeInTheDocument();
+    else expect(await screen.findByText(/Account: reviewer-own@example.test/)).toHaveTextContent("Account unavailable");
+  });
+
   it("triggers a review without switching to the reviewer", async () => {
     mockCommonGets([], "", [reviewState(3, "needs_review")]);
     const runningReview = {
@@ -3624,6 +3661,186 @@ describe("SessionInspector summary reviews", () => {
         body: { harness: "opencode" },
       },
     );
+  });
+
+  it("reads persisted reviewer config after switch saves but restore fails", async () => {
+    hasTrustedApiBaseUrlMock.mockReturnValue(true);
+    let savedWorker = session([pr(3, "open")], { reviewerHarness: "amp", reviewerConfig: { mode: "medium" } });
+    let workspaceReads = 0;
+    let reviewReads = 0;
+    let pinReads = 0;
+    const reviewData = { reviewerSurface: { reviewId: "review-owner", harness: "amp", mode: "tui" }, reviews: [reviewState(3, "needs_review", "sha-2")] };
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/agents/readiness") return { data: { agents: ["amp", "codex", "claude-code"].map((id) => agentReadiness(id)) } };
+      if (path === "/api/v1/sessions/{sessionId}/interface-transition") return { data: sessionInterfaceTransitionStatus("tui") };
+      if (path === "/api/v1/sessions/{sessionId}/reviews") { reviewReads++; return { data: reviewData }; }
+      if (path === "/api/v1/reviews/{reviewId}/agent-settings") {
+        pinReads++;
+        return { data: { reviewId: "review-owner", harness: "amp", revision: 0, activePass: false, applyMode: "next-pass", effectiveState: "unknown", reason: "", settings: { model: "", effort: "", fastMode: "default" } } };
+      }
+      if (path === "/api/v1/agents/{agent}/models") return { data: { agentId: "amp", selectionMode: "mode", allowCustom: false, models: [{ id: "medium", label: "Medium" }, { id: "high", label: "High" }] } };
+      return commonGetsResponder()(path);
+    });
+    postMock.mockImplementation(async (path: string) => {
+      if (path !== "/api/v1/sessions/{sessionId}/reviews/switch") return { data: {} };
+      savedWorker = { ...savedWorker, reviewerConfig: { mode: "high" } };
+      return { error: { code: "AGENT_SETTINGS_CAPABILITIES_UNAVAILABLE", message: "Saved; reviewer restore unavailable" }, response: { status: 503 } };
+    });
+    function PersistedInspector() {
+      const workspace = useQuery({ queryKey: workspaceQueryKey, staleTime: Infinity, queryFn: async (): Promise<WorkspaceSummary[]> => {
+        workspaceReads++;
+        return [{ id: "ws-1", name: "my-app", path: "/repo", sessions: [savedWorker] }];
+      } });
+      const worker = workspace.data?.[0]?.sessions[0];
+      return worker ? <SessionInspector session={worker} /> : null;
+    }
+    renderWithQuery(<PersistedInspector />);
+    await screen.findByRole("tab", { name: "Reviews" });
+    await openReviewsSection();
+    await waitFor(() => expect(pinReads).toBeGreaterThan(0));
+    await userEvent.click(await screen.findByRole("button", { name: /Select reviewer agent/ }));
+    act(() => screen.getByRole("menuitem", { name: /amp/i }).focus());
+    await userEvent.keyboard("{ArrowRight}");
+    await userEvent.click(await screen.findByRole("menuitem", { name: "High" }));
+    expect(await screen.findByText("Saved; reviewer restore unavailable")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("High"));
+    expect(workspaceReads).toBeGreaterThan(1);
+    expect(reviewReads).toBeGreaterThan(1);
+    expect(pinReads).toBeGreaterThan(1);
+  });
+
+  it("restores the saved reviewer display when a switch fails", async () => {
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/agents/{agent}/models") return { data: { agentId: "codex", selectionMode: "catalog", allowCustom: false, models: [{ id: "gpt-5", label: "GPT-5" }, { id: "gpt-5-mini", label: "GPT-5 Mini" }] } };
+      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-2")])(path);
+    });
+    postMock.mockResolvedValue({ error: { message: "Reviewer save rejected" } });
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex", reviewerConfig: { model: "gpt-5" } })} />);
+    await openReviewsSection();
+    await userEvent.click(await screen.findByRole("button", { name: /Select reviewer agent/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /codex/i }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "GPT-5 Mini" }));
+    expect(await screen.findByText("Reviewer save rejected")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("Codex · GPT-5"));
+    expect(screen.getByRole("button", { name: /Select reviewer agent/ })).not.toHaveTextContent("Mini");
+  });
+
+  it("explicitly resets a pinned reviewer when choosing the agent default", async () => {
+    hasTrustedApiBaseUrlMock.mockReturnValue(true);
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/reviews/{reviewId}/agent-settings") return { data: { reviewId: "review-owner", harness: "codex", revision: 0, activePass: false, applyMode: "next-pass", effectiveState: "unknown", reason: "", settings: { model: "gpt-5-mini", effort: "high", fastMode: "on" } } };
+      if (path === "/api/v1/sessions/{sessionId}/interface-transition") return { data: sessionInterfaceTransitionStatus("tui") };
+      if (path === "/api/v1/sessions/{sessionId}/reviews") return { data: { reviewerSurface: { reviewId: "review-owner", harness: "codex", mode: "tui" }, reviews: [reviewState(3, "needs_review", "sha-2")] } };
+      if (path === "/api/v1/agents/{agent}/models") return { data: { agentId: "codex", selectionMode: "catalog", allowCustom: false, models: [{ id: "gpt-5-mini", label: "GPT-5 Mini" }] } };
+      if (path === "/api/v1/projects/{id}") return { data: { project: { id: "ws-1", config: { reviewers: [{ harness: "claude-code" }] } } } };
+      return commonGetsResponder()(path);
+    });
+    postMock.mockResolvedValue({ data: { reviews: [] } });
+    renderWithQuery(<SessionInspector session={session([pr(3, "open")], { reviewerHarness: "codex", reviewerConfig: { model: "gpt-5-mini", permissions: "accept-edits" } })} />);
+    await openReviewsSection();
+    await userEvent.click(await screen.findByRole("button", { name: /Select reviewer agent/ }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /codex/i }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Use agent model/i }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
+      params: { path: { sessionId: "sess-1" } }, body: { harness: "codex", agentConfig: { fastMode: "default", permissions: "accept-edits" } },
+    }));
+  });
+
+  it.each(["amp", "opencode"] satisfies WorkspaceSession["reviewerHarness"][])("reads back saved Amp mode after switching from %s and remounting", async (initialHarness) => {
+    let worker = session([pr(3, "open")], { reviewerHarness: initialHarness, reviewerConfig: initialHarness === "amp" ? { mode: "medium" } : undefined });
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/agents/readiness") return { data: { agents: ["amp", "opencode", "codex", "claude-code"].map((id) => agentReadiness(id)) } };
+      if (path === "/api/v1/agents/{agent}/models") return { data: {
+        agentId: "amp", selectionMode: "mode", allowCustom: false, stale: false,
+        source: "official-catalog", fetchedAt: "2026-10-31T00:00:00Z",
+        models: [{ id: "medium", label: "Medium" }, { id: "high", label: "High" }],
+      } };
+      return commonGetsResponder([], "reviewer-pane", [reviewState(3, "needs_review", "sha-2")])(path);
+    });
+    postMock.mockImplementation(async (path: string, options?: { body?: { agentConfig?: { mode?: string } } }) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews/switch") worker = { ...worker, reviewerHarness: "amp", reviewerConfig: options?.body?.agentConfig };
+      return { data: { reviewerHandleId: "reviewer-pane", reviews: [reviewState(3, "needs_review", "sha-2")] }, response: { status: 200 } };
+    });
+    const first = renderWithQuery(<SessionInspector session={worker} />);
+    await openReviewsSection();
+    await userEvent.click(await screen.findByRole("button", { name: /Select reviewer agent/ }));
+    const ampOption = await screen.findByRole("menuitem", { name: /amp/i });
+    act(() => ampOption.focus());
+    await userEvent.keyboard("{ArrowRight}");
+    await userEvent.click(await screen.findByRole("menuitem", { name: "High" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/reviews/switch", {
+      params: { path: { sessionId: "sess-1" } }, body: { harness: "amp", agentConfig: { mode: "high" } },
+    }));
+    first.unmount();
+    renderWithQuery(<SessionInspector session={worker} />);
+    await openReviewsSection();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("High"));
+    await userEvent.click(screen.getByRole("button", { name: "Review latest commit" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/reviews/trigger", {
+      params: { path: { sessionId: "sess-1" } }, body: { harness: "amp" },
+    }));
+    expect(worker.reviewerConfig?.mode).toBe("high");
+  });
+
+  it.each(["picker switch", "next-pass PATCH"])("preserves a newer reviewer pin after %s and Inspector remount", async (entry) => {
+    hasTrustedApiBaseUrlMock.mockReturnValue(true);
+    let pinnedModel = "gpt-5";
+    let revision = 0;
+    const snapshot = (): components["schemas"]["ReviewerAgentSettingsResponse"] => ({
+      reviewId: "review-owner", harness: "codex", revision, activePass: false,
+      applyMode: "next-pass", effectiveState: "unknown", reason: "",
+      settings: { model: pinnedModel, effort: "", fastMode: "default" },
+    });
+    const reviewData = () => ({ reviewerHandleId: "reviewer-pane", reviewerHarness: "codex",
+      reviewerSurface: { reviewId: "review-owner", harness: "codex", mode: "tui" },
+      reviews: [reviewState(3, "needs_review", "sha-2")] });
+    getMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/reviews/{reviewId}/agent-settings") return { data: snapshot() };
+      if (path === "/api/v1/sessions/{sessionId}/interface-transition") return { data: sessionInterfaceTransitionStatus("tui") };
+      if (path === "/api/v1/sessions/{sessionId}/reviews") return { data: reviewData() };
+      if (path === "/api/v1/agents/{agent}/models") return { data: {
+        agentId: "codex", selectionMode: "catalog", allowCustom: false, stale: false,
+        source: "official-catalog", fetchedAt: "2026-10-31T00:00:00Z",
+        models: [{ id: "gpt-5", label: "GPT-5", isDefault: true }, { id: "gpt-5-mini", label: "GPT-5 Mini" }],
+      } };
+      return commonGetsResponder()(path);
+    });
+    postMock.mockImplementation(async (path: string) => {
+      if (path === "/api/v1/sessions/{sessionId}/reviews/switch") { pinnedModel = "gpt-5-mini"; revision++; }
+      return { data: reviewData(), response: { status: 201 } };
+    });
+    patchMock.mockImplementation(async (path: string) => {
+      if (path !== "/api/v1/reviews/{reviewId}/agent-settings") return { data: { ok: true } };
+      pinnedModel = "gpt-5-mini"; revision++;
+      return { data: { id: "pin-b", reviewId: "review-owner", revision, phase: "pinned", applyMode: "next-pass", target: snapshot().settings } };
+    });
+    function PinNextPass() {
+      const pin = usePinReviewerAgentSettings();
+      return <button type="button" onClick={() => pin.mutate({ reviewId: "review-owner", key: "pin-b", body: { expectedRevision: 0, settings: { model: "gpt-5-mini" } } })}>Pin next pass</button>;
+    }
+    const worker = session([pr(3, "open")], { reviewerHarness: "codex", reviewerConfig: { model: "gpt-5" } });
+    const first = renderWithQuery(<><SessionInspector session={worker} /><PinNextPass /></>);
+    await openReviewsSection();
+    if (entry === "picker switch") {
+      await userEvent.click(await screen.findByRole("button", { name: /Select reviewer agent/ }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: /codex/i }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "GPT-5 Mini" }));
+      await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/reviews/switch")).toHaveLength(1));
+    } else {
+      await userEvent.click(screen.getByRole("button", { name: "Pin next pass" }));
+      await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/api/v1/reviews/{reviewId}/agent-settings", expect.objectContaining({ body: { expectedRevision: 0, settings: { model: "gpt-5-mini" } } })));
+    }
+    await waitFor(() => expect(pinnedModel).toBe("gpt-5-mini"));
+    first.unmount();
+    renderWithQuery(<SessionInspector session={worker} />);
+    await openReviewsSection();
+    await userEvent.click(screen.getByRole("button", { name: "Review latest commit" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/reviews/trigger", {
+      params: { path: { sessionId: "sess-1" } }, body: { harness: "codex" },
+    }));
+    expect(pinnedModel).toBe("gpt-5-mini");
+    expect(revision).toBe(1);
+    expect(screen.getByRole("button", { name: /Select reviewer agent/ })).toHaveTextContent("GPT-5 Mini");
   });
 
   it("preserves hidden reviewer config fields when saving a session reviewer model", async () => {

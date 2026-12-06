@@ -68,6 +68,13 @@ it("offers only Copy when the message cannot be edited", () => {
 	expect(menu().props.actions.map((action: { id: string }) => action.id)).toEqual(["copy"]);
 });
 
+it("reports the chosen action", () => {
+	const onAction = render(true);
+	act(() => trigger().props.onLongPress());
+	act(() => menu().props.onPressAction({ nativeEvent: { event: "edit" } }));
+	expect(onAction).toHaveBeenCalledExactlyOnceWith("edit");
+});
+
 it("offers Edit and Copy to TalkBack on the bubble itself", () => {
 	const onAction = render(true);
 	expect(trigger().props.accessible).toBe(true);

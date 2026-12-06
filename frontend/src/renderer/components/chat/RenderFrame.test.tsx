@@ -10,6 +10,8 @@ import { TooltipProvider } from "../ui/tooltip";
 import { ChatLinkProvider } from "./ChatMarkdown";
 import { ActivityRow } from "./ChatTimelineItems";
 import { ChatImageSourceProvider } from "./chat-image-source";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { SessionArtifact } from "../../types/workspace";
 
 function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
@@ -434,5 +436,61 @@ describe("render activity", () => {
 		render(<ChatLinkProvider onLinkOpen={onLinkOpen}><ActivityRow activity={renderActivity()} /></ChatLinkProvider>);
 		await user.click(screen.getByRole("button", { name: "Open in Orchestrator Browser" }));
 		expect(onLinkOpen).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/^http:\/\/127\.0\.0\.1:3001\/api\/v1\/sessions\/proj-1\/renders\/r1#ao-theme=/));
+	});
+});
+
+describe("artifact activity", () => {
+	const url = "/api/v1/sessions/proj-1/artifact-files/q3/Q3%20%28final%29.html";
+	const artifactActivity: ConversationActivity = {
+		kind: "activity",
+		id: "act-2",
+		sequence: 8,
+		revision: 0,
+		activityKind: "system",
+		status: "completed",
+		summary: "Q3 (final).html",
+		createdAt: "2026-10-08T10:00:00Z",
+		detail: { event: "artifact", artifact: { path: "q3/Q3 (final).html", name: "Q3 (final).html", url } },
+	};
+	const previewUrl = "http://ao-preview-artifact.x.localhost:3001/q3/Q3%20(final).html";
+	const sessionArtifact = (path: string): SessionArtifact => ({ kind: "html", name: "Q3 (final).html", path, previewUrl, size: 9, updatedAt: "2026-10-08T10:00:00Z" });
+
+	function renderArtifact(artifacts?: SessionArtifact[]) {
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		return render(
+			<QueryClientProvider client={client}>
+				<ChatImageSourceProvider sessionId="proj-1" artifacts={artifacts}>
+					<ActivityRow activity={artifactActivity} />
+				</ChatImageSourceProvider>
+			</QueryClientProvider>,
+		);
+	}
+
+	beforeEach(() => setApiBaseUrl("http://127.0.0.1:3001"));
+	afterEach(() => {
+		setApiBaseUrl(null);
+		useUiStore.setState({ inspectorSessions: {} });
+	});
+
+	it("labels the inline card as an artifact with its name", () => {
+		renderArtifact();
+		const header = screen.getByTestId("reported-artifact-row");
+		expect(header).toHaveTextContent("Artifact");
+		expect(header).toHaveTextContent("Q3 (final).html");
+		// The session lists no preview for this artifact, so there is nothing to open.
+		expect(screen.queryByRole("button", { name: "Artifact Q3 (final).html" })).toBeNull();
+	});
+
+	it("opens the artifact in the Artifacts tab straight from the card", async () => {
+		const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("{}", { status: 200 }));
+		try {
+			const user = userEvent.setup();
+			renderArtifact([sessionArtifact("q3/Q3 (final).html")]);
+			await user.click(screen.getByRole("button", { name: "Artifact Q3 (final).html" }));
+			expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({ sessionId: "proj-1", path: "q3/Q3 (final).html", source: "artifact" });
+			expect(fetch).not.toHaveBeenCalled();
+		} finally {
+			fetch.mockRestore();
+		}
 	});
 });

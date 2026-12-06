@@ -290,6 +290,28 @@ describe("useBrowserView", () => {
 		expect(result.current.viewId).toBe("42:sess-1");
 	});
 
+	it("publishes the visible browser hole in opaque windows and clears it when hidden", async () => {
+		setupBridge();
+		const slot = createSlot();
+        const shell = document.createElement("div"); shell.className = "app-shell-root"; document.body.append(shell);
+		const { result, rerender, unmount } = renderHook(
+			({ active }) => useBrowserView({ sessionId: "hole", active, poppedOut: false }),
+			{ initialProps: { active: true } },
+		);
+		await waitFor(() => expect(result.current.viewId).toBe("42:hole"));
+		act(() => result.current.slotRef(slot));
+		expect(document.documentElement.dataset.browserHole).toBe("true");
+		expect(shell.style.getPropertyValue("--browser-hole-x")).toBe("12px");
+		expect(shell.style.getPropertyValue("--browser-hole-h")).toBe("240px");
+		rerender({ active: false });
+		await waitFor(() => expect(document.documentElement.dataset.browserHole).toBeUndefined());
+		rerender({ active: true });
+		await waitFor(() => expect(document.documentElement.dataset.browserHole).toBe("true"));
+		unmount();
+        shell.remove();
+		expect(document.documentElement.dataset.browserHole).toBeUndefined();
+	});
+
 	it("marks only agent commands whose start this session saw", async () => {
 		const bridge = setupBridge();
 		const { result, rerender } = renderHook(
