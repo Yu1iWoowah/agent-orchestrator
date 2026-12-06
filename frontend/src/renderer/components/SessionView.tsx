@@ -3,6 +3,7 @@ import { SessionAccountControl } from "./SessionAccountControl";
 
 import { apiErrorException } from "../lib/api-error-exception";
 import { clearQuickDetailsEntry, quickDetailsEntryPending } from "../lib/quick-details-entry";
+import { SessionApprovalDock } from "./approvals/ApprovalHost";
 import { getApiBaseUrl } from "../lib/api-client";
 import { baseUrlForHost } from "../lib/host-clients";
 import { artifactAtPath } from "../../../../packages/shared/artifacts/deliverables";
@@ -2177,6 +2178,13 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 	const reviewerInPane = Boolean(reviewerPaneKey && shownLayout?.leaves.has(reviewerPaneKey));
 	const reviewerVisible = reviewerInPane || Boolean(retainedReviewerChatId && mainReviewerChatId === retainedReviewerChatId);
 	const sessionPaneHidden = Boolean(shownLayout && !shownLayout.leaves.has(SESSION_TAB_KEY));
+	// A visible worker chat shows the session's browser approval at its end;
+	// anything else (a terminal, a file, PR or reviewer tab over it) gets the dock.
+	const chatShowsApprovals =
+		showChatSurface &&
+		!session?.cloud &&
+		chatTargetKind === "worker" &&
+		!(mainActiveFilePath || mainReviewerChatId || sessionPaneHidden || activePRUrl);
 	const paneCreateMux = useMemo(
 		() => (remoteBase ? () => createTerminalMux(muxUrlFromApiBase(remoteBase)) : undefined),
 		[remoteBase],
@@ -3301,6 +3309,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 							className="relative z-chrome flex h-toolbar w-full shrink-0 overflow-hidden"
 							data-testid="session-topbar-host"
 						/>
+						{!session?.cloud && !chatShowsApprovals ? <SessionApprovalDock sessionId={sessionId} hostId={hostId} /> : null}
 						{session && <AgentSettingsStatus enabled={!session.cloud && (session.provider === "codex" || session.provider === "claude-code")} hostId={hostId} placement="header" sessionId={session.id} terminated={session.isTerminated === true} />}
 						<div
 							className="relative flex min-h-0 flex-1 overflow-hidden"
@@ -3391,6 +3400,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId }: Sessio
 									key={uiSessionId}
 									assetBaseUrl={remoteBase}
 									hostId={hostId}
+									showApprovals={chatShowsApprovals}
 									session={session}
 									reviewerTerminal={reviewerTerminal}
 									reviewerChat={reviewerChat}
