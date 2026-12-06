@@ -44,7 +44,7 @@ import { apiErrorMessage } from "../../../lib/api-client";
 import { captureRendererEvent } from "../../../lib/telemetry";
 import { aoBridge } from "../../../lib/bridge";
 import { clientForSessionHost, labelForHost } from "../../../lib/host-clients";
-import { LOCAL_HOST } from "../../../lib/hosts";
+import { isLocal, LOCAL_HOST } from "../../../lib/hosts";
 import { useUiStore, type HarnessDiagnosticsRequest } from "../../../stores/ui-store";
 import { cn } from "../../../lib/utils";
 import { AgentAvatar } from "../../AgentAvatar";
@@ -132,6 +132,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	// Account tab announces it and takes focus back.
 	const [signedInAgent, setSignedInAgent] = useState<AgentId | null>(null);
 	const refreshEndpoint = useRefreshAfterEndpointChange(hostId);
+	// The endpoint route is loopback-only, so a paired host is never offered its writes.
+	const endpointWritable = !hostId || isLocal(hostId);
 	const closeUILogin = (signedIn = false) => {
 		setSignedInAgent(signedIn ? uiLoginAgentRef.current : null);
 		uiLoginAgentRef.current = null;
@@ -873,7 +875,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		const { agentId, rowAuthWorkflow } = details;
 		// Signing the computer's own login in (again) offers the custom base URL
 		// too, as adding an account does: it is the harness's, not an account's.
-		const customEndpoint = details.isInstalled ? agentAuthPlans.get(agentId)?.customEndpoint : undefined;
+		const customEndpoint = endpointWritable && details.isInstalled ? agentAuthPlans.get(agentId)?.customEndpoint : undefined;
 		return <HarnessAccountTab
 			details={details}
 			hostId={hostId}
@@ -1068,7 +1070,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 									installed={selectedDetails.isInstalled}
 									needsLogin={needsAuthentication(selectedDetails.agentId)}
 									onOpenAccount={() => setDetailTab("account")}
-									customEndpoint={selectedDetails.isInstalled ? agentAuthPlans.get(selectedDetails.agentId)?.customEndpoint : undefined}
+									customEndpoint={endpointWritable && selectedDetails.isInstalled ? agentAuthPlans.get(selectedDetails.agentId)?.customEndpoint : undefined}
 								/>
 							</TabsContent>
 							<TabsContent value="health" className="settings-thin-scrollbar min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain pt-4">
