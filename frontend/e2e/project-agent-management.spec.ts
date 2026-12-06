@@ -44,7 +44,7 @@ for (const role of ["Worker agent", "Orchestrator agent"] as const) {
 			const bridge = (window as unknown as { ao: AoBridge }).ao;
 			bridge.app.chooseDirectory = async () => "/repos";
 		});
-		await page.getByRole("button", { name: "Clone a repo", exact: true }).click();
+		await page.getByRole("button", { name: "Import a repo", exact: true }).click();
 		await page.getByRole("textbox", { name: "Repository URL" }).fill("https://example.com/example.git");
 		await page.getByRole("textbox", { name: "Clone into" }).fill("/repos");
 		await page.getByRole("button", { name: "Continue", exact: true }).click();
