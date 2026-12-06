@@ -77,6 +77,26 @@ async function openBlankCreate(user: Pick<typeof userEvent, "click">) {
 	if (trigger.getAttribute("aria-haspopup") === "menu") await user.click(await screen.findByRole("menuitem", { name: "Start from scratch" }));
 }
 
+// The automation form's one agent, model and effort picker, as in the composer.
+const PICKER = /Agent, model and reasoning effort/;
+type Clicker = Pick<typeof userEvent, "click">;
+
+/** Opens the picker's menu, unless it is open already. */
+async function openPicker(user: Clicker, dialog: HTMLElement) {
+	if (!screen.queryByRole("radiogroup", { name: "Agents" })) await user.click(await within(dialog).findByRole("button", { name: PICKER }));
+}
+
+/** Picks an agent from the picker's rail, a model from its list, or a level from its Effort row. */
+async function choose(user: Clicker, dialog: HTMLElement, row: "Agent" | "Model" | "Effort", choice: string | RegExp) {
+	await openPicker(user, dialog);
+	if (row === "Agent") {
+		fireEvent.click(within(screen.getByRole("radiogroup", { name: "Agents" })).getByRole("radio", { name: choice }));
+		return;
+	}
+	if (row === "Effort") await user.click(await screen.findByRole("menuitem", { name: /^Effort/ }));
+	fireEvent.click(await screen.findByRole("menuitemradio", { name: choice }));
+}
+
 describe("AutomationsView", () => {
 	beforeEach(() => { mocks.workspaces = [{ id: "demo", name: "Demo" }]; mocks.defaultWorker = "codex"; mocks.defaultsLoaded = true; mocks.fallbackAmp = false; mocks.workerTuning = {}; mocks.baseTuning = {}; mocks.automations = []; mocks.runsError = null; mocks.create.mockReset(); mocks.update.mockReset(); mocks.capture.mockReset(); });
 
@@ -148,7 +168,7 @@ describe("AutomationsView", () => {
 
 		const dialog = screen.getByRole("dialog", { name: "Create automation" });
 		expect(within(dialog).getByRole("combobox", { name: "Agent" })).toHaveTextContent("Codex");
-		expect(await within(dialog).findByRole("button", { name: "Model" })).toHaveTextContent("GPT-5");
+		expect(await within(dialog).findByRole("button", { name: PICKER })).toHaveTextContent("GPT-5");
 		expect(screen.queryByRole("option", { name: "Project default" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("combobox", { name: "Session kind" })).not.toBeInTheDocument();
 	});
@@ -214,12 +234,9 @@ describe("AutomationsView", () => {
 		await user.click(screen.getByRole("option", { name: "Demo" }));
 		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Review");
 		await user.type(within(dialog).getByRole("textbox", { name: "Prompt" }), "Review the board");
-		await user.click(await within(dialog).findByRole("button", { name: "Model" }));
-		await user.click(screen.getByRole("menuitem", { name: "Capable" }));
-		expect(within(dialog).getByRole("button", { name: "Model" })).toHaveClass("composer-chip");
-		expect(within(dialog).getByRole("button", { name: "Effort" })).toHaveClass("composer-chip");
-		await user.click(within(dialog).getByRole("button", { name: "Effort" }));
-		await user.click(await screen.findByRole("menuitemradio", { name: "Low" }));
+		await choose(user, dialog, "Model", /^Capable/);
+		expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Capable");
+		await choose(user, dialog, "Effort", "Low");
 		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
 		expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ model: "capable", effort: "low" }));
 	});
@@ -230,13 +247,11 @@ describe("AutomationsView", () => {
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Edit Review" }));
 		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
-		const picker = await within(dialog).findByRole("button", { name: "Model" });
+		const picker = await within(dialog).findByRole("button", { name: PICKER });
 		expect(picker).toHaveTextContent("Capable");
-		expect(within(dialog).getByRole("button", { name: "Effort" })).toHaveTextContent("High");
-		await user.click(picker);
-		await user.click(screen.getByRole("menuitem", { name: "Plain" }));
-		expect(picker).toHaveTextContent("Plain");
-		expect(within(dialog).queryByRole("button", { name: "Effort" })).not.toBeInTheDocument();
+		expect(picker).toHaveTextContent("High");
+		await choose(user, dialog, "Model", /^Plain/);
+		expect(picker).toHaveTextContent(/^Plain$/);
 		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 		expect(mocks.update).toHaveBeenCalledWith({ id: "automation-1", body: expect.objectContaining({ model: "plain", effort: "" }) });
 	});
@@ -250,8 +265,7 @@ describe("AutomationsView", () => {
 		await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save changes" })).toBeDisabled());
 		await user.click(within(dialog).getByRole("combobox", { name: "Agent" }));
 		await user.click(screen.getByRole("option", { name: /Amp/ }));
-		await waitFor(() => expect(within(dialog).getByRole("button", { name: "Model" })).toHaveTextContent("Smart"));
-		expect(within(dialog).queryByRole("button", { name: "Effort" })).not.toBeInTheDocument();
+		await waitFor(() => expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent(/^Smart$/));
 		expect(within(dialog).getByRole("button", { name: "Save changes" })).toBeEnabled();
 		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 		expect(mocks.update).toHaveBeenCalledWith({ id: "automation-1", body: expect.objectContaining({ harness: "amp", model: "", effort: "" }) });
@@ -263,8 +277,7 @@ describe("AutomationsView", () => {
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Edit Review" }));
 		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
-		await user.click(await within(dialog).findByRole("button", { name: "Model" }));
-		await user.click(screen.getByRole("menuitem", { name: "Capable" }));
+		await choose(user, dialog, "Model", /^Capable/);
 		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 		expect(mocks.update).toHaveBeenCalledWith({ id: "automation-1", body: expect.objectContaining({ harness: "codex", model: "capable" }) });
 	});
@@ -277,11 +290,9 @@ describe("AutomationsView", () => {
 		await user.click(screen.getByRole("button", { name: "Edit Review" }));
 		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
 		if (field === "effort") {
-			await user.click(await within(dialog).findByRole("button", { name: "Effort" }));
-			await user.click(screen.getByRole("menuitemradio", { name: "Low" }));
+			await choose(user, dialog, "Effort", "Low");
 		} else {
-			await user.click(await within(dialog).findByRole("button", { name: "Model" }));
-			await user.click(screen.getByRole("menuitem", { name: "Rush" }));
+			await choose(user, dialog, "Model", /^Rush/);
 		}
 		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 		expect(mocks.update).toHaveBeenCalledWith({ id: "automation-1", body: expect.objectContaining({ harness: mocks.defaultWorker, [field]: field === "effort" ? "low" : "rush" }) });
@@ -298,14 +309,11 @@ describe("AutomationsView", () => {
 		await user.click(screen.getByRole("option", { name: "Demo" }));
 		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Review");
 		await user.type(within(dialog).getByRole("textbox", { name: "Prompt" }), "Review the board");
-		await user.click(await within(dialog).findByRole("button", { name: "Model" }));
-		await user.click(screen.getByRole("menuitem", { name: "Capable" }));
-		await user.click(within(dialog).getByRole("button", { name: "Effort" }));
-		await user.click(screen.getByRole("menuitemradio", { name: "Low" }));
+		await choose(user, dialog, "Model", /^Capable/);
+		await choose(user, dialog, "Effort", "Low");
 		mocks.defaultWorker = "amp";
 		view.rerender(<AutomationsView />);
-		await waitFor(() => expect(within(dialog).getByRole("button", { name: "Model" })).toHaveTextContent("Smart"));
-		expect(within(dialog).queryByRole("button", { name: "Effort" })).not.toBeInTheDocument();
+		await waitFor(() => expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent(/^Smart$/));
 		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
 		expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ harness: "amp", model: "", mode: "", effort: "" }));
 	});
@@ -318,10 +326,9 @@ describe("AutomationsView", () => {
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Edit Review" }));
 		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
-		await waitFor(() => expect(within(dialog).getByRole("button", { name: "Model" })).toHaveTextContent("Capable"));
-		expect(within(dialog).getByRole("button", { name: "Effort" })).toHaveTextContent("Low");
-		await user.click(within(dialog).getByRole("button", { name: "Effort" }));
-		await user.click(screen.getByRole("menuitemradio", { name: "High" }));
+		await waitFor(() => expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Capable"));
+		expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Low");
+		await choose(user, dialog, "Effort", "High");
 		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 		expect(mocks.update).toHaveBeenCalledWith({ id: "automation-1", body: expect.objectContaining({ harness: "codex", model: "capable", effort: "high" }) });
 	});
@@ -333,11 +340,12 @@ describe("AutomationsView", () => {
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Edit Review" }));
 		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
-		await waitFor(() => expect(within(dialog).getByRole("button", { name: "Model" })).toHaveTextContent("Project model"));
-		expect(within(dialog).getByRole("button", { name: "Effort" })).toHaveTextContent("Minimal");
-		await user.click(within(dialog).getByRole("button", { name: "Effort" }));
+		await waitFor(() => expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Project model"));
+		expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Minimal");
+		await openPicker(user, dialog);
+		await user.click(await screen.findByRole("menuitem", { name: /^Effort/ }));
 		expect(screen.queryByRole("menuitemradio", { name: "High" })).not.toBeInTheDocument();
-		await user.click(screen.getByRole("menuitemradio", { name: "Low" }));
+		fireEvent.click(screen.getByRole("menuitemradio", { name: "Low" }));
 		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 		expect(mocks.update).toHaveBeenCalledWith({ id: "automation-1", body: expect.objectContaining({ harness: "codex", model: "project-model", effort: "low" }) });
 	});
@@ -349,7 +357,7 @@ describe("AutomationsView", () => {
 		renderView();
 		await user.click(screen.getByRole("button", { name: "Edit Review" }));
 		const dialog = screen.getByRole("dialog", { name: "Edit automation" });
-		await waitFor(() => expect(within(dialog).getByRole("button", { name: "Model" })).toHaveTextContent("Capable"));
+		await waitFor(() => expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Capable"));
 		await user.type(within(dialog).getByRole("textbox", { name: "Name" }), " renamed");
 		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 		expect(mocks.update.mock.calls[0][0].body).not.toHaveProperty("model");
@@ -370,8 +378,8 @@ describe("AutomationsView", () => {
 		mocks.defaultWorker = "codex";
 		mocks.defaultsLoaded = true;
 		view.rerender(<AutomationsView />);
-		await waitFor(() => expect(within(dialog).getByRole("button", { name: "Model" })).toHaveTextContent("Capable"));
-		expect(within(dialog).getByRole("button", { name: "Effort" })).toHaveTextContent("Low");
+		await waitFor(() => expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Capable"));
+		expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Low");
 		expect(within(dialog).getByRole("button", { name: "Save changes" })).toBeEnabled();
 		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 		expect(mocks.update).toHaveBeenCalledWith({ id: "automation-1", body: { displayName: "Review renamed", prompt: "Review" } });
@@ -392,8 +400,8 @@ describe("AutomationsView", () => {
 		mocks.defaultsLoaded = true;
 		view.rerender(<AutomationsView />);
 		await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save changes" })).toBeEnabled());
-		expect(within(dialog).getByRole("button", { name: "Model" })).toHaveTextContent("Capable");
-		expect(within(dialog).getByRole("button", { name: "Effort" })).toHaveTextContent("Low");
+		expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Capable");
+		expect(within(dialog).getByRole("button", { name: PICKER })).toHaveTextContent("Low");
 		await user.click(within(dialog).getByRole("button", { name: "Save changes" }));
 		expect(mocks.update).toHaveBeenCalledWith({ id: "automation-1", body: { displayName: "Review renamed", prompt: "Review" } });
 	});
@@ -605,7 +613,7 @@ describe("AutomationsView", () => {
 		expect(within(dialog).getByRole("combobox", { name: "Project" })).toBeInTheDocument();
 		expect(within(dialog).getByRole("combobox", { name: "Schedule" })).toBeInTheDocument();
 		expect(within(dialog).getByRole("combobox", { name: "Agent" })).toBeInTheDocument();
-		expect(await within(dialog).findByRole("button", { name: "Model" })).toHaveTextContent("GPT-5");
+		expect(await within(dialog).findByRole("button", { name: PICKER })).toHaveTextContent("GPT-5");
 		expect(view.container.querySelector('[data-slot="select-content"]')).toBeNull();
 	});
 
@@ -831,10 +839,8 @@ describe("automation starters", () => {
 		expect(within(dialog).getByText(/Requires GitHub read access/)).toBeInTheDocument();
 		await user.click(within(dialog).getByRole("combobox", { name: "Project" }));
 		await user.click(screen.getByRole("option", { name: "Demo" }));
-		await user.click(await within(dialog).findByRole("button", { name: "Model" }));
-		await user.click(screen.getByRole("menuitem", { name: "Capable" }));
-		await user.click(within(dialog).getByRole("button", { name: "Effort" }));
-		await user.click(screen.getByRole("menuitemradio", { name: "Low" }));
+		await choose(user, dialog, "Model", /^Capable/);
+		await choose(user, dialog, "Effort", "Low");
 		fireEvent.change(within(dialog).getByRole("textbox", { name: "Prompt" }), { target: { value: "My revised instructions" } });
 		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
 		expect(mocks.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({

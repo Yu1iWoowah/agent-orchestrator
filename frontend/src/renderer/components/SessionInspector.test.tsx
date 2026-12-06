@@ -2500,7 +2500,7 @@ describe("SessionInspector Activity section", () => {
       screen.queryByRole("button", { name: "Resume agent" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("tabpanel").querySelector(".mt-3.border-t.pt-3:not([data-testid=session-account-summary])"),
+      screen.getByRole("tabpanel").querySelector(".mt-3.border-t.pt-3:not([data-testid=session-account-summary]):not([data-testid=session-agent-settings])"),
     ).not.toBeInTheDocument();
 
     live.unmount();
@@ -2539,7 +2539,7 @@ describe("SessionInspector Activity section", () => {
       screen.queryByRole("button", { name: "Resume agent" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("tabpanel").querySelector(".mt-3.border-t.pt-3:not([data-testid=session-account-summary])"),
+      screen.getByRole("tabpanel").querySelector(".mt-3.border-t.pt-3:not([data-testid=session-account-summary]):not([data-testid=session-agent-settings])"),
     ).not.toBeInTheDocument();
   });
 
@@ -3453,8 +3453,7 @@ describe("SessionInspector summary reviews", () => {
     });
     const { queryClient } = renderWithQuery(<SessionInspector session={session([pr(3, "open")])} />);
     await openReviewsSection();
-    await userEvent.click(await screen.findByRole("button", { name: "More review actions" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "End reviewer session" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Archive reviewer" }));
     await waitFor(() => expect(queryClient.getQueryState(["session-reviews", "sess-1"])?.fetchStatus).toBe("fetching"));
     await waitFor(() => expect(queryClient.getQueryData<{ reviewerSurface: unknown }>(["session-reviews", "sess-1"])?.reviewerSurface).toBeUndefined());
     expect(stopped).toBe(true);
@@ -4067,7 +4066,7 @@ describe("SessionInspector summary reviews", () => {
     const onOpenReviewerTerminal = vi.fn();
     renderWithQuery(<SessionInspector onOpenReviewerTerminal={onOpenReviewerTerminal} session={session([pr(3, "open")])} />);
     await openReviewsSection();
-    await userEvent.click(await screen.findByRole("button", { name: "Review now" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Re-run review" }));
     expect(await screen.findByText("This commit has already been reviewed, are you sure you want to re-review the same commit?")).toBeInTheDocument();
     expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/reviews/trigger", expect.anything());
     await userEvent.click(screen.getByRole("button", { name: confirm ? "Re-review commit" : "Cancel" }));
@@ -4284,16 +4283,16 @@ describe("SessionInspector Cloud reviews", () => {
 
     await userEvent.click(screen.getByRole("tab", { name: "Reviews" }));
     await waitFor(() => expect(cloudCpMock.getSessionReviewState).toHaveBeenCalled());
-    await screen.findAllByText("Reviewer");
+    await screen.findByText("Review controls");
     if (shared) {
       await waitFor(() => expect(screen.queryByText("Loading reviews...")).not.toBeInTheDocument());
-      expect(screen.queryByRole("switch", { name: "Auto-review" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("switch", { name: "Auto review" })).not.toBeInTheDocument();
       expect(screen.queryByRole("combobox", { name: "Select reviewer agent" })).not.toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Review now" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^(run review|review latest commit)$/i })).not.toBeInTheDocument();
     } else {
-      expect(await screen.findByRole("switch", { name: "Auto-review" })).toBeInTheDocument();
+      expect(await screen.findByRole("switch", { name: "Auto review" })).toBeInTheDocument();
       expect(screen.getByRole("combobox", { name: "Select reviewer agent" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Review now" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^(run review|review latest commit)$/i })).toBeInTheDocument();
     }
     expect(cloudCpMock.triggerSessionReviews).not.toHaveBeenCalled();
   });
