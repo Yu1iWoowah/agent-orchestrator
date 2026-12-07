@@ -3,6 +3,7 @@ import { scmUserAvatarUrl } from "../../product-ui/src/scm-avatar";
 import { reviewCommentIsOpen, type ReviewComment, type ReviewPRBlock, type ReviewReviewerStatus } from "../../shared/review/review-comments";
 import type { PRReviewState, ReviewRun, SessionPRSummary, SessionReviews } from "./api";
 import { relativeTime } from "./notificationView";
+import { reviewFailureDetail } from "./reviewView";
 
 // What the PR page's Comments section shows, worked out apart from drawing it.
 // The rules are the desktop Reviews tab's (ReviewComments.tsx), so a comment
@@ -129,7 +130,7 @@ export function reviewerStatusLine(
 	const runs = [...data.runs, ...[review.latestRun, review.previousRun].filter((run): run is ReviewRun => Boolean(run))]
 		.filter((run) => run.prUrl === review.prUrl)
 		.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-	if (runs[0]?.status === "failed") return { kind: "failed", label: "Last review failed.", facts: [] };
+	if (runs[0]?.status === "failed") return { kind: "failed", label: "Last review failed.", facts: [reviewFailureDetail(runs[0])].filter(Boolean) };
 	const completed = runs.find((run) => run.status === "completed");
 	if (!completed) return { kind: "quiet", label: "Not reviewed yet", facts: [] };
 	return { kind: "quiet", label: `Last reviewed ${commentAge(completed.createdAt, now)}`, facts: [completed.targetSha.slice(0, 7)].filter(Boolean) };
