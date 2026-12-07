@@ -82,7 +82,17 @@ test("renderer: Cmd/Ctrl+Shift+M opens the model menu on the new chat page and i
 		const prompt = page.getByRole("combobox", { name: "Message the agent" });
 		await expect(prompt).toBeVisible();
 		await expect(page.locator("[data-shortcut-target='model-picker']")).toBeEnabled();
-		await prompt.click();
+		// A selectionchange still on its way (from the composer's autofocus) would make
+		// the editor take focus back from the open menu, which closes it. Browsers send
+		// one coalesced selectionchange, so once ours arrives the editor has seen them all.
+		// Clearing the selection first makes ours a change even if it already covered the composer.
+		await prompt.evaluate((composer) => new Promise<void>((resolve) => {
+			document.addEventListener("selectionchange", () => resolve(), { once: true });
+			composer.focus();
+			const selection = window.getSelection()!;
+			selection.removeAllRanges();
+			selection.selectAllChildren(composer);
+		}));
 		await page.keyboard.press("ControlOrMeta+Shift+KeyM");
 		await expect(page.getByRole("menu")).toBeVisible();
 		// Closing hands the caret back to the composer.
