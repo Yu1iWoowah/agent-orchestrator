@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHAT_KEYBOARD_HIDDEN, chatDockRiseOverride, dockInset, dockRestingInset, KEYBOARD_DOCK_GAP, keyboardVerticalOffset, MIN_DOCK_INSET, reduceChatKeyboard, rootKeyboardPad, type ChatKeyboardSignal } from "./keyboardInset";
+import { CHAT_KEYBOARD_HIDDEN, chatDockRiseOverride, dockInset, dockRestingInset, KEYBOARD_DOCK_GAP,  keyboardVerticalOffset, MIN_DOCK_INSET, reduceChatKeyboard, rootKeyboardPad, type ChatKeyboardSignal } from "./keyboardInset";
 import { CONTROL_KEYS } from "./keys";
 
 describe("dockInset", () => {

@@ -50,6 +50,7 @@ vi.mock("react-native", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
 		Alert: { alert: fixtures.alert },
+		AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
 		Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: vi.fn() },
 		LayoutAnimation: { configureNext: vi.fn(), Types: { keyboard: "keyboard" } },
 		Platform: { get OS() { return fixtures.os; }, Version: "26.0" },
@@ -71,6 +72,8 @@ vi.mock("expo-router", async () => {
 	});
 	return {
 		Stack: { Toolbar },
+		// Session-open timing only (useSessionContentShown); not exercised here.
+		useFocusEffect: () => {},
 		useLocalSearchParams: () => fixtures.params,
 		useNavigation: () => fixtures.navigation,
 		useRouter: () => fixtures.router,
@@ -374,9 +377,14 @@ describe("opening and leaving the terminal", () => {
 		await act(async () => fixtures.mux!.handlers.onTerminalData("worker-1", new TextEncoder().encode(text)));
 	};
 	const titles = () => find("EmptyState").map((state) => state.props.title);
+	// The WebView's xterm is up: output reaches the screen from here on.
+	const xtermReady = async () => {
+		await act(async () => (find("XtermJsWebView")[0].props as { onInitialized: () => void }).onInitialized());
+	};
 
 	it("holds a loader over the empty grid until the terminal first draws", async () => {
 		await mount();
+		await xtermReady();
 		expect(texts()).toContain("Connecting…");
 		await act(async () => fixtures.mux!.handlers.onStatus("open"));
 		expect(texts()).toContain("Starting terminal…");
@@ -424,6 +432,7 @@ describe("opening and leaving the terminal", () => {
 	it("holds the loader again for the agent a Restore brings back", async () => {
 		vi.useFakeTimers();
 		await mount();
+		await xtermReady();
 		await act(async () => fixtures.mux!.handlers.onStatus("open"));
 		await output("> ready");
 		expect(texts()).not.toContain("Starting terminal…");

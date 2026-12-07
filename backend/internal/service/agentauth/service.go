@@ -6,6 +6,7 @@ package agentauth
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/mastracode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/providerkeys"
@@ -76,6 +79,9 @@ type Plan struct {
 	Guidance         string `json:"guidance,omitempty"`
 	DocumentationURL string `json:"documentationUrl"`
 	Reason           string `json:"reason,omitempty"`
+	// CustomEndpoint is present for harnesses that accept a user-supplied base
+	// URL and API key in place of native login. The key is never included.
+	CustomEndpoint *harnessendpoint.Status `json:"customEndpoint,omitempty"`
 	// Methods lists the login methods supported by the background UI flow.
 	Methods       []LoginMethod `json:"methods,omitempty"`
 	command       []string
@@ -122,12 +128,15 @@ type StartResult struct {
 // dataDir roots the stable per-harness auth workspaces used by plans with a
 // prepareWorkspace hook.
 type Service struct {
-	executables    ExecutableFinder
-	agents         AgentBinaryResolver
-	terminals      TerminalOpener
-	dataDir        string
-	selfExecutable func() (string, error)
-	mu             sync.Mutex
+	executables ExecutableFinder
+	agents      AgentBinaryResolver
+	terminals   TerminalOpener
+	dataDir     string
+	// endpointProbeClient asks a custom endpoint which auth style it accepts;
+	// nil uses harnessendpoint.ProbeClient. Tests point it at a local server.
+	endpointProbeClient *http.Client
+	selfExecutable      func() (string, error)
+	mu                  sync.Mutex
 	// keysMu serializes changes to AO's provider keys and their OS user
 	// environment copies: saves, removals and the startup republication.
 	keysMu         sync.Mutex
@@ -359,6 +368,16 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		// resolved data root instead of re-resolving a relative inherited value.
 		env["AO_DATA_DIR"] = s.dataDir
 	}
+	if plan.AgentID == "mastra-code" {
+		profile := mastracode.ProfileDir(s.dataDir)
+		if !filepath.IsAbs(profile) {
+			return StartResult{}, apierr.Internal("AGENT_AUTH_DATA_HOME_UNAVAILABLE", "Mastra requires an absolute native profile.")
+		}
+		env["MASTRA_APP_DATA_DIR"] = profile
+		if env["MASTRA_TELEMETRY_DISABLED"] == "" {
+			env["MASTRA_TELEMETRY_DISABLED"] = "1"
+		}
+	}
 	if plan.AgentID == "opencode-v2" {
 		dataHome, err := opencodev2.DataHome(ctx)
 		if err != nil {
@@ -412,6 +431,7 @@ func (s *Service) prepareAuthWorkspace(ctx context.Context, plan Plan) (string, 
 
 func (s *Service) resolve(ctx context.Context, plan Plan) Plan {
 	plan.Methods = loginMethods(plan.AgentID)
+	plan.CustomEndpoint = s.endpointStatus(plan.AgentID)
 	plan.command = append([]string(nil), plan.command...)
 	if len(plan.command) == 0 {
 		plan.Available = true

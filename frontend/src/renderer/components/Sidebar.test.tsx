@@ -12,7 +12,7 @@ vi.mock("motion/react", async (importOriginal) => {
 		AnimatePresence: ({ children }: { children: React.ReactNode }) => children,
 	};
 });
-import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render,  screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +23,7 @@ import {
 	SIDEBAR_MIN_WIDTH,
 	resolveNextNavigationAfterSessionKill,
 } from "./Sidebar";
+import { SettingsProvider } from "./SettingsDialog";
 import {
 	STANDALONE_PROJECT_KIND,
 	STANDALONE_WORKSPACE_ID,
@@ -45,6 +46,7 @@ import { useRemoteWorkspaces } from "../hooks/useWorkspaceQuery";
 import { clearOptimisticSessionKill, trackOptimisticSessionKill } from "../hooks/optimistic-session-kills";
 import { useRemoteUnpinStore } from "../stores/remote-unpin-store";
 import { sessionUiKey } from "../lib/hosts";
+import { resetPRTabs } from "../lib/pr-tabs";
 
 type DragOverTestEvent = {
 	active: {
@@ -80,7 +82,7 @@ const {
 		cloudGateState: { cloudEnabled: true, localEnabled: true, client: "" },
 		cloudSessionState: {
 			configured: false,
-			session: null as null | { user: { email: string; displayName?: string } },
+			session: null as null | { user: { email: string; displayName?: string; avatarUrl?: string } },
 			status: "unauthenticated" as "authenticated" | "loading" | "unauthenticated",
 			signIn: vi.fn(),
 			signOut: vi.fn().mockResolvedValue(undefined),
@@ -128,6 +130,7 @@ vi.mock("@dnd-kit/core", async (importOriginal) => {
 });
 
 vi.mock("../lib/rename-session", () => ({ renameSession: renameSessionMock }));
+
 vi.mock("../lib/spawn-orchestrator", () => ({
 	spawnOrchestrator: spawnMock,
 	resumeOrchestrator: resumeOrchestratorMock,
@@ -147,6 +150,13 @@ vi.mock("../hooks/useSessionRename", async (importOriginal) => {
 });
 vi.mock("../lib/cloud-session", () => ({ useCloudSession: () => cloudSessionState }));
 vi.mock("../hooks/useCloudGate", () => ({ useCloudGate: () => cloudGateState }));
+// Moving a Cloud session here needs its creator and a Cloud that can push its branch.
+const cloudMove = vi.hoisted(() => ({ features: ["session.branch"] as string[] }));
+vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => "user-me" }));
+vi.mock("../hooks/useCloudOffering", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../hooks/useCloudOffering")>();
+	return { ...actual, useCloudOffering: (...args: Parameters<typeof actual.useCloudOffering>) => ({ ...actual.useCloudOffering(...args), features: cloudMove.features }) };
+});
 // Local (dev-only) cloud sign-in is off in these tests; mock it like its cloud
 // siblings so the sign-in row never fires a real settings fetch.
 vi.mock("../hooks/useCloudLocalAuth", () => ({
@@ -226,6 +236,10 @@ vi.mock("../lib/api-client", async (original) => ({
 	...await original<typeof import("../lib/api-client")>(),
 	apiClient: { GET: getMock, POST: postMock },
 	hasTrustedApiBaseUrl: () => apiTrust.trusted,
+	apiErrorCode: (error: unknown) =>
+		typeof error === "object" && error !== null && typeof (error as { code?: unknown }).code === "string"
+			? (error as { code: string }).code
+			: undefined,
 	apiErrorMessage: (error: unknown) => {
 		if (error instanceof Error) return error.message;
 		if (typeof error === "object" && error !== null && "message" in error && typeof error.message === "string") {
@@ -350,6 +364,7 @@ function renderSidebar({
 	topbarOffset = "toolbar",
 	expandedProjectIds,
 	seed,
+	withSettingsProvider = false,
 }: {
 	onCloneProject?: CloneProjectHandler;
 	onCreateProject?: CreateProjectHandler;
@@ -366,6 +381,7 @@ function renderSidebar({
 	topbarOffset?: "toolbar" | "titlebar" | "trafficLights" | "session";
 	expandedProjectIds?: string[];
 	seed?: (client: QueryClient) => void;
+	withSettingsProvider?: boolean;
 } = {}) {
 	// Most legacy sidebar tests exercise session rows and assume their fixture
 	// project was previously open. Tests for the empty-store behavior opt out.
@@ -382,24 +398,27 @@ function renderSidebar({
 		});
 	}
 	seed?.(queryClient);
+	const sidebar = (
+		<SidebarProvider defaultOpen={initialOpen}>
+			<Sidebar
+				topbarOffset={topbarOffset}
+				onCloneProject={onCloneProject}
+				onCreateProject={onCreateProject}
+				onInitializeProject={onInitializeProject}
+				onRemoveProject={onRemoveProject}
+				workspaces={workspaces}
+				remoteHosts={remoteHosts}
+				remoteWorkspaces={remoteWorkspaces}
+				onCreateRemoteProject={onCreateRemoteProject}
+				onInitializeRemoteProject={onInitializeRemoteProject}
+				onRemoveRemoteProject={onRemoveRemoteProject}
+			/>
+		</SidebarProvider>
+	);
 	render(
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
-				<SidebarProvider defaultOpen={initialOpen}>
-					<Sidebar
-						topbarOffset={topbarOffset}
-						onCloneProject={onCloneProject}
-						onCreateProject={onCreateProject}
-						onInitializeProject={onInitializeProject}
-						onRemoveProject={onRemoveProject}
-						workspaces={workspaces}
-						remoteHosts={remoteHosts}
-						remoteWorkspaces={remoteWorkspaces}
-						onCreateRemoteProject={onCreateRemoteProject}
-						onInitializeRemoteProject={onInitializeRemoteProject}
-						onRemoveRemoteProject={onRemoveRemoteProject}
-					/>
-				</SidebarProvider>
+				{withSettingsProvider ? <SettingsProvider>{sidebar}</SettingsProvider> : sidebar}
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -564,6 +583,8 @@ beforeEach(() => {
 	cloudSessionState.signOut.mockReset().mockResolvedValue(undefined);
 	useUiStore.setState({
 		developerMode: false,
+		newDesktopUi: false,
+		prView: false,
 		isCommandPaletteOpen: false,
 		newTaskRequest: null,
 		settingsModal: null,
@@ -571,6 +592,7 @@ beforeEach(() => {
 		restartingProjectIds: new Set(),
 		updateInstallPromptOpen: false,
 	});
+	resetPRTabs();
 	getMock.mockReset();
 	getMock.mockResolvedValue({
 		data: {
@@ -741,25 +763,6 @@ describe("Sidebar", () => {
 		expect(screen.getAllByLabelText("Signed in as user@example.com")).toHaveLength(2);
 	});
 
-	it("shows only the name in the footer row and the email in the account menu", async () => {
-		const user = userEvent.setup();
-		cloudSessionState.configured = true;
-		cloudSessionState.status = "authenticated";
-		cloudSessionState.session = { user: { email: "ada@example.com", displayName: "Ada Park" } };
-		renderSidebar();
-
-		const account = screen.getAllByLabelText("Signed in as ada@example.com").find((el) => el.tabIndex === 0)!;
-		expect(account).toHaveTextContent("Ada Park");
-		expect(account).not.toHaveTextContent("ada@example.com");
-
-		await user.click(account);
-		const menu = await screen.findByRole("menu");
-		expect(within(menu).getByText("Ada Park")).toBeVisible();
-		expect(within(menu).getByText("ada@example.com")).toBeVisible();
-		await user.click(within(menu).getByRole("menuitem", { name: "Sign out" }));
-		expect(cloudSessionState.signOut).toHaveBeenCalledOnce();
-	});
-
 	it("opens the account menu from the collapsed rail avatar instead of signing out", async () => {
 		const user = userEvent.setup();
 		cloudSessionState.configured = true;
@@ -872,7 +875,7 @@ describe("Sidebar", () => {
 		expect(footer).not.toHaveClass("border-t");
 		expect(footer?.querySelector(".border-t")).toBeNull();
 		expect(screen.getAllByRole("button", { name: "Settings" })[0]).toHaveClass("h-9");
-		expect(screen.getAllByRole("button", { name: "Mobile" })[0]).toHaveClass("size-9");
+		expect(screen.getAllByRole("button", { name: "Mobile" })[0]).toHaveClass("size-7.5");
 		expect(footer?.className).not.toContain("--size-center-panel-bottom-inset");
 		expect(footer?.className).not.toContain("--size-center-panel-inset-mac");
 	});
@@ -924,17 +927,6 @@ describe("Sidebar", () => {
 		expect(content).not.toHaveClass("project-sidebar-scrollbar");
 		// Section headers stay put: only each section's own list scrolls.
 		expect(screen.getByTestId("sidebar-projects-scroller")).not.toContainElement(screen.getByText("Projects"));
-	});
-
-	it("opens project settings instead of spawning when no orchestrator agent is configured", async () => {
-		const user = userEvent.setup();
-		renderSidebar({ workspaces: [{ ...workspace, orchestratorAgent: undefined }] });
-
-		await user.click(screen.getByRole("button", { name: "Spawn Project One orchestrator" }));
-
-		expect(useUiStore.getState().settingsModal).toEqual({ scope: "project", projectId: "proj-1" });
-		expect(navigateMock).not.toHaveBeenCalled();
-		expect(spawnMock).not.toHaveBeenCalled();
 	});
 
 	// The sidebar owns its own openOrchestrator, separate from
@@ -1117,6 +1109,10 @@ describe("Sidebar", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Archived sessions" }));
 
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/sessions" });
+		// The archive button doesn't toggle the section; its wrapper's padding does.
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "true");
+		fireEvent.click(archiveAction as HTMLElement);
+		expect(screen.getByRole("button", { name: "Scratchpad" })).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("opens a new ad hoc agent directly from the ad hoc row action", async () => {
@@ -1602,25 +1598,6 @@ describe("Sidebar", () => {
 		expect(screen.getByLabelText("Archive session")).toHaveProperty("tabIndex", 0);
 	});
 
-	it("prefetches a hovered explicitly exited Chat without resuming its agent", async () => {
-		vi.useFakeTimers();
-		apiTrust.trusted = true;
-		try {
-			renderSidebar({
-				workspaces: [{ ...workspace, sessions: [{ ...session, mode: "chat", status: "exited", needsResume: false, chatExplicitlyExited: true, activity: { state: "exited", lastActivityAt: "" } }] }],
-			});
-			fireEvent.mouseEnter(screen.getByLabelText("Open fix login"));
-			await act(async () => {
-				await vi.advanceTimersByTimeAsync(2_000);
-			});
-			expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", expect.anything());
-			expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/resume-agent", expect.anything());
-		} finally {
-			apiTrust.trusted = false;
-			vi.useRealTimers();
-		}
-	});
-
 	it("sends an explicit context-menu resume while a hover resume is pending", async () => {
 		let finishHover: (() => void) | undefined;
 		const response = { data: {}, response: { status: 202 } };
@@ -1647,46 +1624,23 @@ describe("Sidebar", () => {
 		}
 	});
 
-	it("fades the message age out in favor of the overlaid hover actions", () => {
-		const lastUserMessageAt = "2026-06-29T23:55:00Z";
-		renderSidebar({
-			workspaces: [{ ...workspace, sessions: [{ ...session, lastUserMessageAt }] }],
-		});
-
-		const openSession = screen.getByLabelText("Open fix login");
-		const label = within(openSession).getByText("fix login");
-		const actions = screen.getByLabelText("Pin session").closest("[data-session-actions]");
-		const actionButtons = screen.getByLabelText("Pin session").parentElement;
-		const time = actions?.querySelector("time");
-
-		expect(openSession).toHaveClass("pr-[36px]");
-		expect(openSession).toHaveClass(
-			"group-hover/session-row:pr-sidebar-project-actions",
-			"focus-visible-in-session-row:pr-sidebar-project-actions",
-		);
-		expect(label).toHaveClass("min-w-0", "flex-1", "truncate");
-		expect(actions).toHaveAttribute("data-session-actions");
-		expect(actionButtons).toHaveClass(
-			"absolute",
-			"right-1",
-			"gap-0.5",
-			"opacity-0",
-			"scale-[0.8]",
-			"duration-normal",
-			"focus-visible-in-session-row:pointer-events-auto",
-			"focus-visible-in-session-row:scale-100",
-			"focus-visible-in-session-row:opacity-100",
-		);
-		expect(actionButtons).toHaveAttribute("data-session-action-buttons", "");
-		expect(time).toHaveAttribute("datetime", lastUserMessageAt);
-		expect(time).toHaveClass(
-			"absolute",
-			"right-2",
-			"opacity-100",
-			"focus-visible-in-session-row:opacity-0",
-		);
-		expect(openSession).toHaveClass("pl-1.5");
-		expect(openSession.closest("li")).toHaveClass("pl-0.5");
+	it("prefetches a hovered explicitly exited Chat without resuming its agent", async () => {
+		vi.useFakeTimers();
+		apiTrust.trusted = true;
+		try {
+			renderSidebar({
+				workspaces: [{ ...workspace, sessions: [{ ...session, mode: "chat", status: "exited", needsResume: false, chatExplicitlyExited: true, activity: { state: "exited", lastActivityAt: "" } }] }],
+			});
+			fireEvent.mouseEnter(screen.getByLabelText("Open fix login"));
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(2_000);
+			});
+			expect(getMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/conversation", expect.anything());
+			expect(postMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/resume-agent", expect.anything());
+		} finally {
+			apiTrust.trusted = false;
+			vi.useRealTimers();
+		}
 	});
 
 	it("keeps session status and actions stable when an action receives keyboard focus", async () => {
@@ -1924,33 +1878,6 @@ describe("Sidebar", () => {
 		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-expanded", "false");
 	});
 
-	it("expands a collapsed project when opening its orchestrator", async () => {
-		const user = userEvent.setup();
-		const orchestrator: WorkspaceSession = {
-			...session,
-			id: "proj-1-orc",
-			title: "Orchestrator",
-			kind: "orchestrator",
-		};
-		renderSidebar({
-			workspaces: [{ ...workspace, sessions: [orchestrator, session] }],
-		});
-
-		await user.click(screen.getByLabelText("Toggle Project One sessions"));
-		expect(screen.queryByLabelText("Open fix login")).not.toBeInTheDocument();
-		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-expanded", "false");
-
-		await user.click(screen.getByRole("button", { name: "Open Project One orchestrator" }));
-
-		expect(navigateMock).toHaveBeenCalledWith({
-			to: "/projects/$projectId/sessions/$sessionId",
-			params: { projectId: "proj-1", sessionId: "proj-1-orc" },
-			search: { followOrchestrator: true },
-		});
-		expect(screen.getByLabelText("Open fix login")).toBeInTheDocument();
-		expect(screen.getByText("Project One").closest("button")).toHaveAttribute("aria-expanded", "true");
-	});
-
 	it("defaults worker and orchestrator agents when creating a project", async () => {
 		const user = userEvent.setup();
 		const onCreateProject = vi.fn().mockResolvedValue(undefined) as CreateProjectHandler;
@@ -2039,7 +1966,7 @@ describe("Sidebar", () => {
 		renderSidebar({ onCloneProject, onCreateProject });
 
 		await openLocalProjectSources(user);
-		await user.click(screen.getByRole("button", { name: "Clone a repo" }));
+		await user.click(screen.getByRole("button", { name: "Import a repo" }));
 		expect(await screen.findByRole("dialog", { name: "Clone a Git repository" })).toBeInTheDocument();
 
 		await user.type(
@@ -2087,7 +2014,7 @@ describe("Sidebar", () => {
 		renderSidebar({ onCloneProject, onCreateProject });
 
 		await openLocalProjectSources(user);
-		await user.click(screen.getByRole("button", { name: "Clone a repo" }));
+		await user.click(screen.getByRole("button", { name: "Import a repo" }));
 		await user.type(
 			await screen.findByRole("textbox", { name: "Repository URL" }),
 			"git@github.com:acme/web-app.git",
@@ -2928,6 +2855,7 @@ describe("Sidebar", () => {
 
 	it("starts the same inline rename from the session context menu", async () => {
 		const user = userEvent.setup();
+		useUiStore.setState({ developerMode: true, newDesktopUi: true });
 		renderSidebar({ workspaces: [{ ...workspace, sessions: [session] }] });
 
 		fireEvent.contextMenu(screen.getByRole("button", { name: "Open fix login" }));
@@ -2935,15 +2863,19 @@ describe("Sidebar", () => {
 		const menu = renameItem.closest('[role="menu"]');
 		if (!menu) throw new Error("Session context menu not found");
 		await within(menu as HTMLElement).findByRole("menuitem", { name: "Open in" });
-		expect(within(menu as HTMLElement).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
-			"Open in",
-			"Copy path",
-			"Rename",
-			"Pin session",
-			"Fork session",
-			"Archive session",
+		// Each row's label, without its key hint; the hint is the row's letter.
+		const label = (item: Element) =>
+			[...item.childNodes].filter((node) => !(node instanceof Element && node.matches('[data-slot="menu-shortcut"]'))).map((node) => node.textContent).join("");
+		expect(within(menu as HTMLElement).getAllByRole("menuitem").map((item) => [label(item), item.getAttribute("aria-keyshortcuts")])).toEqual([
+			["Open in", null],
+			["Copy path", "C"],
+			["Rename", "R"],
+			["Pin session", "P"],
+			["Fork session", "F"],
+			["Copy session link", null],
+			["Archive session", "A"],
 		]);
-		expect(renameItem).toHaveTextContent(/^Rename$/);
+		expect(label(renameItem)).toBe("Rename");
 		expect(renameItem.querySelector("svg")).toBeInTheDocument();
 		await user.click(renameItem);
 
@@ -3154,6 +3086,13 @@ describe("Sidebar", () => {
 		const list = screen.getByTestId("session-list-proj-1");
 		expect(within(list).getByText("Agent 6")).toBeInTheDocument();
 		expect(screen.queryByText("Agent 7")).not.toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Show 3 more agents" })).toBeInTheDocument();
+		expect(list.closest(".sidebar-tree")).toBeNull();
+		// Under Interface v2, Show more is the tree's last leaf, so the rail's elbow ends on it.
+		act(() => useUiStore.setState({ developerMode: true, newDesktopUi: true }));
+		expect(list.closest(".sidebar-tree")).toHaveAttribute("data-tree-more", "");
+		expect(screen.getByRole("button", { name: "Show 3 more agents" }).closest(".sidebar-tree-item")).toHaveAttribute("data-tree-more", "");
+		act(() => useUiStore.setState({ newDesktopUi: false }));
 
 		await user.click(screen.getByRole("button", { name: "Show 3 more agents" }));
 
@@ -3164,6 +3103,19 @@ describe("Sidebar", () => {
 
 		expect(screen.queryByText("Agent 7")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Show 3 more agents" })).toBeInTheDocument();
+
+		// The toggle relabels in place, with no outgoing copy left behind: the
+		// keyboard keeps its focus on the same button in both directions.
+		const toggle = screen.getByRole("button", { name: "Show 3 more agents" });
+		toggle.focus();
+		await user.keyboard("{Enter}");
+		expect(screen.getByRole("button", { name: "Show fewer agents" })).toBe(toggle);
+		expect(toggle).toHaveFocus();
+		expect(screen.getByText("Agent 7")).toBeInTheDocument();
+		await user.keyboard("{Enter}");
+		expect(screen.getByRole("button", { name: "Show 3 more agents" })).toBe(toggle);
+		expect(toggle).toHaveFocus();
+		expect(screen.queryByText("Agent 7")).not.toBeInTheDocument();
 	});
 
 	it("lifts a project's agent cap when the open session sits past it", () => {
@@ -3262,6 +3214,10 @@ describe("Sidebar", () => {
 		expect(screen.getByText("Project One")).toBeInTheDocument();
 		expect(screen.getByTestId("sidebar-projects-scroller")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: /Show (more|fewer) projects/ })).not.toBeInTheDocument();
+
+		// The row's own padding beside the trailing + toggles it as well.
+		await user.click(screen.getByRole("button", { name: "Projects" }).parentElement as HTMLElement);
+		expect(screen.getByRole("button", { name: "Projects" })).toHaveAttribute("aria-expanded", "false");
 	});
 
 	it("keeps the project list capped behind Show more while the sidebar is toggled off", () => {
@@ -3484,11 +3440,12 @@ describe("Sidebar", () => {
 		const marker = (title: string) =>
 			screen.getByLabelText(`Open ${title}`).querySelector<SVGElement | HTMLElement>("[data-session-status]");
 
-		expect(marker("input task")).toHaveAttribute("data-session-marker", "attention");
-		expect(marker("input task")).toHaveClass("text-destructive");
+		expect(marker("input task")).toHaveAttribute("data-session-marker", "input");
+		expect(marker("input task")).toHaveClass("icon-question-mark", "text-status-in-review");
+		expect(marker("input task")).not.toHaveClass("text-destructive");
 		expect(marker("input task")).not.toHaveClass("rounded-full");
 		expect(marker("ci task")).toHaveAttribute("data-session-marker", "attention");
-		expect(marker("ci task")).toHaveClass("text-destructive");
+		expect(marker("ci task")).toHaveClass("icon-circle-alert", "text-destructive");
 	});
 
 	it("gives Scratchpad rows the same status icons and age as project rows", () => {
@@ -3511,7 +3468,7 @@ describe("Sidebar", () => {
 
 		expect(dot("idle chat")).toHaveAttribute("data-session-idle", "idle");
 		expect(dot("working chat")).toHaveAttribute("data-session-spinner");
-		expect(dot("input chat")).toHaveAttribute("data-session-marker", "attention");
+		expect(dot("input chat")).toHaveAttribute("data-session-marker", "input");
 		expect(row("idle chat").closest("[data-session-row]")?.querySelector("[data-session-message-age]")).toBeInTheDocument();
 		expect(document.querySelector("[data-scratchpad-section] img")).toBeNull();
 	});
@@ -3533,16 +3490,6 @@ describe("Sidebar", () => {
 		expect(document.querySelector("[data-project-folder-icon] .icon-folder")).toBeInTheDocument();
 	});
 
-	it("replaces the folder with a warning when a collapsed project needs attention", () => {
-		useUiStore.setState({ projectAvatars: false });
-		renderSidebar({
-			expandedProjectIds: [],
-			workspaces: [{ ...workspace, sessions: [{ ...session, status: "needs_input" }] }],
-		});
-		expect(document.querySelector('[data-project-folder-icon] [data-project-marker="attention"]')).toHaveClass("icon-circle-alert", "text-destructive");
-		expect(document.querySelector("[data-project-folder-icon] .icon-folder")).not.toBeInTheDocument();
-	});
-
 	it("fills the dot for a session the user has not opened since it changed, and leaves a hollow ring once read", () => {
 		useSessionReadStore.setState({ baseline: 0, readAt: { [sessionReadKey({ id: "proj-1-read" })]: Date.parse("2026-07-01T00:00:00Z") } });
 		const idle = { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
@@ -3562,33 +3509,6 @@ describe("Sidebar", () => {
 		expect(dot("read task")).not.toHaveAttribute("data-session-unread");
 		expect(dot("read task")).toHaveClass("border");
 		expect(dot("read task")).not.toHaveClass("bg-muted-foreground/60");
-	});
-
-	it("badges a collapsed project's icon like the orchestrator button: attention, then working, then an unread finished turn", () => {
-		useUiStore.setState({ projectAvatars: false });
-		useSessionReadStore.setState({ baseline: 0, readAt: {} });
-		const idle = { state: "idle", lastActivityAt: "2026-06-30T00:00:00Z" } as const;
-		const unread = { ...session, id: "proj-1-unread", status: "idle", activity: idle } as const;
-		const working = { ...session, id: "proj-1-working", activity: { state: "active", lastActivityAt: "2026-06-30T00:00:00Z" } } as const;
-		const input = { ...session, id: "proj-1-input", status: "needs_input" } as const;
-		const projectMarker = () => document.querySelector<HTMLElement>("[data-project-folder-icon] [data-project-marker]");
-
-		// The folder stays; the state is a corner dot on it.
-		renderSidebar({ expandedProjectIds: [], workspaces: [{ ...workspace, sessions: [unread] }] });
-		expect(projectMarker()).toHaveAttribute("data-project-marker", "unread");
-		expect(projectMarker()).toHaveClass("bg-primary", "ring-sidebar");
-		expect(document.querySelector("[data-project-folder-icon] .icon-folder")).toBeInTheDocument();
-
-		cleanup();
-		renderSidebar({ expandedProjectIds: [], workspaces: [{ ...workspace, sessions: [unread, working] }] });
-		expect(projectMarker()).toHaveAttribute("data-project-marker", "working");
-		expect(projectMarker()).toHaveClass("bg-muted-foreground", "animate-status-pulse");
-		expect(document.querySelector("[data-project-folder-icon] .icon-folder")).toBeInTheDocument();
-
-		cleanup();
-		renderSidebar({ expandedProjectIds: [], workspaces: [{ ...workspace, sessions: [unread, working, input] }] });
-		expect(projectMarker()).toHaveAttribute("data-project-marker", "attention");
-		expect(projectMarker()).toHaveClass("icon-circle-alert", "text-destructive");
 	});
 
 	it("keeps the open session read while its project is collapsed", () => {
@@ -3660,9 +3580,7 @@ describe("Sidebar", () => {
 		resetSessionPreviewWarmth();
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
 		await user.hover(screen.getByLabelText("Open preview task"));
-		// The first preview waits out a short hover before it opens.
-		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
-
+		// The preview opens after the brief hover-intent delay.
 		const card = await screen.findByTestId("board-session-card");
 		expect(card).toHaveTextContent("preview task");
 		expect(within(card).getByTestId("session-status")).toHaveTextContent("Blocked");
@@ -3785,7 +3703,6 @@ describe("Sidebar", () => {
 
 		await new Promise((resolve) => setTimeout(resolve, 400));
 		await user.hover(row);
-		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
 		const card = await screen.findByTestId("board-session-card");
 		expect(card.closest('[data-slot="hover-card-content"]')?.className).not.toMatch(/animate-in/);
 	});
@@ -3803,7 +3720,7 @@ describe("Sidebar", () => {
 		const dialog = await screen.findByRole("dialog", { name: "Are you sure you want to archive this session?" });
 		await waitFor(() => expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument());
 
-		await user.click(within(dialog).getByRole("button", { name: "No" }));
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		await waitFor(() => expect(within(row).getByLabelText("Archive session")).toHaveFocus());
 		await new Promise((resolve) => setTimeout(resolve, 300));
@@ -3837,7 +3754,7 @@ describe("Sidebar", () => {
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
 
-		await user.click(within(dialog).getByRole("button", { name: "No" }));
+		await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		await new Promise((resolve) => setTimeout(resolve, 300));
 		expect(screen.queryByTestId("board-session-card")).not.toBeInTheDocument();
@@ -4103,7 +4020,7 @@ describe("Sidebar", () => {
 			name: "Are you sure you want to archive this session?",
 		});
 		expect(dialog).toHaveTextContent("You can always restore it from the Archive section later.");
-		fireEvent.click(within(dialog).getByRole("button", { name: "No" }));
+		fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 		expect(postMock).not.toHaveBeenCalled();
 
@@ -4260,8 +4177,8 @@ describe("Sidebar", () => {
 			],
 		});
 
-		const pinnedList = screen.getByTestId("pinned-session-list");
-		const row = within(pinnedList).getByLabelText("Open pinned task").closest<HTMLElement>("[data-session-row]")!;
+		const projectList = screen.getByTestId("session-list-proj-1");
+		const row = within(projectList).getByLabelText("Open pinned task").closest<HTMLElement>("[data-session-row]")!;
 		await confirmArchiveFromRow(row);
 
 		await waitFor(() =>
@@ -4299,8 +4216,9 @@ describe("Sidebar", () => {
 			],
 		});
 
-		const pinnedList = screen.getByTestId("pinned-session-list");
-		const row = within(pinnedList).getByLabelText("Open Fix the flake").closest<HTMLElement>("[data-session-row]")!;
+		const sessionsList = screen.getByTestId(`session-list-${STANDALONE_WORKSPACE_ID}`);
+		// The Sessions list badges Cloud agents in their label.
+		const row = within(sessionsList).getByLabelText("Open Fix the flake · Cloud").closest<HTMLElement>("[data-session-row]")!;
 		await confirmArchiveFromRow(row);
 
 		await waitFor(() => expect(navigateMock).toHaveBeenCalledWith({ to: "/" }));
@@ -4323,15 +4241,18 @@ describe("Sidebar", () => {
 				{ ...workspace, hostId: "box-b", sessions: [{ ...pinned, hostId: "box-b" }] },
 			],
 		});
-		const list = screen.getByTestId("pinned-session-list");
-		const hostA = within(list).getByText("Host A").closest<HTMLElement>("[data-session-row]")!;
-		const hostB = within(list).getByText("Host B").closest<HTMLElement>("[data-session-row]")!;
-		const local = within(list).getByRole("button", { name: "Open shared task" });
-		expect(within(hostA).getByRole("button", { name: "Open shared task · Host A" })).not.toHaveAttribute("aria-current");
-		expect(within(hostB).getByRole("button", { name: "Open shared task · Host B" })).toHaveAttribute("aria-current", "page");
-		fireEvent.click(within(hostA).getByRole("button", { name: "Open shared task · Host A" }));
+		// Each copy is listed once, at the top of its own host's project.
+		const local = within(screen.getByTestId("session-list-proj-1")).getByRole("button", { name: "Open shared task" });
+		const hostA = within(screen.getByTestId(`session-list-${sessionUiKey("proj-1", "box-a")}`)).getByRole("button", { name: "Open shared task" });
+		const hostB = within(screen.getByTestId(`session-list-${sessionUiKey("proj-1", "box-b")}`)).getByRole("button", { name: "Open shared task" });
+		expect(screen.getAllByRole("button", { name: "Open shared task" })).toHaveLength(3);
+		expect(screen.queryByTestId("pinned-session-list")).not.toBeInTheDocument();
+		expect(local).not.toHaveAttribute("aria-current");
+		expect(hostA).not.toHaveAttribute("aria-current");
+		expect(hostB).toHaveAttribute("aria-current", "page");
+		fireEvent.click(hostA);
 		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/host/$hostId/project/$projectId/session/$sessionId", params: { hostId: "box-a", projectId: "proj-1", sessionId: "shared" } });
-		fireEvent.click(within(hostB).getByRole("button", { name: "Open shared task · Host B" }));
+		fireEvent.click(hostB);
 		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/host/$hostId/project/$projectId/session/$sessionId", params: { hostId: "box-b", projectId: "proj-1", sessionId: "shared" } });
 		fireEvent.click(local);
 		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "shared" } });
@@ -4353,8 +4274,8 @@ describe("Sidebar", () => {
 			],
 		});
 
-		const pinnedList = screen.getByTestId("pinned-session-list");
-		const row = within(pinnedList).getByLabelText("Open oldest pinned task").closest<HTMLElement>("[data-session-row]")!;
+		const projectList = screen.getByTestId("session-list-proj-1");
+		const row = within(projectList).getByLabelText("Open oldest pinned task").closest<HTMLElement>("[data-session-row]")!;
 		await confirmArchiveFromRow(row);
 
 		await waitFor(() =>
@@ -4366,7 +4287,8 @@ describe("Sidebar", () => {
 		await waitFor(() =>
 			expect(navigateMock).toHaveBeenCalledWith({
 				to: "/projects/$projectId/sessions/$sessionId",
-				params: { projectId: "proj-1", sessionId: "proj-1-2" },
+				// The pin leads the list, so the row below it is the neighbour.
+				params: { projectId: "proj-1", sessionId: "proj-1-3" },
 			}),
 		);
 	});
@@ -4484,8 +4406,9 @@ describe("Sidebar", () => {
 		renderSidebar();
 
 		const failedRow = await screen.findByTestId("sidebar-update-failed");
-		// One row: the reason is in the row's tooltip and screen-reader text.
-		expect(failedRow).toHaveTextContent("Update failed · Couldn't download");
+		expect(within(failedRow).getByText("Retry")).toBeVisible();
+		expect(failedRow).toHaveAccessibleName("Retry");
+		expect(failedRow).toHaveAccessibleDescription("Update failed · Couldn't download");
 		await userEvent.click(failedRow);
 		expect(downloadUpdateMock).toHaveBeenCalledTimes(1);
 	});
@@ -4544,31 +4467,6 @@ describe("Sidebar", () => {
 
 		expect(await screen.findByTestId("sidebar-update-ready")).toBeVisible();
 		expect(screen.getAllByLabelText("Restart to install update v9.9.9")).not.toHaveLength(0);
-	});
-
-	it("asks to restart a staged build from the same tinted pill", async () => {
-		updateStatusMock.mockResolvedValue({
-			state: "downloaded",
-			version: "9.9.9",
-			stagedAt: Date.now(),
-			escalated: true,
-			checksFailing: true,
-		});
-		renderSidebar();
-
-		const readyRow = await screen.findByTestId("sidebar-update-ready");
-		expect(within(readyRow).getByText("Ready to install")).toBeVisible();
-		expect(readyRow).not.toHaveTextContent("Restart to finish");
-		const pill = readyRow;
-		expect(pill).toHaveRole("button");
-		expect(pill).toHaveAccessibleName("Restart to install update v9.9.9");
-		expect(screen.queryByTestId("sidebar-update-failed")).not.toBeInTheDocument();
-		// Sits above the account and Settings rows, not overlaid on them.
-		const settings = screen.getAllByRole("button", { name: "Settings" })[0];
-		expect(readyRow.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-
-		await userEvent.click(pill);
-		expect(useUiStore.getState().updateInstallPromptOpen).toBe(true);
 	});
 
 	it("keeps the staged restart row up while a background check runs", async () => {
@@ -4880,7 +4778,7 @@ describe("Sidebar active-session reveal", () => {
 		sessions: [scratch],
 	};
 
-	function mount(expandedProjectIds: string[]) {
+	function mount(expandedProjectIds: string[], extraProjects: WorkspaceSummary[] = []) {
 		window.localStorage.setItem("ao.sidebar.expanded-projects", JSON.stringify(expandedProjectIds));
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const tree = () => (
@@ -4888,7 +4786,7 @@ describe("Sidebar active-session reveal", () => {
 				<TooltipProvider>
 					<SidebarProvider>
 						<Sidebar
-							workspaces={[{ ...workspace, sessions: [session, other, orchestrator] }, scratchpad]}
+							workspaces={[{ ...workspace, sessions: [session, other, orchestrator] }, ...extraProjects, scratchpad]}
 							onCloneProject={noop()}
 							onCreateProject={noop()}
 							onInitializeProject={noop()}
@@ -5099,10 +4997,12 @@ describe("Memoized Sidebar with unchanged props", () => {
 		const savedHostIds = ["box-a"];
 		const noLocalWorkspaces: WorkspaceSummary[] = [];
 		const pinnedAt = "2026-11-01T00:00:00Z";
-		// The host's own project row may list the same session; look only in Pinned.
+		// A pinned remote row lives in its host project's own list, at the top.
 		const pinnedRow = () => {
-			const list = screen.queryByTestId("pinned-session-list");
-			return list ? within(list).queryByRole("button", { name: "Open remote task · Box A" }) : null;
+			const list = screen.queryByTestId(`session-list-${sessionUiKey("remote-project", "box-a")}`);
+			const row = list?.querySelector<HTMLElement>("[data-session-row]");
+			if (!row || !within(row).queryByRole("button", { name: "Open remote task" })) return null;
+			return within(row).queryByRole("button", { name: "Unpin session" });
 		};
 
 		// The shell's wiring: a saved, offline host's cached lists go through

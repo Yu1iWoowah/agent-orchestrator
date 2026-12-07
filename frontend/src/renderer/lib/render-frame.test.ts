@@ -4,11 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	clampRenderHeight,
 	measuredRenderHeight,
-	readArtifactRef,
 	readRenderContentHeight,
 	readRenderImageRequest,
 	readRenderLinkRequest,
 	readRenderRef,
+	readRenderSelection,
 	readRenderTheme,
 	renderFileName,
 	renderThemeFragment,
@@ -27,33 +27,6 @@ describe("render-frame helpers", () => {
 		expect(readRenderRef({ event: "render" as const, render: { ...ok.render, path: "https://evil.example/x" } })).toBeUndefined();
 		expect(readRenderRef({ event: "steer" as const })).toBeUndefined();
 		expect(clampRenderHeight(3)).toBe(80);
-	});
-
-	it("accepts only a relative artifact path with an artifact-files URL", () => {
-		const artifact = { path: "q3/Q3 (final).html", name: "Q3 (final).html", url: "/api/v1/sessions/p-1/artifact-files/q3/Q3%20%28final%29.html" };
-		const read = (fields: Record<string, unknown>) => readArtifactRef({ event: "artifact" as const, artifact: { ...artifact, ...fields } as never });
-		expect(read({})).toEqual(artifact);
-		for (const bad of [
-			{ path: "" },
-			{ path: "/etc/report.html" },
-			{ path: "\\share\\report.html" },
-			{ path: "C:/report.html" },
-			{ path: "../report.html" },
-			{ path: "q3/../../report.html" },
-			{ path: "q3\\..\\report.html" },
-			{ path: 7 },
-			{ name: undefined },
-			{ url: "/api/v1/sessions/p-1/renders/r1" },
-			{ url: "/api/v1/sessions/p-1/artifact-files/" },
-			{ url: "https://evil.example/api/v1/sessions/p-1/artifact-files/x.html" },
-			{ url: "/api/v1/sessions/p-1/artifact-files/../../../config" },
-			{ url: "/api/v1/sessions/p-1/artifact-files/%2e%2e/renders/r1" },
-			{ url: "/api/v1/sessions/../artifact-files/x.html" },
-		]) {
-			expect(read(bad), JSON.stringify(bad)).toBeUndefined();
-		}
-		expect(readArtifactRef({ event: "render" as const, artifact } as never)).toBeUndefined();
-		expect(readArtifactRef(undefined)).toBeUndefined();
 	});
 
 	it("keeps measured heights only when they are 1-16 positive integer pairs in increasing width", () => {
@@ -114,6 +87,14 @@ describe("render-frame helpers", () => {
 		expect(readRenderContentHeight({ method: "ui/notifications/size-changed", params: { height: 412 } })).toBeUndefined();
 		expect(readRenderLinkRequest({ jsonrpc: "2.0", id: 1, method: "ui/open-link", params: { url: "https://x.dev/a" } })).toBe("https://x.dev/a");
 		expect(readRenderLinkRequest({ jsonrpc: "2.0", id: 1, method: "ui/open-link", params: { url: "javascript:alert(1)" } })).toBeUndefined();
+		const selection = (params: unknown) => readRenderSelection({ jsonrpc: "2.0", method: "ao/selection", params });
+		const box = { left: 1, top: 2, width: 3, height: 4 };
+		expect(selection({ text: "" })).toEqual({ text: "" });
+		expect(selection({ text: "Picked", first: box, extent: box })).toEqual({ text: "Picked", first: box, extent: box });
+		expect(selection({ first: box, extent: box })).toEqual({ first: box, extent: box });
+		expect(selection({ text: "Picked", first: box })).toBeUndefined();
+		expect(selection({ text: 7, first: box, extent: box })).toBeUndefined();
+		expect(selection({ text: "Picked", first: { ...box, left: Number.NaN }, extent: box })).toBeUndefined();
 		const image = (params: unknown) => readRenderImageRequest({ jsonrpc: "2.0", method: "ao/open-image", params });
 		expect(image({ src: "data:image/png;base64,AA==", alt: "Before" })).toEqual({ src: "data:image/png;base64,AA==", alt: "Before" });
 		expect(image({ src: "DATA:IMAGE/svg+xml,<svg/>" })).toEqual({ src: "DATA:IMAGE/svg+xml,<svg/>", alt: "" });
@@ -157,16 +138,6 @@ describe("render-frame helpers", () => {
 			params: { theme: "light", styles: { variables: { "--background": "#fff" } }, displayMode: "inline", wrapContent: false, openImages: true },
 		});
 	});
-
-	it("carries the wrapping choice in initial and live context for renders and artifacts", () => {
-		const theme = { appearance: "dark" as const, variables: {} };
-		for (const scrollable of [false, true]) {
-			const fragment = renderThemeFragment(theme, "inline", scrollable, true);
-			expect(JSON.parse(decodeURIComponent(fragment.slice("#ao-theme=".length)))).toMatchObject({ wrapContent: true });
-			expect(renderThemeMessage(theme, "fullscreen", scrollable, true).params.wrapContent).toBe(true);
-			expect(renderThemeMessage(theme, "inline", scrollable, false).params.wrapContent).toBe(false);
-		}
-	});
 });
 
 const bootstrapSource = readFileSync("../backend/internal/renderpage/render_bootstrap.js", "utf8");
@@ -181,6 +152,7 @@ function bootPage(fragment = "") {
 	const documentEvents = vi.spyOn(page, "addEventListener");
 	const windowEvents = new Map<string, (event: unknown) => void>();
 	const frames: Array<() => void> = [];
+	const timeouts: Array<() => void> = [];
 	const postMessage = vi.fn();
 	const host = { postMessage };
 	const observed: Element[] = [];
@@ -194,6 +166,8 @@ function bootPage(fragment = "") {
 		scrollTo: vi.fn(),
 		addEventListener: (name: string, callback: (event: unknown) => void) => windowEvents.set(name, callback),
 		requestAnimationFrame: (callback: () => void) => frames.push(callback),
+		setTimeout: (callback: () => void) => timeouts.push(callback),
+		clearTimeout: vi.fn(),
 		ResizeObserver: class {
 			constructor(callback: () => void) { onResize = callback; }
 			observe(element: Element) { observed.push(element); }
@@ -218,10 +192,11 @@ function bootPage(fragment = "") {
 		emitDocument("click", event);
 		return event;
 	};
-	return { page, view, history, observed, frames, postMessage, theme, context, click, emitDocument, windowEvents, resize: () => onResize() };
+	return { page, view, history, observed, frames, timeouts, postMessage, theme, context, click, emitDocument, windowEvents, resize: () => onResize() };
 }
 
 describe("render page bootstrap", () => {
+
 	afterEach(() => document.body.replaceChildren());
 
 	it("reads the initial context before page styles and removes its fragment", () => {

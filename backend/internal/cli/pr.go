@@ -23,6 +23,14 @@ type mergePRResponse struct {
 	OK       bool   `json:"ok"`
 	PRNumber int    `json:"prNumber"`
 	Method   string `json:"method"`
+	// Queue is set when the base branch requires a merge queue: the daemon
+	// added the PR to the queue instead of merging it.
+	Queue *mergePRQueueEntry `json:"queue,omitempty"`
+}
+
+type mergePRQueueEntry struct {
+	State    string `json:"state"`
+	Position int    `json:"position"`
 }
 
 type resolveCommentsRequest struct {
@@ -50,7 +58,8 @@ func newPRMergeCommand(ctx *commandContext) *cobra.Command {
 		Use:   "merge <pr-number>",
 		Short: "Merge a pull request",
 		Long: "Merge a pull request at the explicitly approved head. Pass --pr-url and " +
-			"--expected-head with the full commit SHA you reviewed; a changed head is rejected.",
+			"--expected-head with the full commit SHA you reviewed; a changed head is rejected. " +
+			"Where the base branch requires a merge queue, the pull request is added to the queue instead.",
 		Example: "  ao pr merge 42 --pr-url https://github.com/owner/repo/pull/42 --expected-head 0123456789abcdef0123456789abcdef01234567",
 		Args:    usageArgs(cobra.ExactArgs(1)),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -70,6 +79,14 @@ func newPRMergeCommand(ctx *commandContext) *cobra.Command {
 			}
 			var res mergePRResponse
 			if err := ctx.postJSON(cmd.Context(), "prs/"+url.PathEscape(prNumber)+"/merge", mergePRRequest{PRURL: prURL, ExpectedHeadSHA: expectedHead}, &res); err != nil {
+				return err
+			}
+			if res.Queue != nil {
+				if res.Queue.Position > 0 {
+					_, err = fmt.Fprintf(cmd.OutOrStdout(), "added PR #%d to the merge queue at position %d\n", res.PRNumber, res.Queue.Position)
+					return err
+				}
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "added PR #%d to the merge queue\n", res.PRNumber)
 				return err
 			}
 			if method := strings.TrimSpace(res.Method); method != "" {

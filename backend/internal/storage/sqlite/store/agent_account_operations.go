@@ -55,7 +55,11 @@ func (s *Store) CommitAgentAccountLogin(ctx context.Context, o domain.AgentAccou
 		if kind == "" {
 			kind = domain.AgentAccountProfileExternal
 		}
-		if err := q.UpsertAgentAccountLogin(ctx, gen.UpsertAgentAccountLoginParams{ID: a.ID, Provider: string(a.Provider), Home: a.Home, Email: a.Email, Plan: a.Plan, CreatedAt: a.CreatedAt, ProfileKind: string(kind), DisabledAt: timeToNullTime(o.UpdatedAt), LifecycleOperationID: o.ID}); err != nil {
+		accountKind := a.Kind
+		if accountKind == "" {
+			accountKind = domain.AgentAccountKindSubscription
+		}
+		if err := q.UpsertAgentAccountLogin(ctx, gen.UpsertAgentAccountLoginParams{ID: a.ID, Provider: string(a.Provider), Home: a.Home, Email: a.Email, Plan: a.Plan, CreatedAt: a.CreatedAt, ProfileKind: string(kind), DisabledAt: timeToNullTime(o.UpdatedAt), LifecycleOperationID: o.ID, Kind: string(accountKind), KeyHint: a.KeyHint, Label: a.Label, Color: nullColor(a.Color)}); err != nil {
 			return err
 		}
 		return updateAccountOperation(ctx, q, o)

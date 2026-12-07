@@ -383,7 +383,7 @@ func TestUpstreamSyncRestartAfterIndexPreparation(t *testing.T) {
 			assertUpstreamSyncLedger(t, db)
 			for _, table := range []string{"conversation_activities", "conversation_messages"} {
 				var columns string
-				if err := db.QueryRow(`SELECT group_concat(name,',') FROM pragma_index_info(?)`, "idx_"+table+"_turn").Scan(&columns); err != nil || columns != "conversation_id,turn_id,sequence" {
+				if err := db.QueryRow(`SELECT group_concat(name,',') FROM pragma_index_info(?)`, "idx_"+table+"_turn_lineage").Scan(&columns); err != nil || columns != "turn_id,conversation_id,sequence" {
 					t.Fatalf("lineage index %s: %s %v", table, columns, err)
 				}
 				if err := db.QueryRow(`SELECT group_concat(name,',') FROM pragma_index_info(?)`, "idx_"+table+"_turn_delete").Scan(&columns); err != nil || columns != "turn_id" {
@@ -573,11 +573,13 @@ func seedUpstreamProtectedRows(t *testing.T, db *sql.DB, version int64) map[stri
 		t.Fatal(err)
 	}
 	result := map[string]string{}
-	for _, table := range []string{"conversation_input_actions", "conversation_input_custody", "conversation_input_holds", "conversation_plan_heads", "conversation_plan_versions", "agent_accounts", "session_agent_accounts", "reviewer_agent_accounts", "chat_delivery_attempts", "chat_delivery_attempt_members", "chat_delivery_receipts", "chat_side_compactions", "chat_side_contents", "usage_execution_sources"} {
+	for _, table := range []string{"conversation_input_actions", "conversation_input_custody", "conversation_input_holds", "conversation_plan_heads", "conversation_plan_versions", "session_agent_accounts", "reviewer_agent_accounts", "chat_delivery_attempts", "chat_delivery_attempt_members", "chat_delivery_receipts", "chat_side_compactions", "chat_side_contents", "usage_execution_sources"} {
 		query := "SELECT * FROM " + table + " ORDER BY 1"
 		result[query] = upstreamSyncRows(t, db, query)
 	}
+	// U adds agent_accounts columns with defaults; existing account fields are compared by name.
 	for _, query := range []string{
+		`SELECT id,provider,home,email,plan,created_at,profile_kind,label,lifecycle_operation_id,disabled_at,retired_at FROM agent_accounts ORDER BY id`,
 		`SELECT id,state,controller_generation,plan_json,branch_id FROM conversation_turns ORDER BY id`,
 		`SELECT id,execution_source_id,provider_id,billing_provider_id,billing_provider_source,model_id,usage_measurement_kind,source_event_key,input_tokens,input_cost_nanos,cached_input_cost_nanos,output_cost_nanos,estimated_cost_nanos,pricing_version FROM model_usage_events ORDER BY id`,
 	} {

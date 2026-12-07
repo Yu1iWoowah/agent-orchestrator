@@ -47,6 +47,7 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 		Effort:   capActivityMeta(strings.TrimSpace(domain.SanitizeControlChars(req.Effort))),
 		FastMode: req.FastMode, Ultracode: req.Ultracode, AutoCompactWindow: req.AutoCompactWindow,
 		PermissionMode: domain.PermissionMode(strings.TrimSpace(req.PermissionMode)), Force: req.Force,
+		ResumeTurnID: strings.TrimSpace(req.ResumeTurnID),
 	}
 	if !request.PermissionMode.Valid() {
 		writeProviderSwitchError(w, r, &domain.ProviderSwitchError{Kind: domain.ProviderSwitchRefusalUnsupported,
@@ -66,9 +67,9 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 		})
 		return
 	}
-	turn, switched, err := c.Svc.SwitchProviderAndSend(ctx, sessionID, request, message)
+	result, err := c.Svc.SwitchProviderAndSend(ctx, sessionID, request, message)
 	if err != nil {
-		if switched {
+		if result.Switched {
 			// A send that fails now is not a switch failure: the header tells the
 			// client the switch went through.
 			w.Header().Set(providerSwitchedHeader, "1")
@@ -80,7 +81,7 @@ func (c *ConversationsController) switchProvider(w http.ResponseWriter, r *http.
 		writeProviderSwitchError(w, r, err)
 		return
 	}
-	response := sendConversationMessageResponse(turn)
+	response := sendConversationMessageResponse(result.Turn)
 	envelope.WriteJSON(w, http.StatusOK, ProviderSwitchResponse{Status: "ok", Message: &response})
 }
 

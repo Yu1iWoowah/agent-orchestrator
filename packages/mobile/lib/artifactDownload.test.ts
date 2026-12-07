@@ -44,7 +44,7 @@ vi.mock("expo-file-system", () => {
 	return { Directory, File, Paths: { cache: { uri: "cache" } } };
 });
 
-import { ArtifactTooLargeError, discardArtifact, downloadArtifact } from "./artifactDownload";
+import { ArtifactTooLargeError,  discardArtifact, downloadArtifact } from "./artifactDownload";
 import { artifactCacheEntry } from "./artifacts";
 
 beforeEach(() => {

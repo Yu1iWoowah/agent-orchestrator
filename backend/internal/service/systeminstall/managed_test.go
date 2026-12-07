@@ -688,7 +688,7 @@ func TestStartupRepairsMissingWindowsJunction(t *testing.T) {
 	}
 }
 
-func TestStartupReportsUnrepairableManagedJunction(t *testing.T) {
+func TestStartupDefersUnrepairableManagedJunction(t *testing.T) {
 	f := newManagedCodexFixture(t, nil)
 	f.update(t, "1.1.0")
 	targetDir := filepath.Join(f.root, "codex")
@@ -698,12 +698,47 @@ func TestStartupReportsUnrepairableManagedJunction(t *testing.T) {
 	if err := os.Remove(filepath.Join(targetDir, "current")); err != nil {
 		t.Fatal(err)
 	}
+	// Cursor sorts after Codex, so its release must still be reconciled when
+	// repairing Codex fails. Both links in this fixture are POSIX symlinks.
+	healthyDir := f.s.managedTargetDir(TargetCursor)
+	if err := os.CopyFS(filepath.Join(healthyDir, "versions", "v1"), os.DirFS(filepath.Join(targetDir, "versions", "v1"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("versions", "v1"), filepath.Join(healthyDir, "current")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(healthyDir, unsettledMarker), []byte("v1"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commands, goos := f.s.commands, f.s.goos
 	f.s.goos = "windows"
 	f.s.commands = commandRunnerFunc(func(context.Context, []string, io.Writer, io.Writer) error {
 		return errors.New("junction permission denied")
 	})
-	if err := f.s.Recover(context.Background()); err == nil {
-		t.Fatal("startup silently accepted broken managed launcher")
+	if err := f.s.Recover(context.Background()); err != nil {
+		t.Fatalf("one unrepairable launcher prevented startup: %v", err)
+	}
+	if intent := readFile(filepath.Join(targetDir, unsettledMarker)); intent != "v2" {
+		t.Fatalf("unrepairable launcher lost its recovery intent: %q", intent)
+	}
+	if recorded := f.releases.current[domain.HarnessCursor]; recorded != "v1" {
+		t.Fatalf("a failed repair prevented a later target from reconciling: %q", recorded)
+	}
+	if current := f.s.currentManagedRelease(targetDir); current != "" {
+		t.Fatalf("failed repair published current: %q", current)
+	}
+	// A subsequent recovery can retry using the retained marker and fallback
+	// release, and cleanup can settle the target after the repair succeeds.
+	f.s.commands, f.s.goos = commands, goos
+	if err := f.s.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if current := f.s.currentManagedRelease(targetDir); current != "v1" || f.releases.current[domain.HarnessCodex] != current {
+		t.Fatalf("retry left current=%q, recorded=%q", current, f.releases.current[domain.HarnessCodex])
+	}
+	f.s.RemoveUnusedManagedReleases(context.Background())
+	if _, err := os.Stat(filepath.Join(targetDir, unsettledMarker)); !os.IsNotExist(err) {
+		t.Fatalf("successful retry stayed unsettled: %v", err)
 	}
 }
 

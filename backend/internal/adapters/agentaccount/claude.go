@@ -11,12 +11,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
 )
 
 // claudeShared are the parts of the computer's own Claude folder every account
@@ -89,8 +91,46 @@ func (c *Claude) Logout(ctx context.Context, home string) error {
 	return err
 }
 
+// errClaudeRenewalPending skips a check of a stored login whose access token
+// expired. The service keeps the last reading it had, so the account does not
+// read as signed out while its next session renews the token.
+var errClaudeRenewalPending = fmt.Errorf("%w; Claude Code renews it the next time it runs", ports.ErrAgentAccountRenewalPending)
+
+// claudeNow is the clock renewal checks read, replaced in tests.
+var claudeNow = time.Now
+
+// renewalPending reports whether home's stored login has an expired access
+// token that Claude Code can still renew. Any Claude Code process that finds it
+// so tries the renewal, and a refused one wipes the login. The refresh token is
+// single-use, so a check that races the account's sessions can sign it out
+// about eight hours after sign-in (#8724). Checks therefore leave such a login
+// to the next session, which renews it once.
+func (c *Claude) renewalPending(ctx context.Context, home string) bool {
+	env := map[string]string{}
+	for _, entry := range os.Environ() {
+		if key, value, ok := strings.Cut(entry, "="); ok {
+			env[key] = value
+		}
+	}
+	for key, value := range c.LaunchEnv(home) {
+		env[key] = value
+	}
+	if home == "" && c.DeviceEnv != nil {
+		for key, value := range c.DeviceEnv(ctx) {
+			env[key] = value
+		}
+	}
+	credential, found := agentcreds.ResolveLocal(ctx, agentcreds.ProviderFirstParty, agentcreds.ResolveOptions{
+		ConfigDir: home, AllowKeychain: true, Env: func(key string) string { return env[key] },
+	})
+	return found && credential.ExpiredButRenewable(claudeNow())
+}
+
 // Identity asks `claude auth status --json` who home is signed in to.
 func (c *Claude) Identity(ctx context.Context, home string) (domain.AgentAccountIdentityCheck, error) {
+	if c.renewalPending(ctx, home) {
+		return domain.AgentAccountIdentityCheck{}, errClaudeRenewalPending
+	}
 	bin, err := c.Binary(ctx)
 	if err != nil {
 		return domain.AgentAccountIdentityCheck{}, err
@@ -128,6 +168,9 @@ func (c *Claude) Identity(ctx context.Context, home string) (domain.AgentAccount
 // Limits sends Claude Code's own `get_usage` control request over stream-json.
 // The CLI reads the limits with its own login; AO only sees the answer.
 func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLimits, error) {
+	if c.renewalPending(ctx, home) {
+		return domain.AgentAccountLimits{}, errClaudeRenewalPending
+	}
 	bin, err := c.Binary(ctx)
 	if err != nil {
 		return domain.AgentAccountLimits{}, err
@@ -449,4 +492,46 @@ func (c *Claude) run(ctx context.Context, bin, home string, stdin []byte, args .
 		return out, ctx.Err()
 	}
 	return out, err
+}
+
+// claudeApprovedKeyChars is how much of a key Claude Code keeps to remember
+// that the user accepted it: the last 20 characters.
+const claudeApprovedKeyChars = 20
+
+// ApproveAPIKey records in home's .claude.json that the user accepted key, the
+// way Claude Code does when asked about a key in its environment, so a session
+// of an API key account starts without stopping at that question. Only the
+// key's last characters are written, as Claude Code itself writes them. The
+// file is the account profile's own; no other account shares it.
+func (c *Claude) ApproveAPIKey(home, key string) error {
+	if strings.TrimSpace(home) == "" || key == "" {
+		return errors.New("approve api key: no account folder or key")
+	}
+	suffix := key
+	if len(suffix) > claudeApprovedKeyChars {
+		suffix = suffix[len(suffix)-claudeApprovedKeyChars:]
+	}
+	path := filepath.Join(home, ".claude.json")
+	account, err := readObject(path)
+	if err != nil {
+		return err // Claude's to repair; never overwrite it
+	}
+	var responses struct {
+		Approved []string `json:"approved"`
+		Rejected []string `json:"rejected"`
+	}
+	_ = json.Unmarshal(account["customApiKeyResponses"], &responses)
+	responses.Rejected = slices.DeleteFunc(responses.Rejected, func(s string) bool { return s == suffix })
+	if !slices.Contains(responses.Approved, suffix) {
+		responses.Approved = append(responses.Approved, suffix)
+	}
+	if responses.Rejected == nil {
+		responses.Rejected = []string{}
+	}
+	raw, err := json.Marshal(responses)
+	if err != nil {
+		return err
+	}
+	account["customApiKeyResponses"] = raw
+	return writeObject(path, account)
 }

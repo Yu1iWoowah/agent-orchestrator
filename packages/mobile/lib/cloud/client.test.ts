@@ -27,6 +27,7 @@ function harness(respond: (call: Call) => Response | Promise<Response>, token: s
 const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
 describe("cloud client", () => {
+
 	it("sends the account token and builds org-scoped paths", async () => {
 		const { client, calls } = harness(() => ok({ items: [], page: { hasMore: false } }));
 		await client.listSessions("org 1", { projectId: "p1", cursor: "c/2" });

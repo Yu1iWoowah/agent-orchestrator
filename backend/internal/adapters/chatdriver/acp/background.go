@@ -101,7 +101,7 @@ func (c *conversation) claudeBackgroundEvent(raw json.RawMessage) error {
 		c.settlingTurn = id
 	}
 	c.mu.Unlock()
-	c.settleOpenItems(id)
+	c.settleOpenItems(id, nil)
 	interruptedLocally := false
 	if interrupt != nil && interrupt.turnID == id {
 		<-interrupt.done

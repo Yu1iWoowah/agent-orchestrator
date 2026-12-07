@@ -40,6 +40,10 @@ func (f *fakeStacker) PullRequestStack(_ context.Context, ref ports.SCMPRRef) (p
 	return stack, ok, f.stackErr
 }
 
+func (f *fakeStacker) CommitsBehind(context.Context, ports.SCMRepo, string, string) (int, error) {
+	return 0, nil
+}
+
 func (f *fakeStacker) FindOpenPullRequest(context.Context, ports.SCMRepo, string) (ports.SCMPRRef, bool, error) {
 	return f.parent, f.hasParent, nil
 }

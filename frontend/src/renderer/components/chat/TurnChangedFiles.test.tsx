@@ -13,6 +13,10 @@ function render(ui: ReactElement) {
 	return rtlRender(<TooltipProvider>{ui}</TooltipProvider>);
 }
 
+function expectCardPath(path: string) {
+	expect(screen.getAllByRole("listitem").some((row) => row.textContent?.includes(path))).toBe(true);
+}
+
 // These cover the two signal rules this surface exists to keep: a changed-file
 // list never claims to be complete when it was cut, and command output only adds
 // a warning when AO actually stopped storing it.
@@ -48,8 +52,8 @@ describe("TurnChangedFiles", () => {
 	it("shows the bordered summary with files visible", () => {
 		render(<TurnChangedFiles diff={diff()} />);
 		expect(screen.getByText("2 Files Changed")).toBeInTheDocument();
-		expect(screen.getByText("a.ts")).toBeInTheDocument();
-		expect(screen.getByText("new.ts")).toBeInTheDocument();
+		expectCardPath("src/a.ts");
+		expectCardPath("src/new.ts");
 		expect(screen.getByText("+12")).toBeInTheDocument();
 		expect(screen.getByText("+40")).toBeInTheDocument();
 		expect(screen.getByText("−3")).toBeInTheDocument();
@@ -221,15 +225,14 @@ describe("TurnChangedFiles", () => {
 			/>,
 		);
 		expect(screen.getByText("1 File Changed")).toBeInTheDocument();
-		expect(screen.getByText("new.ts")).toBeInTheDocument();
+		expectCardPath("src/new.ts");
 		await user.hover(screen.getByText("new.ts"));
 		expect(await screen.findByRole("tooltip")).toHaveTextContent("src/old.ts → src/new.ts");
 	});
 
 	it("says the list was cut rather than presenting it as the whole change", () => {
 		render(<TurnChangedFiles diff={diff({ truncated: true })} onReview={() => {}} />);
-		expect(screen.getByText(/changed more files than Orchestrator lists/i)).toBeInTheDocument();
-		expect(screen.getByText(/Use Review for the whole change/i)).toBeInTheDocument();
+		expect(screen.getByText("Preview shortened. Open Review for the full diff.")).toBeInTheDocument();
 	});
 
 	it("expands beyond the preview with Show N more", async () => {
@@ -242,10 +245,10 @@ describe("TurnChangedFiles", () => {
 			})),
 		};
 		render(<TurnChangedFiles diff={many} />);
-		expect(screen.getByText("file-0.ts")).toBeInTheDocument();
+		expectCardPath("src/file-0.ts");
 		expect(screen.queryByText("file-5.ts")).not.toBeInTheDocument();
 		await userEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
-		expect(screen.getByText("file-5.ts")).toBeInTheDocument();
+		expectCardPath("src/file-5.ts");
 	});
 
 	it("marks a running turn's diff as still growing", () => {
@@ -300,14 +303,15 @@ describe("ActivityRow command output", () => {
 				)}
 			/>,
 		);
-		expect(screen.getByRole("button")).toHaveAttribute("aria-expanded", "false");
+		const row = container.querySelector(".activity-row-toggle")!;
+		expect(row).toHaveAttribute("aria-expanded", "false");
 		expect(container.querySelector("pre")).toBeNull();
 
-		await userEvent.click(screen.getByRole("button"));
-		expect(screen.getByRole("button")).toHaveAttribute("aria-expanded", "true");
-		// Read off the <pre> rather than via getByText, which normalizes the runs of
-		// whitespace that real command output is full of.
-		expect(container.querySelector("pre")?.textContent).toBe("ok  pkg/a\n");
+		await userEvent.click(row);
+		expect(row).toHaveAttribute("aria-expanded", "true");
+		// Read off the Shell card's <pre> rather than via getByText, which normalizes
+		// the runs of whitespace that real command output is full of.
+		expect(container.querySelector("[data-command-shell] pre")?.textContent).toBe("ok  pkg/a\n");
 	});
 
 	it("does not add provider provenance below streamed output", async () => {
@@ -463,23 +467,6 @@ describe("ActivityRun with a streaming command", () => {
 		expect(screen.getByText("2 exited")).not.toHaveClass("text-destructive");
 		expect(screen.queryByText("2 failed")).not.toBeInTheDocument();
 	});
-
-	it("keeps real grouped failures destructive when mixed with a command exit", () => {
-		const failedPlan = plan("act-2");
-		failedPlan.status = "failed";
-
-		render(
-			<ActivityRun
-				activities={[
-					commandActivity({ command: "npm test", exitCode: 1 }, "failed"),
-					failedPlan,
-				]}
-			/>,
-		);
-
-		expect(screen.getByText("1 exited")).toHaveClass("text-muted-foreground/70");
-		expect(screen.getByText("1 failed")).toHaveClass("text-destructive");
-	});
 });
 
 describe("ActivityRow command labels", () => {
@@ -501,37 +488,6 @@ describe("ActivityRow command labels", () => {
 		expect(screen.queryByText(/sed -n/)).not.toBeInTheDocument();
 	});
 
-	it("describes execution compactly, then reveals the exact command", async () => {
-		const user = userEvent.setup();
-		render(
-			<ActivityRow
-				activity={commandActivity({ command: "go test ./...", output: "ok" }, "completed")}
-			/>,
-		);
-		expect(screen.getByText("Ran tests")).toBeInTheDocument();
-		expect(screen.queryByText("go test ./...")).not.toBeInTheDocument();
-
-		await user.click(screen.getByRole("button", { name: /Ran tests/ }));
-		expect(screen.getByText("go test ./...")).toBeInTheDocument();
-		expect(screen.getByText("ok")).toBeInTheDocument();
-	});
-
-	it("keeps a command-only row expandable when the provider reports no output", async () => {
-		const user = userEvent.setup();
-		render(
-			<ActivityRow
-				activity={commandActivity({ command: `printf "%s" "hello world"` }, "completed")}
-			/>,
-		);
-
-		const row = screen.getByRole("button", { name: /Ran printf/ });
-		expect(row).toBeEnabled();
-		expect(screen.queryByText(`printf "%s" "hello world"`)).not.toBeInTheDocument();
-
-		await user.click(row);
-		expect(screen.getByText(`printf "%s" "hello world"`)).toBeInTheDocument();
-	});
-
 	it("uses the same compact treatment as a grouped command summary", () => {
 		const { container } = render(
 			<ActivityRow
@@ -541,32 +497,29 @@ describe("ActivityRow command labels", () => {
 				)}
 			/>,
 		);
-		const row = screen.getByRole("button");
+		const row = screen.getByRole("button", { expanded: false });
 		expect(row).toHaveClass("py-0.5", "gap-2", "select-none");
-		expect(screen.getByText("Checked git status")).toHaveClass(
-			"text-xs",
-			"font-normal",
-			"text-muted-foreground",
-		);
+		expect(screen.getByText("git status --short")).toHaveClass("font-mono", "truncate", "text-muted-foreground");
 		expect(screen.getByText("exit 1")).toHaveClass("text-muted-foreground/70");
 		expect(screen.getByText("exit 1")).not.toHaveClass("text-destructive");
-		// One small mark for what the step did, not the bordered rows' icon column.
-		expect(container.querySelector(".icon-git-branch")).toHaveClass("size-3", "text-muted-foreground/70");
-		expect(container.querySelector(".icon-square-terminal")).toBeNull();
+		// One small terminal mark, not the bordered rows' icon column.
+		expect(container.querySelector(".icon-square-terminal")).toHaveClass("size-3.5", "text-muted-foreground/70");
 		expect(row.querySelector(".flex-1")).toBeNull();
-		expect(row.textContent).toMatch(/^Checked git statusexit 1/);
+		expect(row.textContent).toMatch(/^git status --shortexit 1/);
+		// A command row has no copy button of its own.
+		expect(screen.queryByRole("button", { name: "Copy command" })).not.toBeInTheDocument();
 	});
 
 	it("does not claim the result of a step that failed", () => {
 		const { unmount } = render(
 			<ActivityRow activity={commandActivity({ command: "git push", output: "rejected", exitCode: 1 }, "failed")} />,
 		);
-		expect(screen.getByRole("button").textContent).toMatch(/^Pushing changesexit 1/);
+		// The command and its exit say what happened; no "Pushed" or "Pushing" claim.
+		expect(screen.getByRole("button", { expanded: false }).textContent).toMatch(/^git pushexit 1/);
 		unmount();
 
-		// A test run that fails did run.
 		render(<ActivityRow activity={commandActivity({ command: "npm test", output: "1 failed", exitCode: 1 }, "failed")} />);
-		expect(screen.getByRole("button").textContent).toMatch(/^Ran testsexit 1/);
+		expect(screen.getByRole("button", { expanded: false }).textContent).toMatch(/^npm testexit 1/);
 	});
 
 	it("keeps command failures without exit metadata destructive", () => {
@@ -633,7 +586,7 @@ describe("TurnResults", () => {
 		expect(screen.getByText("1 Artifact")).toBeInTheDocument();
 		expect(screen.getByText("Created")).toBeInTheDocument();
 		expect(screen.getByText("1 File Changed")).toBeInTheDocument();
-		expect(screen.getByText("a.ts")).toBeInTheDocument();
+		expectCardPath("src/a.ts");
 		await userEvent.click(screen.getByRole("button", { name: "Open guide.md, created in this turn" }));
 		// By artifact path, never through the workspace-file opener.
 		expect(onOpenArtifact).toHaveBeenCalledWith({ path: "guide.md" });

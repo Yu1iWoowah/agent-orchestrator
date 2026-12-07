@@ -126,7 +126,7 @@ func TestStartResumeAgent_AnswersRefusalsWithoutBackgroundWork(t *testing.T) {
 
 func TestStartResumeAgent_ChatStoppedForQuitStillWarmsOnOpen(t *testing.T) {
 	launcher := &recordingLauncher{}
-	m, st, _ := newChatManager(launcher)
+	m, st, _ := newChatManager(t, launcher)
 	seedChatResumeSession(st, domain.ActivityIdle)
 	rec := st.sessions["mer-1"]
 	rec.Metadata.ControllerGeneration = "before-quit"
@@ -158,7 +158,7 @@ func TestStartResumeAgent_ReportsTheRetriedChatStartsOutcome(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			launcher := &recordingLauncher{}
-			m, st, _ := newChatManager(launcher)
+			m, st, _ := newChatManager(t, launcher)
 			m.dataDir = t.TempDir()
 			m.browserCapabilities = browsersvc.NewAuthority()
 			works := make(chan func(), 4)

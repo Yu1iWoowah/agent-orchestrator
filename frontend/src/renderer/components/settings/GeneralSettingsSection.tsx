@@ -25,7 +25,7 @@ import { Switch } from "../ui/switch";
 import { cn } from "../../lib/utils";
 import { useSettings, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
-import { TargetIcon } from "../TopbarOpenEditorButton";
+import { OpenTargetIcon as TargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
 import type { SessionMode } from "../../types/workspace";
 import type { TerminalShellKind } from "../../../shared/ui-locale";
@@ -515,7 +515,7 @@ export function GeneralSettingsSection({
 					/>
 				</SettingsRow>
 				{developerMode && <DiagnosticsRow />}
-				<CliLinkSettings enabled={developerMode} />
+				<CliLinkSettings />
 				<CliShadowSettingsRow />
 				{developerMode && <SideChatsRow />}
 				{developerMode && <SplitPanesRow />}

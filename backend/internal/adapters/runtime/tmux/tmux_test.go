@@ -443,7 +443,7 @@ func TestCreateLaunchCommandContainsKeepAliveShell(t *testing.T) {
 	// The launch command is the last argument to new-session (after shellPath -c).
 	args := fr.calls[0].args
 	launchCmd := args[len(args)-1]
-	if !strings.Contains(launchCmd, `exec "${SHELL:-/bin/sh}" -i`) {
+	if !strings.Contains(launchCmd, `exec "$SHELL" -i; else exec '/bin/sh' -i`) {
 		t.Fatalf("launch command missing keep-alive shell: %q", launchCmd)
 	}
 	if !strings.HasPrefix(launchCmd, "cd '/tmp/ws' || exit; ") {
@@ -625,7 +625,7 @@ func TestBuildLaunchCommandPreservesExplicitNoColor(t *testing.T) {
 		Argv:          []string{"myagent"},
 		Env:           map[string]string{"NO_COLOR": "1"},
 	}
-	launchCmd := buildLaunchCommand(cfg, "/tmp/env")
+	launchCmd := buildLaunchCommand(cfg, "/tmp/env", "/bin/sh")
 	script := launchEnvScript(cfg)
 
 	if !strings.Contains(script, "export NO_COLOR='1'\n") {

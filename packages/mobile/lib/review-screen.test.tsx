@@ -8,9 +8,19 @@ const fixtures = vi.hoisted(() => ({
 	getSession: vi.fn(),
 	reviewerSurface: undefined as undefined | { mode: string; reviewId: string; harness: string },
 	restore: vi.fn(async (_id: string, _hostId?: string) => {}),
+	refresh: vi.fn(async () => {}),
 	hostId: "dev",
 	cloudClient: {} as Record<string, ReturnType<typeof vi.fn>>,
 	theme: new Proxy({}, { get: () => "#000000" }),
+	getSessionPR: vi.fn(async (): Promise<unknown[]> => []),
+	loadPRDetails: vi.fn(async (): Promise<void> => {}),
+	sendMessage: vi.fn(async () => {}),
+	triggerSessionReview: vi.fn(async () => ({ created: true })),
+	mergeSessionPR: vi.fn(async () => {}),
+	requestSessionRereview: vi.fn(async () => {}),
+	runs: [] as object[],
+	// The machine's verified connection; false while it is being re-raced (after an app switch).
+	connected: true,
 }));
 
 vi.mock("react-native", async () => {
@@ -27,7 +37,13 @@ vi.mock("react-native", async () => {
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock("./icons", () => ({ Feather: "Feather" }));
 vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
-vi.mock("lucide-react-native/icons/git-commit-horizontal", () => ({ default: "GitCommitHorizontal" }));
+// The Comments section renders for real; only its native leaves are stood in for.
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(async () => null), setItem: vi.fn(async () => {}), removeItem: vi.fn(async () => {}) } }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
+vi.mock("./AccountAvatar", () => ({ AccountAvatar: "AccountAvatar" }));
+vi.mock("./chat/AutomationMessage", () => ({ GitHubComment: "GitHubComment", WorkerSessionsProvider: ({ children }: { children: unknown }) => children }));
+vi.mock("./review-comment-filter", () => ({ ReviewCommentFilter: "ReviewCommentFilter" }));
+vi.mock("./ReviewReplyDock", () => ({ ReviewReplyDock: "ReviewReplyDock" }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("./pressFeedback", () => ({ usePressFeedback: () => ({ pressed: {}, android_ripple: undefined }) }));
 vi.mock("./refreshControlColors", () => ({ refreshControlColors: () => ({}) }));
@@ -51,24 +67,24 @@ vi.mock("expo-router", async () => {
 vi.mock("./api", () => ({
 	getSessionReviews: vi.fn(async (): Promise<SessionReviews> => ({
 		reviews: [{ prUrl: "https://github.com/acme/repo/pull/12", prNumber: 12, title: "Improve mobile review", targetSha: "abcdef123456", status: "needs_review" }],
-		runs: [],
+		runs: fixtures.runs,
 		reviewerSurface: fixtures.reviewerSurface,
 	} as unknown as SessionReviews)),
-	getSessionPR: vi.fn(async () => []),
+	getSessionPR: fixtures.getSessionPR,
+	loadPRDetails: fixtures.loadPRDetails,
 	getSession: fixtures.getSession,
 	sessionTitle: (session: DashboardSession) => session.displayName ?? session.id,
-	cancelSessionReview: vi.fn(), killSessionReviewer: vi.fn(), mergeSessionPR: vi.fn(), restoreSessionReviewer: vi.fn(), sendMessage: vi.fn(), triggerSessionReview: vi.fn(),
+	cancelSessionReview: vi.fn(), killSessionReviewer: vi.fn(), mergeSessionPR: fixtures.mergeSessionPR, requestSessionRereview: fixtures.requestSessionRereview, restoreSessionReviewer: vi.fn(), sendMessage: fixtures.sendMessage, triggerSessionReview: fixtures.triggerSessionReview,
 }));
 vi.mock("./store", () => ({
 	HostScope: ({ children }: { children: unknown }) => children,
-	useApp: () => ({ config: fixtures.hostId === "dev" ? fixtures.config : null, sessions: fixtures.sessions, currentHostId: fixtures.hostId, restore: fixtures.restore }),
+	useApp: () => ({ config: fixtures.hostId === "dev" && fixtures.connected ? fixtures.config : null, sessions: fixtures.sessions, currentHostId: fixtures.hostId, restore: fixtures.restore, refresh: fixtures.refresh }),
 }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme) }));
 vi.mock("./ui", () => ({ Button: "Button", Dot: "Dot", EmptyState: "EmptyState", ListSectionHeader: "ListSectionHeader" }));
 vi.mock("./AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("./SwipeToMerge", () => ({ SwipeToMerge: "SwipeToMerge" }));
 vi.mock("./item-actions-menu", () => ({ ItemActionsMenu: "ItemActionsMenu" }));
-vi.mock("./chat/ChatMarkdown", () => ({ ChatMarkdown: "ChatMarkdown" }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn() } }));
 vi.mock("./openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("./pageNavigation", () => ({ useOpenPage: () => vi.fn() }));
@@ -77,6 +93,7 @@ const cloudState = vi.hoisted(() => ({ client: {} as unknown, org: null as null 
 vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => cloudState }));
 
 import ReviewDetailScreen from "../app/review/[sessionId]";
+import { resetPRMerges } from "./prMergeTracker";
 
 const worker = (over: Partial<DashboardSession> = {}) => ({
 	id: "worker-1", projectId: "repo", status: "idle", harness: "claude-code", displayName: "Fix the PR page", ...over,
@@ -87,9 +104,19 @@ beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.sessions = [];
 	fixtures.getSession.mockReset();
+	fixtures.getSessionPR.mockReset().mockResolvedValue([]);
+	fixtures.loadPRDetails.mockReset().mockResolvedValue(undefined);
 	fixtures.restore.mockReset();
+	fixtures.refresh.mockReset();
+	resetPRMerges();
 	fixtures.reviewerSurface = undefined;
 	fixtures.hostId = "dev";
+	fixtures.sendMessage.mockReset().mockResolvedValue(undefined);
+	fixtures.triggerSessionReview.mockReset().mockResolvedValue({ created: true });
+	fixtures.mergeSessionPR.mockReset().mockResolvedValue(undefined);
+	fixtures.requestSessionRereview.mockReset().mockResolvedValue(undefined);
+	fixtures.runs = [];
+	fixtures.connected = true;
 	cloudState.client = {};
 	cloudState.org = null;
 	cloudState.status = "signed-out";
@@ -115,7 +142,6 @@ const pill = (label: string) => renderer!.root.findAll((node) => (node.type as u
 // The row's own label goes on to name the worker; the button's stops at "Open worker".
 const workerRow = () => renderer!.root.findAll((node) => (node.type as unknown) === "Pressable" && String(node.props.accessibilityLabel).startsWith("Open worker "));
 const alerts = () => renderer!.root.findAll((node) => (node.type as unknown) === "Text" && node.props.accessibilityRole === "alert").map((node) => node.props.children);
-const outlined = (node: { props: { tone?: string } }) => node.props.tone === "outlined";
 
 it("reads an archived worker the board poll leaves out and offers Restore", async () => {
 	fixtures.getSession.mockResolvedValue(worker({ status: "terminated", isTerminated: true }));
@@ -182,21 +208,7 @@ it("shows a failed restore under the Worker row, and a reload does not clear it"
 	expect(alerts()).toEqual(["The worktree is gone."]);
 });
 
-it("names each Open for screen readers, and fills the reviewer's only without a Worker row", async () => {
-	fixtures.reviewerSurface = { mode: "chat", reviewId: "review-1", harness: "codex" };
-	fixtures.sessions = [worker()];
-	await render();
-	expect(pill("Open")).toHaveLength(0);
-	expect(pill("Open worker")).toHaveLength(1);
-	expect(outlined(pill("Open reviewer")[0])).toBe(true);
-
-	act(() => renderer!.unmount());
-	fixtures.sessions = [];
-	fixtures.getSession.mockRejectedValue(new Error("not found"));
-	await render();
-	expect(workerRow()).toHaveLength(0);
-	expect(outlined(pill("Open reviewer")[0])).toBe(false);
-});
+const reviewerMenu = () => renderer!.root.find((node) => (node.type as unknown) === "ItemActionsMenu" && node.props.accessibilityLabel === "Reviewer session actions");
 
 describe("a Cloud worker's pull request", () => {
 	const PR_URL = "https://github.com/acme/repo/pull/12";
@@ -241,12 +253,15 @@ describe("a Cloud worker's pull request", () => {
 		await render();
 		await act(async () => { await mergeBar()[0].props.onMerge(); });
 		expect(client.mergePullRequest).toHaveBeenCalledWith("org-1", "worker-1", 12, PR_URL, "abc123");
+		// The board shows the merge at once, not on its next poll.
+		expect(fixtures.refresh).toHaveBeenCalled();
+		expect(mergeBar()[0].props.merged).toBe(true);
 	});
 
 	it("says when the head commit was already reviewed", async () => {
 		const client = signedIn();
 		await render();
-		const start = renderer!.root.find((node) => (node.type as unknown) === "ReviewActionButton" && node.props.label === "Start review");
+		const start = renderer!.root.find((node) => (node.type as unknown) === "ReviewActionButton" && node.props.label === "Review now");
 		await act(async () => { start.props.onPress(); });
 		expect(client.triggerSessionReviews).toHaveBeenCalledWith("org-1", "worker-1");
 		expect(renderer!.root.findAll((node) => (node.type as unknown) === "Text" && String(node.props.children).startsWith("This commit has already been reviewed"))).toHaveLength(1);
@@ -256,10 +271,7 @@ describe("a Cloud worker's pull request", () => {
 	it("opens the reviewer's conversation and offers nothing a Cloud reviewer cannot do", async () => {
 		signedIn({ reviewerSurface: { mode: "chat", reviewId: "run-1", harness: "codex" } });
 		await render();
-		expect(pill("Open reviewer")).toHaveLength(1);
-		expect(pill("Restore reviewer")).toHaveLength(0);
-		const menus = renderer!.root.findAll((node) => (node.type as unknown) === "ItemActionsMenu" && node.props.accessibilityLabel === "Reviewer session actions");
-		expect(menus[0]?.props.actions).toEqual([]);
+		expect(reviewerMenu().props.actions.map((action: { id: string }) => action.id)).toEqual(["open"]);
 	});
 
 	// As the desktop does: Cloud sends the stored run, and marks it sent.
@@ -270,7 +282,9 @@ describe("a Cloud worker's pull request", () => {
 			sendMessage: vi.fn(),
 		});
 		await render();
-		const send = renderer!.root.findAll((node) => (node.type as unknown) === "ItemActionsMenu").flatMap((node) => (node.props.actions ?? []) as { id: string; onPress(): void }[]).find((action) => action.id === "send");
+		// The Orchestrator's review is the Comments section's first row, open with Send to agent in reach.
+		const sendButton = renderer!.root.find((node) => (node.type as unknown) === "ReviewActionButton" && node.props.label === "Send to agent");
+		const send = { onPress: sendButton.props.onPress as () => void };
 		await act(async () => { send!.onPress(); });
 		expect(client.sendReviewToWorker).toHaveBeenCalledWith("org-1", "worker-1", "run-1");
 		expect(client.sendMessage).not.toHaveBeenCalled();

@@ -348,3 +348,34 @@ CLI 仍走 daemon HTTP，Cloud、HCG 與 `go.work` 保留 fork 原來源。LAN �
 候選包由核定的 E revision 在乾淨 lab 建置，只抽取驗證。E 交件紀錄區分候選檔、SHA-256、內含的 daemon／helper、平台與 updater repo。正式包另由最終核定 SHA 重打，核實包裝、updater、sandbox、macOS 簽章驗證及隔離安裝入口。AU2 只使用名冊中的正式檔與 hash。
 
 依 `upsync2-pr5-release-1=e_without_au1`，本段只準備 AU1 計畫。真資料演練、timestamp 政策和 stable 安裝各待具名放行。若演練核出的政策需改程式，回 B 後重驗。AU2 在第一次寫入前用最新停寫備份重核政策、303 個確切 ID、DDL、停止收據與有效 owner。
+
+## UPSYNC3 結案（u8）
+
+整合分支 `ao/upsync-review/upsync3-integration` 從 fork main
+`20150ce56336fcdaa6aa37b30007d66bdbb8257c`（F，同時是短凍結取點 Ff）開始，
+固定上游 `f9d8fadf4cb228ed4838f5924d65149ce06ba724`（U），與 F 的共同祖先為
+`fc15acf55a68d530a4b71b5ee357ffd8a6ad36a8`，U 側 620 個 commit。A 以保祖先的
+merge 匯入，B 至 F 在整合分支上 squash，最終由整合分支以保祖先的 merge 合入 main。
+
+| 段 | PR | 整合分支 SHA | 處置 |
+| --- | --- | --- | --- |
+| A | [#232](https://github.com/Yu1iWoowah/agent-orchestrator/pull/232) | `636fdae02ca1c60d2c73531f2476e33eea9a2b03` | 第一親 F、第二親 PR head `ee18fd91`；其中 `a0e06b89` 以 F 與 U 為雙親、tree 等於 F。只把整合分支接上 full lane 與 merge-ref 核對，U 內容交 B–E 依路徑接回。 |
+| B | [#233](https://github.com/Yu1iWoowah/agent-orchestrator/pull/233) | `19e785756a693af0351aef265ccdbb3b62465e00` | 依 manifest 原樣加入 34 份 U SQL，migration 由 303 到 337；沿 F 的 Open、`WithAllowMissing` runner 與收據修復。帳號 ID、綁定與歷史歸屬不變，AGY 只接裝置身分（Q5＝A，不帶回填 SQL）。 |
+| C | [#234](https://github.com/Yu1iWoowah/agent-orchestrator/pull/234) | `bf44373644f3ffc994893b9d9680b2ef626381dc` | Chat 派送、settings、reviewer runtime 與 harness adapters 採 U。普通停止與桌面 Quit→重開保留未派送 queue（#226、#230），不採 U 的 `SettleStoppedControllerTurns`；reviewer 停止收據、HCG owner 與帳號檢查沿 F。 |
+| D | [#235](https://github.com/Yu1iWoowah/agent-orchestrator/pull/235) | `dbf09efffebfeb9682c8f930eb073b40fe77c614` | 共用 route、CLI 與 Cloud 分享在 fork 邊界內採入。CLI `--host`／Agent Token、connectors 與跨 session MCP、localhost tunnel 與 remote computer-use、外部 automation hook 四組不帶；LAN 封鎖另加 bots 建立與推送 repo 的路徑。 |
+| E | [#236](https://github.com/Yu1iWoowah/agent-orchestrator/pull/236) | `e9f48790d3c869b2f817e3079d945f4206c8cbcb` | 桌面與手機產品 UI、桌面核准畫面與 custom endpoint 寫入端採 U。專案顯式儲存、Cues 與建立專案選 agent 保留 F。 |
+| F | [#237](https://github.com/Yu1iWoowah/agent-orchestrator/pull/237) | `4d14a40465130ba8585f3e3db13fb8c05127c410` | CI 與 workflow 保 F。接 Linux amd64 maker-deb 所需的 ACP runtime patch、agent-browser 0.45.0、tmux 下載備援與 `ao://` 協定；三處版號改為 u8。 |
+
+- 版號：`frontend/package.json` 與 `frontend/package-lock.json` 的三處皆為
+  `0.15.3-woowah.6.u8`。
+- Migration 終態：337 份，即 F 的 303 份加 34 份 U SQL；
+  `20261202150000000_agent_accounts_agy.sql` 不嵌入。
+- 祖先：F 與 U 都是整合分支祖先。原樣內容用 `git show f9d8fadf:<path>` 查，
+  `git diff -M <段 base> <段 SHA>` 看各段實際改動，`U..<head>` 看 fork 的取捨。
+- 刻意未帶：U 的 `ExitFeedbackPrompt` 與 renderer 端 telemetry、手機核准畫面、
+  #9349 packaging Node 守衛、#8609 macOS update helper、`build-daemon.mjs` 的
+  `-trimpath`、arm64／dnf 建包、上游 `stable` 分支的 CI 規則，以及 6 個 U 新增 e2e。
+- 正式包：由合入 main 的同一 SHA 建 Linux amd64 .deb，記
+  `dpkg-deb -f`、檔案 SHA-256 與 `ao`、`ao-chat-host`、`ao-mcp` 的
+  `go version -m`。升級與回復依同一份正式包另案放行；回復對象為 u7 包與換版前停寫的
+  DB、WAL、search DB。

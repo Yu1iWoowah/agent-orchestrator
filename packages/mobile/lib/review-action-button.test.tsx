@@ -6,6 +6,10 @@ vi.mock("./ThemeProvider", () => ({
 	useThemeState: () => ({ scheme: "dark" }),
 }));
 vi.mock("./toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
+vi.mock("react-native", async () => {
+	const React = await import("react");
+	return { View: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("View", props, children) };
+});
 vi.mock("@expo/ui", async () => {
 	const React = await import("react");
 	return { Host: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("Host", props, children) };

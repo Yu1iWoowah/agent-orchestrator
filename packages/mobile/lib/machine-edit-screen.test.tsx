@@ -12,6 +12,9 @@ const fixtures = vi.hoisted(() => ({
 	reloadHostMetadata: vi.fn(async () => {}),
 	alert: vi.fn(),
 	back: vi.fn(),
+	replace: vi.fn(),
+	canGoBack: true,
+	routeId: "a",
 	setSheetOptions: vi.fn(),
 	setPageOptions: vi.fn(),
 	dispatch: vi.fn(),
@@ -22,14 +25,21 @@ const fixtures = vi.hoisted(() => ({
 	theme: { accent: "accent", bgBase: "base", bgElevated: "card", green: "green", highlight: "caret", red: "red", textPrimary: "ink", textSecondary: "gray", textTertiary: "dim" },
 }));
 
+vi.mock("./headerPill", async () => {
+	const React = await import("react");
+	return {
+		PillHeaderRight: ({ children }: { children?: React.ReactNode }) => children ?? null,
+		HeaderPillButton: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("HeaderPillButton", props, children),
+	};
+});
 vi.mock("expo-router", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	const router = { back: fixtures.back, canGoBack: () => true, replace: vi.fn() };
+	const router = { back: fixtures.back, canGoBack: () => fixtures.canGoBack, replace: fixtures.replace };
 	const navigation = { setOptions: fixtures.setPageOptions, getParent: () => ({ setOptions: fixtures.setSheetOptions }), dispatch: fixtures.dispatch };
 	return {
 		Stack: { Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }) },
-		useLocalSearchParams: () => ({ id: "a" }),
+		useLocalSearchParams: () => ({ id: fixtures.routeId }),
 		useNavigation: () => navigation,
 		useRouter: () => router,
 	};
@@ -94,8 +104,10 @@ let renderer: ReactTestRenderer | undefined;
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.platform.OS = "ios";
-	for (const mock of [fixtures.findHost, fixtures.activeHost, fixtures.save, fixtures.reloadConfig, fixtures.reloadHostMetadata, fixtures.alert, fixtures.back, fixtures.setSheetOptions, fixtures.setPageOptions, fixtures.dispatch, fixtures.announce]) mock.mockReset();
+	for (const mock of [fixtures.findHost, fixtures.activeHost, fixtures.save, fixtures.reloadConfig, fixtures.reloadHostMetadata, fixtures.alert, fixtures.back, fixtures.replace, fixtures.setSheetOptions, fixtures.setPageOptions, fixtures.dispatch, fixtures.announce]) mock.mockReset();
 	fixtures.findHost.mockResolvedValue(a);
+	fixtures.canGoBack = true;
+	fixtures.routeId = "a";
 	fixtures.activeHost.mockResolvedValue(a);
 	// Counted per test: a save that fails in one must not count in the next.
 	for (const fn of Object.values(fixtures.haptics)) fn.mockClear();
@@ -294,6 +306,6 @@ describe("saving on Android", () => {
 	it("labels the top app bar's icon-only save for TalkBack", async () => {
 		fixtures.platform.OS = "android";
 		await open();
-		expect(save().props).toMatchObject({ accessibilityLabel: "Save machine changes", disabled: true });
+		expect(renderer!.root.findByType("HeaderPillButton" as never).props).toMatchObject({ label: "Save machine changes", disabled: true });
 	});
 });

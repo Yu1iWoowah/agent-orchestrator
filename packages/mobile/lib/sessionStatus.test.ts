@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DashboardSession } from "./api";
-import { attentionOf, isTerminalStatus, sessionTitle } from "./sessionStatus";
+import { attentionOf,  isTerminalStatus, sessionTitle } from "./sessionStatus";
 
 // Minimal session; each test overrides only the fields it is about.
 const session = (over: Partial<DashboardSession> = {}): DashboardSession =>

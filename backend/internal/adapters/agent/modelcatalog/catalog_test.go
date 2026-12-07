@@ -19,8 +19,8 @@ func TestModelCommandUsesProjectWorkingDirectory(t *testing.T) {
 	if cmd.Dir != "/work/project" {
 		t.Fatalf("Dir = %q, want /work/project", cmd.Dir)
 	}
-	if cmd.WaitDelay != commandTerminationWait {
-		t.Fatalf("WaitDelay = %s, want %s", cmd.WaitDelay, commandTerminationWait)
+	if cmd.WaitDelay != 5*time.Second {
+		t.Fatalf("WaitDelay = %s, want 5s", cmd.WaitDelay)
 	}
 	if !environmentContains(cmd.Env, "OPENCODE_CONFIG=/project/opencode.json") {
 		t.Fatalf("Env does not contain project override: %#v", cmd.Env)

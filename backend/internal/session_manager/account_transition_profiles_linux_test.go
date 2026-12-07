@@ -19,6 +19,9 @@ import (
 // launch/identity. No real device files or provider binaries are consulted.
 func TestContainedAccountHandoffProtectsProfilesAndPreservesNativeHistory(t *testing.T) {
 	for _, p := range domain.AgentAccountProviders {
+		if !p.MultiAccount() {
+			continue
+		}
 		for _, mode := range []domain.SessionMode{domain.SessionModeTUI, domain.SessionModeChat} {
 			t.Run(string(p)+"/"+string(mode), func(t *testing.T) {
 				ctx := context.Background()

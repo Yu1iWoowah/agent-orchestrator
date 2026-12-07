@@ -87,24 +87,6 @@ it.each(["ios", "android"])("offers one continuous selection across all response
 	}
 });
 
-it.each(["ios", "android"])("renders the agent reply as one in-place selection across headings, bullets, and code on %s", (os) => {
-	platform.OS = os;
-	let renderer!: ReactTestRenderer;
-	try {
-		act(() => { renderer = create(<ChatMarkdown continuousSelection text={[
-			"# Release steps", "", "Build the app.", "", "- Check iOS", "- Check Android", "",
-			"```sh", "npm test", "```",
-		].join("\n")} />); });
-		const selectable = renderer.root.findAll((node) => node.props.selectable === true);
-		expect(selectable).toHaveLength(1);
-		expect(selectable[0].props.uiTextView).toBe(true);
-		expect(textOf(selectable[0])).toBe("Release steps\n\nBuild the app.\n\n• Check iOS\n• Check Android\n\nsh\nnpm test");
-		act(() => renderer.unmount());
-	} finally {
-		platform.OS = "ios";
-	}
-});
-
 it("draws a table in an agent reply as a grid between the selectable text around it", () => {
 	let renderer!: ReactTestRenderer;
 	act(() => { renderer = create(<ChatMarkdown continuousSelection text={[

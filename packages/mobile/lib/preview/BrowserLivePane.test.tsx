@@ -10,7 +10,13 @@ type Handlers = {
 };
 
 const fixtures = vi.hoisted(() => ({
-	config: { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" },
+	config: { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" } as { host: string; httpPort: string; muxPort: string; password: string } | null,
+	paired: true as boolean | null,
+	unreachable: false,
+	// The board poll: closed with no failure is what an app switch leaves behind.
+	connection: "closed",
+	error: null as string | null,
+	errorStatus: null as number | null,
 	platform: { OS: "android" },
 	clients: [] as Array<{ handlers: Handlers; sent: unknown[]; closed: boolean }>,
 }));
@@ -77,7 +83,7 @@ vi.mock("../browserLive", () => ({
 		close() { this.record.closed = true; }
 	},
 }));
-vi.mock("../store", () => ({ useApp: () => ({ config: fixtures.config }) }));
+vi.mock("../store", () => ({ useApp: () => ({ config: fixtures.config, paired: fixtures.paired, unreachable: fixtures.unreachable, connection: fixtures.connection, error: fixtures.error, errorStatus: fixtures.errorStatus }) }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, name) => `theme.${String(name)}` });
 	return { useTheme: () => theme, useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
@@ -172,6 +178,11 @@ async function showFrame() {
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.platform.OS = "android";
+	fixtures.config = { host: "desktop.local", httpPort: "3011", muxPort: "3011", password: "test" };
+	fixtures.paired = true;
+	fixtures.unreachable = false;
+	fixtures.error = null;
+	fixtures.errorStatus = null;
 	fixtures.clients.length = 0;
 	onTitle.mockClear();
 });

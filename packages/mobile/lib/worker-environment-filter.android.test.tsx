@@ -78,8 +78,11 @@ describe("WorkerEnvironmentFilter on Android", () => {
 		act(() => chips()[2].props.onClick());
 		expect(onSelect).toHaveBeenLastCalledWith("dev");
 		act(() => chips()[1].props.onClick());
+		expect(onSelect).toHaveBeenLastCalledWith("mac");
+		act(() => renderer!.update(<WorkerEnvironmentFilter environments={environments} selectedEnvironmentId="mac" onSelectEnvironment={onSelect} />));
+		act(() => chips()[1].props.onClick());
 		expect(onSelect).toHaveBeenLastCalledWith("all");
-		expect(select).toHaveBeenCalledTimes(2);
+		expect(select).toHaveBeenCalledTimes(3);
 	});
 
 	it("does nothing when every environment is chosen again", async () => {

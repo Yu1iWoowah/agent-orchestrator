@@ -33,6 +33,7 @@ vi.mock("react-native", async () => {
 				return { remove: () => backHandlers.delete(handler) };
 			},
 		},
+		PixelRatio: { getFontScale: () => 1 },
 		Platform: { OS: "android" },
 		StyleSheet: { create: (styles: object) => styles, hairlineWidth: 0.5 },
 		View: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("View", props, children),
@@ -67,10 +68,12 @@ vi.mock("@expo/ui/jetpack-compose", async () => {
 vi.mock("@expo/ui/jetpack-compose/modifiers", () => {
 	const record = (name: string) => (...args: unknown[]) => ({ modifier: name, args });
 	return {
+		align: record("align"),
 		background: record("background"),
 		clip: record("clip"),
 		fillMaxWidth: record("fillMaxWidth"),
 		height: record("height"),
+		onSizeChanged: (handler: (size: { width: number; height: number }) => void) => ({ modifier: "onSizeChanged", args: [], handler }),
 		padding: record("padding"),
 		semantics: record("semantics"),
 		size: record("size"),

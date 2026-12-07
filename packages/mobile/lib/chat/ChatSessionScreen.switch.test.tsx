@@ -25,6 +25,7 @@ const fixtures = vi.hoisted(() => {
 			items: [] as unknown[],
 			controller: { state: "running" } as { state: string; error?: string },
 		},
+		saved: false,
 		loading: false,
 		error: undefined as string | undefined,
 		unavailable: undefined,
@@ -39,15 +40,18 @@ const fixtures = vi.hoisted(() => {
 		models: [],
 		refresh: vi.fn(async () => {}),
 		loadTurnOptions: vi.fn(async () => {}),
+		rollback: vi.fn(async () => 0),
+		editMessage: vi.fn(async () => {}),
 	});
 	return {
+		contentShown: vi.fn(),
 		interfaceSwitch: interfaceSwitch(),
 		freshInterfaceSwitch: interfaceSwitch,
 		conversation: conversation(),
 		freshConversation: conversation,
 		refreshBoard: vi.fn(async () => {}),
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
-		navigation: { setOptions: vi.fn() },
+		navigation: { setOptions: vi.fn(), addListener: vi.fn(() => () => {}) },
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
 	};
 });
@@ -71,7 +75,8 @@ vi.mock("expo-router", async () => {
 	return { Stack: { Toolbar }, useIsFocused: () => true, useNavigation: () => fixtures.navigation, useRouter: () => fixtures.router };
 });
 vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 0 }));
-vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView") }));
+vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({ value }), runOnJS: <F,>(fn: F) => fn }));
+vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
 vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn() }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
@@ -96,7 +101,8 @@ vi.mock("../session/useInterfaceTransition", async () => ({
 	useInterfaceTransition: () => fixtures.interfaceSwitch,
 }));
 vi.mock("../session/InterfaceSwitchCard", async () => ({ InterfaceSwitchCard: await host("InterfaceSwitchCard") }));
-vi.mock("../frost", async () => ({ Frost: await host("Frost"), FROST_TAIL: 0, frostStops: () => [] }));
+vi.mock("../frost", async () => ({ Frost: await host("Frost"), FROST_TAIL: 0, frostStops: () => [], pillFrostStops: () => [] }));
+vi.mock("../headerPill", async () => ({ HeaderPill: await host("HeaderPill"), HeaderPillButton: await host("HeaderPillButton"), pillBackOptions: () => ({}) }));
 vi.mock("../stackScreenOptions", () => ({ stackScreenOptions: () => ({}), SYSTEM_GLASS_HEADER: false }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, key) => `#${String(key)}` });
@@ -115,6 +121,8 @@ vi.mock("./ChatComposer", async () => ({ ChatComposer: await host("ChatComposer"
 vi.mock("./KeyboardFollower", async () => ({ KeyboardFollower: await host("KeyboardFollower") }));
 vi.mock("./ChatMarkdown", async () => ({ ChatLinkProvider: await host("ChatLinkProvider") }));
 vi.mock("./ChatTimeline", async () => ({ ChatTimeline: await host("ChatTimeline") }));
+// The transcript's one-frame deferral is not under test here.
+vi.mock("../useAfterPush", () => ({ useAfterPush: () => true }));
 vi.mock("./McpServerNotice", async () => ({ McpServerNotice: await host("McpServerNotice") }));
 vi.mock("./ProviderSwitchMarker", async () => ({ ProviderSwitchLine: await host("ProviderSwitchLine") }));
 vi.mock("./useChatKeyboard", () => ({
@@ -134,10 +142,16 @@ vi.mock("./conversationBanners", () => ({
 	threadBanner: () => undefined,
 }));
 vi.mock("./conversationErrors", () => ({ conversationActionError: () => undefined, conversationActionUnsupported: () => false }));
-vi.mock("./turnOptionsCatalog", () => ({ providerCatalogLive: () => false, turnOptionsLoadFor: () => undefined }));
-vi.mock("./types", () => ({ brokenMcpServers: () => [], can: () => false }));
-vi.mock("./useConversation", () => ({ useMobileConversation: () => fixtures.conversation }));
+// The real busy test: the agent menu's disabled state reads it.
+vi.mock("./types", async (importOriginal) => ({
+	brokenMcpServers: () => [],
+	can: () => false,
+	sendWaitsInQueue: (await importOriginal<typeof import("./types")>()).sendWaitsInQueue,
+}));
+vi.mock("./useConversation", () => ({ useMobileConversation: () => fixtures.conversation, clientMessageId: () => "send-1" }));
 vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitchMenu }));
+// Whether the chat says its content is on screen, for session-open timing.
+vi.mock("../telemetry/useSessionSurface", () => ({ useSessionContentShown: fixtures.contentShown }));
 vi.mock("../useLastVerifiedConfig", () => ({ useLastVerifiedConfig: () => undefined }));
 vi.mock("./SessionStartup", async () => ({ SessionStartupStatus: await host("SessionStartupStatus") }));
 vi.mock("../session/sessionStartup", () => ({ sessionStartupView: () => undefined, startupVisible: () => false }));
@@ -146,7 +160,7 @@ vi.mock("../session/startupPoll", () => ({ STARTUP_POLL_MS: 1_000 }));
 vi.mock("../session/useStartupSession", () => ({ useStartupSession: (_config: unknown, session: unknown) => session }));
 vi.mock("../session/useSessionPreview", () => ({ useSessionPreview: () => false }));
 vi.mock("../toolbarIcon", () => ({ toolbarIcon: (name: string) => name }));
-vi.mock("./useChatViewLease", () => ({ useChatViewLease: () => {} }));
+vi.mock("./useChatViewLease", () => ({ useChatViewLease: () => true }));
 vi.mock("../pageNavigation", () => ({ useOpenPage: () => vi.fn() }));
 vi.mock("../usePRSummaries", () => ({ usePRSummaries: () => ({ summaryFor: () => undefined }) }));
 vi.mock("../reviewView", () => ({ reviewRouteForPR: vi.fn(), reviewRouteForSession: vi.fn(), sessionPRReadyForReview: () => undefined }));
@@ -215,6 +229,7 @@ describe("Chat while it switches to Terminal", () => {
 		await mount();
 		expect(find("InterfaceSwitchCard")).toHaveLength(0);
 		expect(find("ChatTimeline")).toHaveLength(1);
+		expect(fixtures.contentShown).toHaveBeenLastCalledWith(true);
 		const [banner] = find("InlineBanner");
 		expect(banner.props).toMatchObject({ title: "Switching to Terminal UI · finishing current work", action: "Cancel" });
 		await act(async () => (banner.props.onPress as () => void)());
@@ -232,6 +247,8 @@ describe("Chat while it switches to Terminal", () => {
 		expect(card().props).toMatchObject({ title: "Switching to Terminal", message: "Stopping the Chat controller before the terminal starts.", cancellable: false });
 		expect(bannerTitles()).toEqual([]);
 		expect(composer().props.disabled).toBe(true);
+		// The card covers the messages: a session opened now has not shown them yet.
+		expect(fixtures.contentShown).toHaveBeenLastCalledWith(false);
 	});
 
 	it("holds the card through the gap before the route swaps to Terminal, then offers Retry", async () => {

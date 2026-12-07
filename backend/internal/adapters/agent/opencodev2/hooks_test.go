@@ -194,7 +194,7 @@ process.stdin.on("end", () => {
 	}
 
 	calls := readV2HookCalls(t, capture)
-	wantEvents := []string{"session-start", "active", "active", "permission-blocked", "permission-resolved", "stop", "active", "stop", "active", "stop", "stop"}
+	wantEvents := []string{"session-start", "active", "pre-tool-use", "permission-blocked", "permission-resolved", "stop", "active", "stop", "active", "stop", "stop"}
 	if len(calls) != len(wantEvents) {
 		t.Fatalf("calls = %#v, want %d", calls, len(wantEvents))
 	}
@@ -277,8 +277,8 @@ process.stdin.on("end", () => {
 	calls := readV2HookCalls(t, capture)
 	// Child execution/tool activity folds onto the parent as plain active; child
 	// permission dialogs surface on the parent; child turn boundaries are
-	// dropped. The parent turn still emits its own start/activity/stop.
-	wantEvents := []string{"session-start", "active", "active", "permission-blocked", "permission-resolved", "active", "active", "stop"}
+	// dropped. The parent turn still emits its own start/activity/tool pair/stop.
+	wantEvents := []string{"session-start", "active", "active", "permission-blocked", "permission-resolved", "active", "pre-tool-use", "post-tool-use", "stop"}
 	if len(calls) != len(wantEvents) {
 		t.Fatalf("calls = %#v, want %d", calls, len(wantEvents))
 	}
@@ -301,9 +301,12 @@ process.stdin.on("end", () => {
 	if got, ok := payloads[2]["tool_name"]; ok && got != "" {
 		t.Fatalf("child tool active carried tool_name %#v, want none", got)
 	}
-	// Parent tools keep the identity the step timeline needs.
+	// Parent tools keep the identity the step timeline needs, on a matched pair.
 	if payloads[6]["tool_name"] != "read" || payloads[6]["tool_use_id"] != "tool_parent" {
-		t.Fatalf("parent tool payload = %#v, want read/tool_parent", payloads[6])
+		t.Fatalf("parent tool pre payload = %#v, want read/tool_parent", payloads[6])
+	}
+	if payloads[7]["tool_name"] != "read" || payloads[7]["tool_use_id"] != "tool_parent" {
+		t.Fatalf("parent tool post payload = %#v, want read/tool_parent", payloads[7])
 	}
 }
 
@@ -430,6 +433,7 @@ if (mode === "single") {
   await flush();
   emit({ type: "session.execution.started", data: { sessionID: "ses_parent" } });
   await flush();
+  await callbacks["tool:execute.before"]({ sessionID: "ses_parent", tool: "read", id: "tool_parent" });
   await callbacks["tool:execute.after"]({ sessionID: "ses_parent", tool: "read", id: "tool_parent" });
   emit({ type: "session.execution.succeeded", data: { sessionID: "ses_parent" } });
   await flush();

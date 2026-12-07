@@ -14,24 +14,35 @@ const fixtures = vi.hoisted(() => ({
 	configForHost: vi.fn((_id: string): unknown => null),
 	ping: vi.fn(async (_config: unknown) => {}),
 	phoneOffline: false,
+	routeId: "a",
 	forget: vi.fn(),
 	alert: vi.fn(),
 	push: vi.fn(),
 	back: vi.fn(),
+	setParams: vi.fn(),
+	followHostId: vi.fn((held: { id: string }, _stored: readonly { id: string }[]): string | null => held.id),
 	setSheetOptions: vi.fn(),
 	setPageOptions: vi.fn(),
 	focused: { current: true },
 	copy: vi.fn(async () => true),
 	platform: { OS: "android", Version: 34 },
-	hostStates: [] as { hostId: string; connection: "closed" | "connecting" | "open"; loading: boolean; config: ServerConfig | null }[],
+	hostStates: [] as { hostId: string; reach: { phase: "unknown" | "connecting" | "connected" | "offline"; attempting: boolean }; connection: "closed" | "connecting" | "open"; loading: boolean; config: ServerConfig | null }[],
 	haptics: { select: vi.fn(), error: vi.fn(), warning: vi.fn(), success: vi.fn() },
 	theme: { accent: "accent", bgBase: "base", bgElevated: "card", green: "green", red: "red", textPrimary: "ink", textSecondary: "gray", textTertiary: "dim" },
 }));
 
+vi.mock("./useHeaderOverlap", () => ({ useGlassBarInset: () => 0, useHeaderOverlap: () => 0 }));
+vi.mock("./headerPill", async () => {
+	const React = await import("react");
+	return {
+		PillHeaderRight: ({ children }: { children?: React.ReactNode }) => children ?? null,
+		HeaderPillButton: ({ children, ...props }: { children?: React.ReactNode }) => React.createElement("HeaderPillButton", props, children),
+	};
+});
 vi.mock("expo-router", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	const router = { push: fixtures.push, back: fixtures.back, canGoBack: () => true, replace: vi.fn() };
+	const router = { push: fixtures.push, back: fixtures.back, canGoBack: () => true, replace: vi.fn(), setParams: fixtures.setParams };
 	const navigation = { setOptions: fixtures.setPageOptions, getParent: () => ({ setOptions: fixtures.setSheetOptions }), isFocused: () => fixtures.focused.current };
 	return {
 		Stack: {
@@ -39,7 +50,7 @@ vi.mock("expo-router", async () => {
 			Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton") }),
 		},
 		useFocusEffect: (effect: () => void) => React.useEffect(effect, [effect]),
-		useLocalSearchParams: () => ({ id: "a" }),
+		useLocalSearchParams: () => ({ id: fixtures.routeId }),
 		useNavigation: () => navigation,
 		useRouter: () => router,
 	};
@@ -67,7 +78,7 @@ vi.mock("expo-clipboard", () => ({ setStringAsync: fixtures.copy }));
 vi.mock("./Toast", () => ({ ToastHost: "ToastHost" }));
 vi.mock("./api", () => ({ ApiError: class ApiError extends Error {}, pingServer: fixtures.ping }));
 vi.mock("./environmentActions", () => ({ forgetEnvironmentMachine: fixtures.forget }));
-vi.mock("./hosts", () => ({ activeHost: fixtures.activeHost, loadHosts: fixtures.loadHosts }));
+vi.mock("./hosts", () => ({ activeHost: fixtures.activeHost, followHostId: fixtures.followHostId, loadHosts: fixtures.loadHosts }));
 vi.mock("./store", () => ({
 	useApp: () => ({
 		hostStates: fixtures.hostStates,
@@ -111,9 +122,12 @@ let renderer: ReactTestRenderer | undefined;
 
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-	for (const mock of [fixtures.loadHosts, fixtures.activeHost, fixtures.switchHost, fixtures.reloadConfig, fixtures.reloadHostMetadata, fixtures.refresh, fixtures.refreshHost, fixtures.configForHost, fixtures.ping, fixtures.forget, fixtures.alert, fixtures.push, fixtures.back, fixtures.setSheetOptions, fixtures.setPageOptions, fixtures.copy, ...Object.values(fixtures.haptics)]) mock.mockReset();
+	for (const mock of [fixtures.loadHosts, fixtures.activeHost, fixtures.switchHost, fixtures.reloadConfig, fixtures.reloadHostMetadata, fixtures.refresh, fixtures.refreshHost, fixtures.configForHost, fixtures.ping, fixtures.forget, fixtures.alert, fixtures.push, fixtures.back, fixtures.setParams, fixtures.setSheetOptions, fixtures.setPageOptions, fixtures.copy, ...Object.values(fixtures.haptics)]) mock.mockReset();
 	fixtures.focused.current = true;
 	fixtures.phoneOffline = false;
+	fixtures.routeId = "a";
+	fixtures.followHostId.mockReset();
+	fixtures.followHostId.mockImplementation((held: { id: string }) => held.id);
 	fixtures.platform.Version = 34;
 	fixtures.loadHosts.mockResolvedValue([a, b]);
 	fixtures.activeHost.mockResolvedValue(b);
@@ -124,7 +138,7 @@ beforeEach(() => {
 	fixtures.configForHost.mockReturnValue(null);
 	fixtures.ping.mockResolvedValue(undefined);
 	fixtures.reloadHostMetadata.mockResolvedValue(undefined);
-	fixtures.hostStates = [{ hostId: "a", connection: "open", loading: false, config: onTailscale }];
+	fixtures.hostStates = [{ hostId: "a", reach: { phase: "connected" as const, attempting: false }, connection: "open", loading: false, config: onTailscale }];
 	takeEnvironmentNotice();
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
@@ -318,18 +332,6 @@ describe("a machine's page on Android", () => {
 		return handlers;
 	}
 	const click = (node: ReactTestInstance) => (modifiersOf(node).find((m) => m.$type === "clickable")?.args[0] as (() => void) | undefined);
-
-	it("edits from the top app bar and shows the status and active route", async () => {
-		const handlers = await render();
-		const edit = renderer!.root.findByType("StackToolbarButton" as never);
-		expect(edit.props.accessibilityLabel).toBe("Edit Studio Mac");
-		act(() => edit.props.onPress());
-		expect(handlers.onEdit).toHaveBeenCalledOnce();
-		const status = byTestID("machine-status").findByType("ListItem.TrailingContent" as never).findByType("Text" as never);
-		expect(status.props.children).toBe("Offline");
-		const active = byTestID("environment-active-address-a");
-		expect(active.findByType("ListItem.SupportingContent" as never).findByType("Text" as never).props.children).toBe("studio.tail123.ts.net:3011");
-	});
 
 	it("expands the other routes in place", async () => {
 		await render();

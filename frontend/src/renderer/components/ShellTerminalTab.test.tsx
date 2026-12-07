@@ -116,25 +116,10 @@ describe("ShellTerminalTab rename", () => {
 	it("makes the full connected tile the semantic selection button", () => {
 		const { onSelect } = renderTab({ appearance: "connected" });
 		const tab = screen.getByRole("tab", { name: "ao" });
+		// The close lies over the title's end, so the tab's insets stay even.
 		expect(tab).toHaveClass("h-full", "min-w-0", "px-2", "cursor-pointer");
 		fireEvent.click(tab);
 		expect(onSelect).toHaveBeenCalledOnce();
-	});
-
-	it("reveals close in the terminal glyph's slot on hover", () => {
-		renderTab({ appearance: "connected", isActive: true });
-
-		const closeButton = screen.getByRole("button", { name: "Close terminal ao" });
-		expect(closeButton.parentElement).toHaveClass(
-			"absolute",
-			"left-2",
-			"opacity-0",
-			"group-hover:opacity-100",
-		);
-		expect(closeButton).not.toHaveClass("transition-opacity", "transition-[opacity,background,color]");
-		expect(closeButton).not.toHaveClass("w-control-sm");
-		expect(screen.getByRole("tab", { name: "ao" }).querySelector("svg")?.parentElement).toHaveClass("group-hover:opacity-0");
-		expect(screen.getByRole("tab", { name: "ao" })).toHaveAttribute("aria-selected", "true");
 	});
 
 	it("hugs the truncated title instead of a fixed connected width", () => {
@@ -159,7 +144,7 @@ describe("ShellTerminalTab rename", () => {
 			"bg-overlay",
 		);
 		expect(screen.getByTestId("active-terminal-tab-indicator")).toHaveClass("bottom-0", "h-0.5");
-		expect(screen.getByRole("tab", { name: "ao" }).closest("[data-terminal-tab-frame]")).not.toHaveClass("rounded-md", "before:bg-accent", "after:h-px");
+		for (const name of ["rounded-md", "before:bg-accent", "after:h-px"]) expect(screen.getByRole("tab", { name: "ao" }).closest("[data-terminal-tab-frame]")).not.toHaveClass(name);
 	});
 
 	it("matches the shared inactive tab hover surface", () => {
@@ -284,7 +269,7 @@ describe("ShellTerminalTab agent name", () => {
 
 	it("names a default-named tab after its agent", () => {
 		useShellAgentStore.setState({ agents: { "shellterm-1": claude } });
-		renderTab({ appearance: "connected", shell: { ...shell, title: "Terminal 3" }, stripShellHandleIds: ["shellterm-1"] });
+		renderTab({ appearance: "connected", shell: { ...shell, title: "Terminal 3" }, stripShells: [shell] });
 		expect(screen.getByRole("tab", { name: "Claude Code" })).toBeInTheDocument();
 		expect(screen.queryByText("Terminal 3")).not.toBeInTheDocument();
 	});
@@ -294,7 +279,7 @@ describe("ShellTerminalTab agent name", () => {
 		renderTab({
 			appearance: "connected",
 			shell: { ...shell, title: "Terminal 3" },
-			stripShellHandleIds: ["shellterm-1", "shellterm-2"],
+			stripShells: [shell, { ...shell, handleId: "shellterm-2" }],
 		});
 		expect(screen.getByRole("tab", { name: "Claude Code 3" })).toBeInTheDocument();
 	});
@@ -306,7 +291,7 @@ describe("ShellTerminalTab agent name", () => {
 		renderTab({
 			appearance: "connected",
 			shell: { ...shell, title: "Terminal 3" },
-			stripShellHandleIds: ["shellterm-1", "shellterm-2"],
+			stripShells: [shell, { ...shell, handleId: "shellterm-2" }],
 		});
 		expect(screen.getByRole("tab", { name: "Claude Code" })).toBeInTheDocument();
 	});

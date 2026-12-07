@@ -86,6 +86,9 @@ func TestFindOpenPullRequest_NeedsExactlyOne(t *testing.T) {
 				}
 				_ = json.NewEncoder(w).Encode(tc.pulls)
 			})
+			f.on(http.MethodGet, "/repos/octocat/hello", func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"owner": map[string]any{"login": "octocat"}})
+			})
 			got, ok, err := newProviderForTest(t, f).FindOpenPullRequest(ctx(), stackRepo, "feature")
 			if err != nil || ok != tc.want || (ok && got.Number != 5) {
 				t.Fatalf("got=%#v ok=%v err=%v", got, ok, err)

@@ -74,7 +74,7 @@ func (a *replacementPreflightAccounts) AccountExecutionEnv(context.Context, doma
 
 func TestReplacementTargetPreflightStartsNothingAndPinsAccount(t *testing.T) {
 	chat := &replacementPreflightChat{recordingLauncher: &recordingLauncher{}}
-	m, st, rt := newChatManager(chat)
+	m, st, rt := newChatManager(t, chat)
 	var events []string
 	accounts := &replacementPreflightAccounts{transitionAccounts: newTransitionAccounts(&events)}
 	m.SetAgentAccounts(accounts)
@@ -99,7 +99,7 @@ func TestReplacementTargetPreflightRefusesUnavailablePrerequisites(t *testing.T)
 	for _, failure := range []string{"unsupported harness", "missing resume capability", "chat unavailable", "account unavailable", "account resolver missing", "unauthorized auth"} {
 		t.Run(failure, func(t *testing.T) {
 			chat := &replacementPreflightChat{recordingLauncher: &recordingLauncher{}}
-			m, st, rt := newChatManager(chat)
+			m, st, rt := newChatManager(t, chat)
 			var events []string
 			accounts := &replacementPreflightAccounts{transitionAccounts: newTransitionAccounts(&events)}
 			m.SetAgentAccounts(accounts)

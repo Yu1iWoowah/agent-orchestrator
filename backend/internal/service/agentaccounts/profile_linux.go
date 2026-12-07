@@ -42,7 +42,7 @@ func ensureAccountProfile(root, home string) error {
 			return ports.ErrAgentAccountStorageUnsafe
 		}
 		if i == len(parts) {
-			for _, name := range []string{"auth.json", ".credentials.json"} {
+			for _, name := range []string{"auth.json", ".credentials.json", apiKeyFile} {
 				var credential unix.Stat_t
 				if err := unix.Fstatat(fd, name, &credential, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 					if errors.Is(err, unix.ENOENT) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { LATTICE_SIDE, LATTICE_TRAIL, latticeCellOrigin, latticeTrailOpacity } from "./latticeTrail";
+import { LATTICE_SIDE, LATTICE_TRAIL,   latticeCellOrigin,  latticeTrailOpacity } from "./latticeTrail";
 
 // The lattice mirrors the desktop's working mark, so what is worth pinning is the
 // shape of the trail and the beat each dot plays, not the animation plumbing.

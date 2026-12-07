@@ -71,8 +71,11 @@ func TestInterfaceTransitionHermesWithoutIdentityPairDegradesToFreshChat(t *test
 			if len(messages) != 1 || messages[0].Message != degradedHandoffMarkerText {
 				t.Fatalf("marker messages = %+v, want exactly the fresh-start boundary", messages)
 			}
-			if got := chat.relayMessages; len(got) != 1 || got[0] != degradedHandoffMarkerText {
-				t.Fatalf("chat relay = %v, want the fresh-start boundary", got)
+			if got := chat.boundaries; len(got) != 1 || got[0] != degradedHandoffMarkerText {
+				t.Fatalf("timeline boundaries = %v, want the fresh-start boundary", got)
+			}
+			if got := chat.relayMessages; len(got) != 0 {
+				t.Fatalf("boundary notice was sent to the agent as a prompt: %v", got)
 			}
 			return
 		}

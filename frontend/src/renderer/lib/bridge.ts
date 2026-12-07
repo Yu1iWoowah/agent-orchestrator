@@ -1,3 +1,4 @@
+import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import type { AoBridge } from "../../preload";
 import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
 import { createWebSideCloseBridge } from "./web-side-close";
@@ -5,11 +6,19 @@ import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
 export type { FeatureBuild } from "../../main/feature-builds";
 
 
+async function desktopIssueArtifactRequired(): Promise<never> {
+	throw new Error("Open the desktop app to add an issue artifact.");
+}
+
 export const aoBridge: AoBridge =
 	window.ao ??
 	({
+		awake: {
+			pushes: false,
+			onState: () => () => undefined,
+		},
 		dictation: {
-			start: async () => undefined,
+			start: async () => false,
 			stop: async () => undefined,
 			cancel: async () => undefined,
 			onEvent: () => () => undefined,
@@ -29,6 +38,8 @@ export const aoBridge: AoBridge =
 			checkAncestorRepo: async () => undefined,
 		getRepositoryBranch: async () => undefined,
 		getGitHubLogin: async (_repoPath?: string) => "",
+		findArtifactIssues: desktopIssueArtifactRequired,
+		publishIssueArtifact: desktopIssueArtifactRequired,
 		listGitHubRepos: async () => [],
 		getCachedGitHubOwners: async () => [],
 		refreshGitHubOwners: async () => [],
@@ -40,6 +51,9 @@ export const aoBridge: AoBridge =
 			onKeyboardShortcutsHelp: () => () => undefined,
 			onQuitConfirmRequest: () => () => undefined,
 			resolveQuitConfirm: () => undefined,
+			onExitFeedbackRequest: () => () => undefined,
+			onExitFeedbackSecondClose: () => () => undefined,
+			reportExitFeedback: () => undefined,
 			onNewShellTerminalShortcut: () => () => undefined,
 			onCloseShellTerminalShortcut: () => () => undefined,
 			setCloseShellTerminalShortcutEnabled: () => undefined,
@@ -51,6 +65,7 @@ export const aoBridge: AoBridge =
 			onNextTabShortcut: () => () => undefined,
 			onDocumentEscape: () => () => undefined,
 			onShortcut: () => () => undefined,
+			onShortcutPressed: () => () => undefined,
 			reportSessionsShown: () => undefined,
 			setMenuAvailability: () => undefined,
 			onMenuAction: () => () => undefined,
@@ -64,6 +79,10 @@ export const aoBridge: AoBridge =
 		artifactZoom: {
 			setEngaged: () => undefined,
 			onShortcut: () => () => undefined,
+		},
+		artifactEscape: {
+			setArmed: () => undefined,
+			onEscape: () => () => undefined,
 		},
 		window: {
 			getZoomFactor: async () => 1,
@@ -79,6 +98,7 @@ export const aoBridge: AoBridge =
 			persistTerminal: async () => undefined,
 			setWindowBackground: async () => undefined,
 			setWindowTranslucent: async () => undefined,
+			setInterfaceV2: async () => undefined,
 		},
 		menu: {
 			action: async () => undefined,
@@ -246,7 +266,11 @@ export const aoBridge: AoBridge =
 			setCloudUser: async () => false,
 			getGithubLogin: async () => null,
 			getLifetimeSessions: async () => null,
+			takeLaunchStart: async () => null,
+			takeResourceSummary: async () => null,
+			launchSteps: async () => null,
 			claimFirstOpen: async () => "ineligible" as const,
+			sendExitFeedbackEvent: () => undefined,
 			getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "preview", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 			setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "preview", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false, reason: "environment_veto" }),
 			onPolicy: () => () => false,
@@ -354,6 +378,7 @@ export const aoBridge: AoBridge =
 			getTabs: async (viewId: string) => ({ viewId, activeTabId: "t1", tabs: [] }),
 			selectTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			closeTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
+			muteTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			openTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
 			getProfile: async (viewId) => ({ viewId, profileId: null, temporary: true }),
 			showProfileMenu: async () => undefined,
@@ -387,6 +412,15 @@ export const aoBridge: AoBridge =
 			onAnnotationCancel: () => () => undefined,
 			onAnnotationState: () => () => undefined,
 		},
+		vault: {
+			list: async () => ({ available: false, items: [] }),
+			save: async () => {
+				throw new AoError("VAULT_DESKTOP_REQUIRED", "Saved passwords need the desktop app");
+			},
+			delete: async () => undefined,
+			audit: async () => [],
+			reset: async () => undefined,
+		},
 		browserProfiles: {
 			list: async () => ({ profiles: [], defaultProfileId: null }),
 			create: async (name: string) => {
@@ -408,6 +442,7 @@ export const aoBridge: AoBridge =
 		notifications: {
 			show: async () => undefined,
 			setBadge: async () => undefined,
+			keepAlertingInBackground: async () => undefined,
 			devBounce: async () => undefined,
 			onClick: () => () => undefined,
 			onPlaySound: () => () => undefined,
@@ -426,10 +461,10 @@ export const aoBridge: AoBridge =
 			markFirstRunProjectPromptSeen: async () => undefined,
 		},
 		cliLink: {
-			setEnabled: async () => undefined,
-			inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to link the global ao command." }),
-			link: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to link the global ao command." }),
-			unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to link the global ao command." }),
+			inspect: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
+			link: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
+			unlink: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
+			addToPath: async () => ({ ok: false as const, code: "unsupported" as const, message: "The desktop app is required to install the ao command." }),
 		},
 		cliShadow: {
 			inspect: async () => ({ kind: "unknown" as const }),
@@ -458,6 +493,7 @@ export const aoBridge: AoBridge =
 			install: async () => undefined,
 			isPostUpdateRelaunch: async () => false,
 			relaunch: async () => undefined,
+			shellShown: () => undefined,
 			onStatus: () => () => undefined,
 			onTelemetry: () => () => undefined,
 		},

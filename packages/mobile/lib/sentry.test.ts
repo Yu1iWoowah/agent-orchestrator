@@ -1,5 +1,9 @@
+import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SENTRY_DSN } from "./sentry-config";
+
+const digest = vi.hoisted(() => vi.fn());
+vi.mock("expo-crypto", () => ({ CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: digest }));
 
 const sdk = vi.hoisted(() => ({
 	init: vi.fn(),
@@ -28,6 +32,7 @@ beforeEach(() => {
 	vi.resetModules();
 	vi.clearAllMocks();
 	sdk.importGate = null;
+	digest.mockReset().mockImplementation(async (_algorithm, value: string) => createHash("sha256").update(value).digest("hex"));
 	vi.stubEnv("EXPO_PUBLIC_AO_TELEMETRY_DISABLED", undefined);
 	vi.stubEnv("EXPO_PUBLIC_SENTRY_DSN", undefined);
 });
@@ -57,7 +62,7 @@ describe("mobile Sentry consent and payload", () => {
 			{ name: "InboundFilters" },
 		])).toEqual([{ name: "InboundFilters" }]);
 		sentry.captureMobileException(new Error("private uncaught error"), { category: "native_crash", unhandled: true });
-		const event = options.beforeSend({ event_id: "uncaught-1", tags: sdk.captureException.mock.calls[0]?.[1]?.tags });
+		const event = await options.beforeSend({ event_id: "uncaught-1", tags: sdk.captureException.mock.calls[0]?.[1]?.tags });
 		expect(event).toMatchObject({ event_id: "uncaught-1", message: "Mobile error" });
 	});
 
@@ -70,7 +75,7 @@ describe("mobile Sentry consent and payload", () => {
 		expect(sdk.captureException).toHaveBeenCalledTimes(1);
 		const options = sdk.init.mock.calls[0]?.[0];
 		const transport = options.transport({});
-		const safe = options.beforeSend({ type: "error", event_id: "event-1", tags: sdk.captureException.mock.calls[0]?.[1]?.tags });
+		const safe = await options.beforeSend({ type: "error", event_id: "event-1", tags: sdk.captureException.mock.calls[0]?.[1]?.tags });
 		expect(safe?.event_id).toBe("event-1");
 		sentry.setMobileSentryConsent(false);
 		sentry.captureMobileException(new Error("private message"), { category: "render_crash" });
@@ -79,7 +84,7 @@ describe("mobile Sentry consent and payload", () => {
 		await transport.send([{}, [[{ type: "event" }, { event_id: "event-1" }]]]);
 		expect(sdk.send).not.toHaveBeenCalled();
 		sentry.setMobileSentryConsent(false);
-		expect(options.beforeSend({ message: "private message" })).toBeNull();
+		expect(await options.beforeSend({ message: "private message" })).toBeNull();
 	});
 
 	it("retains only the authenticated paired desktop install ID and safe frames", async () => {
@@ -92,7 +97,7 @@ describe("mobile Sentry consent and payload", () => {
 		const id = "ins_12345678-1234-1234-1234-123456789abc";
 		sentry.setMobileSentryPairedInstallId(id);
 		sentry.captureMobileException(new Error("private"), { category: "render_crash" });
-		const clean = sentry.sanitizeMobileSentryEvent({
+		const clean = await sentry.sanitizeMobileSentryEvent({
 			type: undefined,
 			tags: sdk.captureException.mock.calls[0]?.[1]?.tags,
 			release: "private release",
@@ -101,13 +106,13 @@ describe("mobile Sentry consent and payload", () => {
 			request: { url: "https://host/private" },
 			extra: { token: "secret" },
 			user: { id: "raw-account-id", email: "private@example.com" },
-			exception: { values: [{ type: "SecretError", value: "private path", stacktrace: { frames: [
+			exception: { values: [{ type: "SecretError", value: "private ".repeat(40), stacktrace: { frames: [
 				{ function: "safeFunction", filename: "C:\\Users\\private\\repo.ts", lineno: 42 },
 				{ function: "project name", abs_path: "/Users/private/repo.ts" },
 			] } }] },
 		});
 		expect(clean).toMatchObject({ message: "Mobile error", user: { id }, exception: { values: [{
-			type: "MobileError", value: "Mobile error", stacktrace: { frames: [{ function: "mobile_frame", lineno: 42 }, { function: "mobile_frame" }] },
+			type: "Error", value: "Mobile error", stacktrace: { frames: [{ function: "mobile_frame", lineno: 42 }, { function: "mobile_frame" }] },
 		}] } });
 		expect(JSON.stringify(clean)).not.toMatch(/private|secret|raw-account|repo/);
 	});
@@ -140,4 +145,28 @@ describe("mobile Sentry consent and payload", () => {
 		await sentry.initMobileSentry();
 		expect(sdk.init).not.toHaveBeenCalled();
 	});
+});
+
+it.each([
+	["TypeError", undefined, "Cannot read properties of undefined (reading 'id')", "Cannot read properties of undefined (reading '?')"],
+	["Error", undefined, "Cannot read properties of undefined (reading 'id')", "Mobile error"],
+	["TypeError", "READ_FAILED", "Cannot read properties of undefined (reading 'id')", "Mobile error (READ_FAILED)"],
+	["TypeError", undefined, "x".repeat(301), "Mobile error"],
+	["TypeError", undefined, "private ".repeat(26).trim(), "Mobile error"],
+	["TypeError", undefined, "Open /home/alice/config from https://host.test/path for alice@example.test 'prompt' comic-12", "Open <path> from <url> for <email> '?' <id>"],
+	["Error", undefined, "Error invoking remote method 'browser:ensure': TypeError: Cannot read properties of undefined (reading 'x')", "Cannot read properties of undefined (reading '?')"],
+] as const)("limits mobile message display by type, code and size", async (type, code, value, title) => {
+	const sentry = await import("./sentry");
+	sentry.setMobileSentryConsent(true);
+	await sentry.initMobileSentry();
+	sentry.captureMobileException(new Error(value), { category: "render_crash" });
+	const event = await sentry.sanitizeMobileSentryEvent({
+		type: undefined,
+		tags: { ...sdk.captureException.mock.calls.at(-1)?.[1]?.tags, "ao.code": code },
+		exception: { values: [{ type, value }] },
+	});
+	expect(event?.message).toBe(title);
+	expect(event?.fingerprint?.at(-2)).toBe(code ? "code" : "sha256");
+	expect(JSON.stringify(event)).not.toContain(value);
+	if (title === "Mobile error" || code) expect(JSON.stringify(event)).not.toContain("Cannot read properties");
 });

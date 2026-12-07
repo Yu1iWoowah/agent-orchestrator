@@ -50,6 +50,7 @@ var executableHarness = map[string]domain.AgentHarness{
 	"codew":        domain.HarnessCodewhale,
 	"mimo":         domain.HarnessMiMoCode,
 	"memcode":      domain.HarnessMemcode,
+	"mastracode":   domain.HarnessMastraCode,
 	"dsh":          domain.HarnessDeepSeek,
 	"openhands":    domain.HarnessOpenHands,
 	"command-code": domain.HarnessCommandCode,

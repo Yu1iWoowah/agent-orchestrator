@@ -12,10 +12,18 @@ const fixtures = vi.hoisted(() => ({
 	setPreference: vi.fn(),
 	select: vi.fn(),
 	account: null as { email: string; name?: string; avatarUrl?: string } | null,
-	signOut: vi.fn(async () => {}),
+	// The account module's state, as useAccountState reads it. Unset, it follows `account`.
+	accountState: undefined as undefined | { kind: string; account?: { email: string; name?: string; avatarUrl?: string } },
+	derivedState: { from: undefined as unknown, state: undefined as unknown },
+	accountListeners: new Set<() => void>(),
+	signIn: vi.fn(async (_options?: unknown): Promise<unknown> => null),
+	cancelSignIn: vi.fn(async () => {}),
+	syncAccountHosts: vi.fn(async (): Promise<unknown> => undefined),
+	signOut: vi.fn(async (_options?: unknown) => {}),
+	CloudPushRemovalError: undefined as unknown as new (options?: { expired?: boolean }) => Error,
 	clearAccountHosts: vi.fn(async () => {}),
 	reloadConfig: vi.fn(async (): Promise<unknown> => null),
-	hostStates: [] as { hostId: string; connection: "closed" | "connecting" | "open"; loading: boolean }[],
+	hostStates: [] as { hostId: string; reach: { phase: "unknown" | "connecting" | "connected" | "offline"; attempting: boolean }; connection: "closed" | "connecting" | "open"; loading: boolean }[],
 	platform: { OS: "android" },
 	hosts: [] as { id: string; name: string; endpoints: never[]; token: string; platform: string; lastConnected: number }[],
 	theme: new Proxy({}, { get: () => "#000000" }),
@@ -71,14 +79,42 @@ vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-device", () => ({ modelName: "Phone" }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: {} } }));
 vi.mock("expo-updates", () => ({ isEnabled: false, updateId: null, channel: null, runtimeVersion: "1", useUpdates: () => ({}) }));
-vi.mock("./account", () => ({ loadAccount: async () => fixtures.account, signInToAccount: vi.fn(), signOutOfAccount: fixtures.signOut }));
-vi.mock("./accountHosts", () => ({ clearAccountHosts: fixtures.clearAccountHosts, syncAccountHosts: vi.fn() }));
+vi.mock("./account", async () => {
+	const React = await import("react");
+	const snapshot = () => {
+		if (fixtures.accountState) return fixtures.accountState;
+		if (fixtures.derivedState.from !== fixtures.account || !fixtures.derivedState.state) {
+			fixtures.derivedState = { from: fixtures.account, state: fixtures.account ? { kind: "signed-in", account: fixtures.account } : { kind: "signed-out" } };
+		}
+		return fixtures.derivedState.state;
+	};
+	const subscribe = (listener: () => void) => { fixtures.accountListeners.add(listener); return () => { fixtures.accountListeners.delete(listener); }; };
+	return {
+		loadAccount: async () => fixtures.account,
+		signInToAccount: (...args: unknown[]) => fixtures.signIn(...(args as [])),
+		signOutOfAccount: fixtures.signOut,
+		cancelSignIn: () => fixtures.cancelSignIn(),
+		getAccountState: snapshot,
+		useAccountState: () => React.useSyncExternalStore(subscribe, snapshot),
+	};
+});
+vi.mock("./accountHosts", () => ({ clearAccountHosts: fixtures.clearAccountHosts, syncAccountHosts: (...args: unknown[]) => fixtures.syncAccountHosts(...(args as [])) }));
 // Signed out of Orchestrator Cloud: its row stays out of the machine list. Its
 // sign-out is the account's, then forgetting the account's machines.
-vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({
-	status: "signed-out", connections: [], connectionsLoaded: false,
-	signOut: async () => { await fixtures.signOut(); await fixtures.clearAccountHosts(); },
-}) }));
+vi.mock("./cloud/CloudProvider", () => {
+	class CloudPushRemovalError extends Error {
+		readonly expired: boolean;
+		constructor({ expired = false }: { expired?: boolean } = {}) { super("push removal"); this.expired = expired; }
+	}
+	fixtures.CloudPushRemovalError = CloudPushRemovalError;
+	return {
+		CloudPushRemovalError,
+		useCloud: () => ({
+			status: "signed-out", connections: [], connectionsLoaded: false,
+			signOut: async (options?: { keepPush?: boolean }) => { await fixtures.signOut(options); await fixtures.clearAccountHosts(); },
+		}),
+	};
+});
 vi.mock("./config", () => ({ isConfigured: () => false }));
 vi.mock("./hosts", () => ({ activeHost: async () => fixtures.hosts[0], loadHosts: async () => fixtures.hosts }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: fixtures.select, success: vi.fn(), error: vi.fn() } }));
@@ -91,7 +127,7 @@ vi.mock("./push", () => ({
 }));
 vi.mock("./store", () => ({
 	useApp: () => ({
-		config: fixtures.config, configured: false, selectedHostName: "Dev", connection: "closed", activeEndpoints: [],
+		config: fixtures.config, configured: false, selectedHostName: "Dev", reach: { phase: "offline", attempting: false }, connection: "closed", activeEndpoints: [],
 		hostStates: fixtures.hostStates, reloadConfig: fixtures.reloadConfig,
 	}),
 }));
@@ -121,6 +157,11 @@ beforeEach(() => {
 	fixtures.hostStates = [];
 	fixtures.hosts = [DEV];
 	fixtures.account = null;
+	fixtures.accountState = undefined;
+	fixtures.accountListeners.clear();
+	fixtures.signIn.mockReset().mockImplementation(async () => null);
+	fixtures.cancelSignIn.mockClear();
+	fixtures.syncAccountHosts.mockReset().mockImplementation(async () => undefined);
 	fixtures.config = null;
 	fixtures.pushStatus = { supported: true, granted: false, canAskAgain: true, registered: false };
 	fixtures.platform.OS = "android";
@@ -180,7 +221,7 @@ describe("Settings", () => {
 	it("lists the fake machines after the real ones, without a page to open", async () => {
 		vi.stubGlobal("__DEV__", true);
 		fixtures.emulating = true;
-		fixtures.hostStates = [{ hostId: "emulated-1", name: "Gaming PC", connection: "closed", loading: false, appearance: { symbol: "desktop" } } as never];
+		fixtures.hostStates = [{ hostId: "emulated-1", name: "Gaming PC", reach: { phase: "offline" as const, attempting: false }, connection: "closed", loading: false, appearance: { symbol: "desktop" } } as never];
 		const root = await renderSettings();
 		expect(rowsOf(section(root, "Machines")).map((node) => node.props.label)).toEqual(["Dev", "Gaming PC", "Scan new code", "Add a machine"]);
 		// With a fake beside it, the real machine says it is the default.
@@ -221,7 +262,7 @@ describe("Settings", () => {
 
 	it("marks the default only beside another machine, and names it on its repair row", async () => {
 		fixtures.hosts = [DEV, LAB];
-		fixtures.hostStates = [{ hostId: "lab", connection: "open", loading: false }];
+		fixtures.hostStates = [{ hostId: "lab", reach: { phase: "connected" as const, attempting: false }, connection: "open", loading: false }];
 		const root = await renderSettings();
 		expect(row(root, "Dev").props).toMatchObject({ status: "Unreachable · Default", tone: "bad" });
 		expect(row(root, "Lab").props).toMatchObject({ status: "Connected", tone: "good" });

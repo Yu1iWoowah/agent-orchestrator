@@ -197,7 +197,7 @@ func TestReplacementNewWorkerRefreshesContactAfterWorkspacePreparation(t *testin
 	for _, variant := range []string{"tui", "chat", "async chat"} {
 		t.Run(variant, func(t *testing.T) {
 			chat := &recordingLauncher{}
-			m, st, _ := newChatManager(chat)
+			m, st, _ := newChatManager(t, chat)
 			m.dataDir = t.TempDir()
 			agent := &recordingAgent{}
 			m.agents = singleAgent{agent: agent}

@@ -86,7 +86,7 @@ func TestReplacementFencesPublicChatMutationsAndPreservesQueuedReceipt(t *testin
 			case "switch provider":
 				err = h.svc.SwitchProvider(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode})
 			case "switch and send":
-				_, _, err = h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}, msg)
+				_, err = h.svc.SwitchProviderAndSend(ctx, testSession, domain.ProviderSwitchRequest{TargetHarness: domain.HarnessClaudeCode}, msg)
 			case "interrupt":
 				err = h.svc.Interrupt(ctx, testSession)
 			}

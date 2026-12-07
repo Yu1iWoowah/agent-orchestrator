@@ -2,8 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	checkAndDownload,
 	describeUpdateRow,
-	MIN_BACKGROUND_MS,
-	onForeground,
 	type UpdatesApi,
 } from "./updates";
 
@@ -15,21 +13,6 @@ function api(over: Partial<UpdatesApi> = {}): UpdatesApi {
 		...over,
 	};
 }
-
-describe("onForeground", () => {
-	const away = 1_000_000;
-
-	it("does nothing until the app has been away long enough", () => {
-		expect(onForeground(false, null, away)).toBe("none");
-		expect(onForeground(true, null, away)).toBe("none");
-		expect(onForeground(true, away, away + MIN_BACKGROUND_MS - 1)).toBe("none");
-	});
-
-	it("applies a pending update after a long absence, otherwise checks", () => {
-		expect(onForeground(true, away, away + MIN_BACKGROUND_MS)).toBe("reload");
-		expect(onForeground(false, away, away + MIN_BACKGROUND_MS)).toBe("check");
-	});
-});
 
 describe("checkAndDownload", () => {
 	it("does nothing in builds where updates are off", async () => {

@@ -184,7 +184,7 @@ func (c *replacementRuntimeChat) QuiesceReplacementChatSource(_ context.Context,
 func replacementRuntimeManager(t *testing.T) (*Manager, *replacementFenceStore, *replacementRuntimeChat) {
 	t.Helper()
 	chat := &replacementRuntimeChat{recordingLauncher: &recordingLauncher{}}
-	m, store, _ := newChatManager(chat)
+	m, store, _ := newChatManager(t, chat)
 	source := mkLive("mer-1")
 	source.Kind, source.Harness, source.Mode = domain.KindOrchestrator, domain.HarnessClaudeCode, domain.SessionModeChat
 	source.Metadata.ControllerGeneration, source.Metadata.ProviderConversationID, source.Metadata.BrowserCapabilityVerifier = "generation", "native-source", "source-verifier"

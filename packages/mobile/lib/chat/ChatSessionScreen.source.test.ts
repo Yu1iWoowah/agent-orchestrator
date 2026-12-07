@@ -25,7 +25,9 @@ describe("active turn controls", () => {
 
 	it("uses one composer control for queued/running sends and interruption", () => {
 		expect(composerSource).toContain("Boolean(activeTurn(snapshot))");
-		expect(composerSource).toContain("composerPrimaryAction({ active, hasDraft, hasAttachments:");
+		// Stop needs a turn the host can stop; a machine's daemon stops queued turns too.
+		expect(composerSource).toContain("composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments:");
+		expect(screenSource).toContain("onInterrupt={() => void conversation.interrupt().catch(() => {})}");
 		expect(composerSource).toContain("interrupting ? <ActivityIndicator");
 	});
 
@@ -75,8 +77,14 @@ describe("active turn controls", () => {
 		expect(screenSource).toContain('title="Session failed to start" message={failedStart}');
 		// The setup checklist reports a failed start in place, with Retry; the banner covers the rest.
 		expect(screenSource).toContain('startFailure={startupShown ? undefined : failedStart}');
+		// A terminated session the daemon cannot restore keeps the failure, without a Retry or Shell that cannot work.
+		expect(screenSource).toContain("const recoverable = !terminated || restorable;");
+		expect(screenSource).toContain('action={recoverable ? <Button title="Retry"');
+		expect(screenSource).toContain("onRetry: recoverable ? retryStart : undefined");
+		expect(screenSource).toContain('action={!recoverable ? undefined : resuming ? "Retrying…" : "Retry"}');
 		// A starting session shows its checklist while the conversation loads, not a bare spinner.
-		expect(screenSource).toContain("conversation.loading && !conversation.snapshot && startupView && !startupView.failed");
+		expect(screenSource).toContain("const awaitingConversation = (conversation.loading && !conversation.snapshot) || holdArrivingSnapshot;");
+		expect(screenSource).toContain("if (awaitingConversation && startupView && !startupView.failed) {");
 		expect(screenSource).toContain("<SessionStartupStatus startup={startupView} />");
 		// While the checklist reports setup, the yellow "Starting the agent…" banner stands down.
 		expect(screenSource).toContain('!startFailure && !starting && (snapshot.controller.state === "recovering"');
@@ -88,21 +96,12 @@ describe("active turn controls", () => {
 		expect(screenSource).toContain('disabled={switchingToTerminal || Boolean(failedStart)}');
 	});
 
-	it("offers a live PR review shortcut while leaving the chat composer in place", () => {
-		expect(screenSource).toContain("sessionPRReadyForReview(session)");
-		expect(screenSource).toContain("reviewPR={reviewPromptPR}");
-		expect(screenSource).toContain("reviewRouteForPR(session.id, reviewPromptPR, currentHostId)");
-		expect(screenSource).toContain("reviewRouteForSession(session, currentHostId)");
-		expect(screenSource).toContain("reviewSummaries.summaryFor(summaryConfig, session.id, reviewPromptPR.number)");
-		expect(screenSource).toContain("<ChatComposer");
-	});
-
 });
 
 describe("whole-screen states", () => {
 	it("shows loading, and failures as an alert with Retry", () => {
 		expect(screenSource).toContain('<EmptyState busy title="Loading conversation…" />');
-		expect(screenSource).toContain('onPress={() => void resume()} />}');
+		expect(screenSource).toContain('onPress={() => void resume()} /> : undefined}');
 		expect(screenSource).toContain('<View accessibilityRole="alert" style={[styles.center, { paddingTop: headerOverlap }]}>{children}</View>');
 	});
 });
@@ -111,7 +110,7 @@ describe("stopped agents", () => {
 	it("resumes an exited agent once when its session is opened", () => {
 		expect(screenSource).toContain("const autoResumeTried = useRef<string | undefined>(undefined);");
 		expect(screenSource).toContain("shouldAutoResume(session, terminated, Boolean(config))");
-		expect(screenSource).toContain("controllerStoppedBanner(terminated, resumeError ?? snapshot.controller.error)");
+		expect(screenSource).toContain("controllerStoppedBanner(terminated, resumeError ?? snapshot.controller.error, restorable)");
 		expect(screenSource).toContain("void resume(true);");
 	});
 });
@@ -130,10 +129,10 @@ describe("the composer and the keyboard", () => {
 	// the JS thread busy for most of a second, and the keyboard came up over a
 	// composer still at the bottom: the padded root held it back.
 	it("rides the keyboard outside the padded root, by a transform", () => {
-		const root = screenSource.indexOf("</KeyboardAvoidingView>");
+		const root = screenSource.indexOf("</KeyboardGestureArea>");
 		const follower = screenSource.indexOf("<KeyboardFollower lift={chatKeyboard.composerLift} style={styles.floatingComposer} onLayout={measureComposer}>");
 		expect(follower).toBeGreaterThan(root);
-		expect(screenSource.indexOf("<ChatComposer")).toBeGreaterThan(follower);
+		expect(screenSource.indexOf("<StableChatComposer")).toBeGreaterThan(follower);
 	});
 });
 

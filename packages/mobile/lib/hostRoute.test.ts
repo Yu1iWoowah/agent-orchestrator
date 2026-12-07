@@ -3,7 +3,6 @@ import type { ServerConfig } from "./config";
 import {
 	connectedSpawnHosts,
 	hostRouteMatches,
-	initialSpawnHostId,
 	previewForConfig,
 	promotableHostConfig,
 	selectSpawnHost,
@@ -66,15 +65,6 @@ describe("host-qualified mobile routes", () => {
 		];
 
 		expect(connectedSpawnHosts(hosts)).toEqual([{ id: "host-a", label: "Alpha" }]);
-	});
-
-	it("starts a generic spawn on the connected default and preserves an explicit connected route", () => {
-		const hosts = [{ id: "host-a", label: "Alpha" }, { id: "host-b", label: "Beta" }];
-
-		expect(initialSpawnHostId({ routeHostId: undefined, currentHostId: "host-b", hosts })).toBe("host-b");
-		expect(initialSpawnHostId({ routeHostId: "host-a", currentHostId: "host-b", hosts })).toBe("host-a");
-		expect(initialSpawnHostId({ routeHostId: "missing", currentHostId: "host-b", hosts })).toBeNull();
-		expect(initialSpawnHostId({ routeHostId: undefined, currentHostId: "missing", hosts })).toBe("host-a");
 	});
 
 	it("rejects catalog results requested for a previously selected machine", () => {

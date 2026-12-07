@@ -35,7 +35,7 @@ const pending: SessionLookup = { state: "pending" };
 
 type ViewArgs = Parameters<typeof sessionRouteView>[0];
 const view = (over: Partial<ViewArgs> = {}) =>
-	sessionRouteView({ listed: undefined, paired: true, connection: "open", loading: false, lookup: pending, routeHostId: "host-a", currentHostId: "host-a", ...over });
+	sessionRouteView({ listed: undefined, paired: true, unreachable: false, connection: "open", error: null, errorStatus: null, loading: false, lookup: pending, routeHostId: "host-a", currentHostId: "host-a", ...over });
 
 type DueArgs = Parameters<typeof sessionLookupDue>[0];
 const due = (over: Partial<DueArgs> = {}) =>
@@ -49,10 +49,6 @@ describe("sessionRouteView", () => {
 	});
 	it("waits for the saved config before judging anything", () => {
 		expect(view({ paired: null, loading: true, listed: orchestrator(), lookup: failed(404) })).toEqual({ kind: "loading" });
-	});
-	it("shows an offline paired host instead of another-machine or a permanent loader", () => {
-		expect(view({ paired: null, connection: "closed" })).toEqual({ kind: "offline" });
-		expect(view({ paired: null, connection: "closed", currentHostId: "host-b" })).toEqual({ kind: "wrongHost" });
 	});
 
 	// The store keeps the last machine's lists after Settings → forget, so a
@@ -105,14 +101,10 @@ describe("sessionRouteView", () => {
 		expect(view({ connection: "closed", lookup: failed(404) })).toEqual({ kind: "missing" });
 	});
 
-	// The bug this replaces: "Session not found" was the fallback for anything the
-	// cache did not hold, including a request that never reached the daemon.
-	it.each([undefined, 401, 403, 429, 500])("leaves a %s failure to the board while it is disconnected", (status) => {
+	// A rejection is the daemon's answer: the board's poll stops on it too, so
+	// waiting would spin for good.
+	it.each([401, 403, 429])("leaves a %s failure to the board while it is disconnected", (status) => {
 		expect(view({ connection: "closed", lookup: failed(status) })).toEqual({ kind: "offline" });
-	});
-
-	it("reports the board disconnected before anything was asked", () => {
-		expect(view({ connection: "closed" })).toEqual({ kind: "offline" });
 	});
 
 	it("waits while the board is still reaching the machine", () => {

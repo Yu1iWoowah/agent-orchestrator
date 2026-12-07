@@ -97,7 +97,7 @@ type SessionService interface {
 	SpawnOrchestrator(ctx context.Context, projectID domain.ProjectID, clean bool, requestedMode domain.SessionMode, approval domain.PermissionMode, accountID ...string) (domain.Session, error)
 	Get(ctx context.Context, id domain.SessionID) (domain.Session, error)
 	GetRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, error)
-	Restore(ctx context.Context, id domain.SessionID) (sessionsvc.RestoreOutcome, error)
+	RestoreWithSettings(ctx context.Context, id domain.SessionID, picks sessionsvc.RestoreSettings) (sessionsvc.RestoreOutcome, error)
 	ExitAgent(ctx context.Context, id domain.SessionID) (sessionsvc.ExitAgentOutcome, error)
 	StartResumeAgent(ctx context.Context, id domain.SessionID, automatic bool) (domain.Session, error)
 	ResumeAgentStatus(ctx context.Context, id domain.SessionID, poll bool) (sessionsvc.ResumeAgentStatus, error)
@@ -253,6 +253,7 @@ func (c *SessionsController) Register(r chi.Router) {
 		r.Method(method, "/sessions/{sessionId}/agent-browser/*", http.HandlerFunc(c.agentBrowser))
 	}
 	r.Post("/sessions/{sessionId}/attachments", c.stageAttachments)
+	r.Post("/sessions/{sessionId}/attachments/leases", c.updateAttachmentLeases)
 	r.Post("/attachment-uploads", c.uploadAttachment)
 	r.Post("/sessions/{sessionId}/conversation/file-references/resolve", c.resolveFileReference)
 	r.Get("/sessions/{sessionId}/workspace/manifest", c.getWorkspaceManifest)
@@ -404,6 +405,13 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	if in.Kind == "" {
 		in.Kind = domain.KindWorker
 	}
+	// A bot's worker gets its bot from the session that starts it, never
+	// from the caller, so repos without a parent cannot name a bot.
+	if len(in.Repos) > 0 && strings.TrimSpace(string(in.ParentSessionID)) == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "BOT_PARENT_REQUIRED",
+			"repos starts a bot's worker: pass parentSessionId, the bot session that starts it", nil)
+		return
+	}
 	attachments, attachErr := decodeSpawnAttachments(in.Attachments)
 	if attachErr != nil {
 		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", attachErr.code, attachErr.message, nil)
@@ -419,7 +427,7 @@ func (c *SessionsController) spawn(w http.ResponseWriter, r *http.Request) {
 	}
 	// A standalone worker has no project to start in the background.
 	async := in.Async && in.ProjectID != ""
-	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentSettings: in.AgentSettings, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: accountID, ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
+	sess, promptBytes, systemPromptBytes, err := c.Svc.Spawn(r.Context(), ports.SpawnConfig{ProjectID: in.ProjectID, IssueID: in.IssueID, ParentSessionID: in.ParentSessionID, BotRepoNames: in.Repos, TrackerProvider: in.TrackerProvider, Kind: in.Kind, Harness: in.Harness, Branch: in.Branch, BaseBranch: strings.TrimSpace(in.BaseBranch), RequestedMode: in.Mode, Prompt: in.Prompt, RequestedOutput: in.RequestedOutput, DisplayName: displayName, DisplayNameExplicit: in.DisplayNameExplicit && displayName != "", Attachments: attachments, AgentSettings: in.AgentSettings, AgentConfig: ports.AgentConfig{Model: in.Model, Effort: in.Effort, Permissions: in.ApprovalMode}, EffortOverride: strings.TrimSpace(in.Effort) != "", AgentAccountID: accountID, ClientRequestID: in.ClientRequestID, ClientRequestHash: requestHash, Async: async})
 	if err != nil {
 		writeAttachmentWriteError(w, r, err)
 		return
@@ -2197,7 +2205,20 @@ func (c *SessionsController) restore(w http.ResponseWriter, r *http.Request) {
 		apispec.NotImplemented(w, r, "POST", "/api/v1/sessions/{sessionId}/restore")
 		return
 	}
-	out, err := c.Svc.Restore(r.Context(), sessionID(r))
+	var in RestoreSessionRequest
+	if !decodeOptionalJSON(w, r, &in) {
+		return
+	}
+	picks := sessionsvc.RestoreSettings{
+		Model:  strings.TrimSpace(domain.SanitizeControlChars(in.Model)),
+		Effort: strings.TrimSpace(domain.SanitizeControlChars(in.Effort)),
+	}
+	// An oversized pick is refused, not dropped: dropping it would restore on the saved model.
+	if capActivityMeta(picks.Model) != picks.Model || capActivityMeta(picks.Effort) != picks.Effort {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "RESTORE_PICK_TOO_LONG", "model and effort must be at most 256 bytes", nil)
+		return
+	}
+	out, err := c.Svc.RestoreWithSettings(r.Context(), sessionID(r), picks)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return
@@ -2939,7 +2960,11 @@ func orchestratorID(r *http.Request) domain.SessionID {
 
 func parseSessionListFilter(r *http.Request) (sessionsvc.ListFilter, error) {
 	q := r.URL.Query()
-	filter := sessionsvc.ListFilter{ProjectID: domain.ProjectID(q.Get("project"))}
+	filter := sessionsvc.ListFilter{
+		ProjectID:       domain.ProjectID(q.Get("project")),
+		BotID:           domain.BotID(q.Get("botId")),
+		ParentSessionID: domain.SessionID(q.Get("parentSessionId")),
+	}
 	if raw := q.Get("active"); raw != "" {
 		active, err := strconv.ParseBool(raw)
 		if err != nil {
@@ -3622,4 +3647,17 @@ func (c *SessionsController) listKeptArtifacts(w http.ResponseWriter, r *http.Re
 		})
 	}
 	envelope.WriteJSON(w, http.StatusOK, ListKeptArtifactsResponse{Sets: out})
+}
+
+// decodeOptionalJSON accepts an empty body as the zero value.
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, out any) bool {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err == nil && len(bytes.TrimSpace(body)) > 0 {
+		err = decodeJSON(&http.Request{Body: io.NopCloser(bytes.NewReader(body))}, out)
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "INVALID_JSON", "Invalid JSON body", nil)
+		return false
+	}
+	return true
 }

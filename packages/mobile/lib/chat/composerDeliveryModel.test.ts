@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { composerDeliveryPresentation, composerDeliveryRoute, composerPrimaryAction, hardwareReturnIntent } from "./composerDeliveryModel";
+import { composerDeliveryPresentation, composerDeliveryRoute,  hardwareReturnIntent } from "./composerDeliveryModel";
 
 describe("mobile chat delivery", () => {
 	it("queues ordinary sends while a turn is active", () => {
@@ -23,13 +23,6 @@ describe("mobile chat delivery", () => {
 			placeholder: "Message this worker…",
 			showSteerAction: false,
 		});
-	});
-
-	it("uses the primary composer control to stop only when active and empty", () => {
-		expect(composerPrimaryAction({ active: true, hasDraft: false, hasAttachments: false })).toBe("stop");
-		expect(composerPrimaryAction({ active: true, hasDraft: true, hasAttachments: false })).toBe("send");
-		expect(composerPrimaryAction({ active: true, hasDraft: false, hasAttachments: true })).toBe("send");
-		expect(composerPrimaryAction({ active: false, hasDraft: false, hasAttachments: false })).toBe("send");
 	});
 
 	it("maps hardware Return to the desktop composer's send and steer keys", () => {

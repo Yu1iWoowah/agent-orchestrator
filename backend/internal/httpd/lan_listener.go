@@ -66,7 +66,11 @@ func NewLANManager(handler http.Handler, state *authState, defaultPort int, log 
 // account-management routes under /api/v1/agents/accounts,
 // /api/v1/agents/codex/accounts and
 // /api/v1/agents/codex/account-switches (the harmless read-only Codex model
-// routes stay reachable so mobile can pick a model). Some routes
+// routes stay reachable so mobile can pick a model), and the bot folder
+// writes that init a host folder, set its remote or run repo setup with the
+// host's gh login. A harness's custom API endpoint (/api/v1/agents/{agent}/endpoint,
+// which stores a base URL and API key) is blocked in isLANControlBlockedPath
+// because its agent segment sits mid-path. Some routes
 // are gated in the shared router by localControlRequest, which trusts the
 // client-supplied Host header. That header is spoofable by any LAN client. The
 // LAN listener is the one thing a caller cannot spoof: it is the physical socket
@@ -91,6 +95,9 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/agents/accounts",
 	"/api/v1/agents/codex/accounts",
 	"/api/v1/agents/codex/account-switches",
+	"/api/v1/bots/folders/init",
+	"/api/v1/bots/folders/remote",
+	"/api/v1/bots/repos/apply",
 }
 
 // lanControlBlock returns 404 for any request whose path is, or is nested
@@ -128,6 +135,9 @@ func isLANControlBlockedPath(path string) bool {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/v1/sessions/") && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/guardian-observability") {
+		return true
+	}
+	if strings.HasPrefix(path, "/api/v1/agents/") && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/endpoint") {
 		return true
 	}
 

@@ -81,6 +81,8 @@ function setup() {
 		trayController: null, trayLifecycle: { dispose: vi.fn(), openProtectedSides },
 		browserQuitRequested: false, browserCleanupComplete: true,
 		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null,
+		exitFeedbackGate: { intercept: () => false, reset: vi.fn(), bypass: vi.fn() }, mainWindow: null,
+		hideWindowsForQuit: vi.fn(), BaseWindow: { getAllWindows: () => [] },
 	});
 	vm.runInContext(quitHandler, context);
 	return {

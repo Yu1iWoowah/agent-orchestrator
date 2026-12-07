@@ -275,8 +275,8 @@ func TestLineageTurnQueriesAreBoundByConversation(t *testing.T) {
 						if !bounded || strings.Contains(line, "ANY(") || strings.HasPrefix(strings.TrimSpace(line), "SCAN") {
 							t.Errorf("%s does not seek by conversation_id or turn_id: %q\nfull plan:\n%s", table, line, plan)
 						}
-						index := map[string]string{"lineage_message": "idx_conversation_messages_turn", "lineage_activity": "idx_conversation_activities_turn"}[table]
-						if lineageTurnIndex[name] && !strings.Contains(line, index+" (conversation_id=? AND turn_id=? AND sequence<?)") {
+						index := map[string]string{"lineage_message": "idx_conversation_messages_turn_lineage", "lineage_activity": "idx_conversation_activities_turn_lineage"}[table]
+						if lineageTurnIndex[name] && !strings.Contains(line, index+" (turn_id=? AND conversation_id=? AND sequence<?)") {
 							t.Errorf("%s does not seek %s by turn: %q\nfull plan:\n%s", table, index, line, plan)
 						}
 					}

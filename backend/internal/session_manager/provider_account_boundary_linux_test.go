@@ -25,6 +25,15 @@ type providerAccountStore struct {
 	bindings map[providerAccountBinding]string
 }
 
+func (s *providerAccountStore) ListDeviceAgentAccountIdentities(context.Context) (map[string]domain.AgentAccountLabel, error) {
+	return nil, nil
+}
+func (s *providerAccountStore) SetDeviceAgentAccountIdentity(context.Context, string, string, string) error {
+	return nil
+}
+func (s *providerAccountStore) UpdateAgentAccountIdentity(context.Context, string, string, string) error {
+	return nil
+}
 func (s *providerAccountStore) ListAgentAccounts(context.Context) ([]domain.AgentAccount, error) {
 	return s.accounts, nil
 }
@@ -84,6 +93,9 @@ func TestAccountValidationOnlyBlocksItsProvider(t *testing.T) {
 						domain.AgentAccountProviderCodex:  {AgentAccountProviderCLI: &agentaccount.Codex{}},
 					}
 					for _, p := range domain.AgentAccountProviders {
+						if !p.MultiAccount() {
+							continue
+						}
 						home := filepath.Join(root, string(p), "saved")
 						if err := providers[p].Prepare(home); err != nil {
 							t.Fatal(err)

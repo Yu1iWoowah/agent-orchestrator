@@ -71,7 +71,7 @@ func (s *Service) AccountExecutionEnv(ctx context.Context, harness domain.AgentH
 	if err != nil {
 		return nil, err
 	}
-	return s.providers[account.Provider].LaunchEnv(account.Home), nil
+	return s.accountLaunchEnv(s.providers[account.Provider], account)
 }
 
 // AccountIdentity checks only the selected native profile.

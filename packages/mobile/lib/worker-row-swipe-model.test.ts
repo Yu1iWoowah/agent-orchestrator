@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isFullSwipe, WORKER_ACTION_REVEAL_WIDTH } from "./worker-row-swipe-model";
+import { isFullSwipe,   WORKER_ACTION_REVEAL_WIDTH } from "./worker-row-swipe-model";
 
 describe("isFullSwipe", () => {
 	it("never archives a drag that only opens the rail", () => {

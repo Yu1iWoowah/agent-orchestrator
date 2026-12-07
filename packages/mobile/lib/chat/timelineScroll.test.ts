@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { atTail, openingRow, TAIL_SLOP } from "./timelineScroll";
+import { atTail,  openingRow,  TAIL_SLOP } from "./timelineScroll";
 
 const metrics = (offset: number) => ({ contentOffset: { x: 0, y: offset }, contentSize: { width: 390, height: 3000 }, layoutMeasurement: { width: 390, height: 800 } });
 

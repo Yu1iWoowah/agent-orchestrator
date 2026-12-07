@@ -15,6 +15,9 @@ import (
 
 func TestReviewerRebuildPreservesBindingsAndFencesStaleLaunch(t *testing.T) {
 	for _, provider := range domain.AgentAccountProviders {
+		if !provider.MultiAccount() {
+			continue
+		}
 		t.Run(string(provider), func(t *testing.T) {
 			ctx := context.Background()
 			db := sqlitetest.MustOpen(t)

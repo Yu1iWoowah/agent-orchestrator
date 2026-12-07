@@ -222,7 +222,7 @@ describe("CreateProjectAgentSheet", () => {
 		expect(screen.queryByText("Auth unknown")).not.toBeInTheDocument();
 		for (const name of [/Codex/, /Cursor/]) expect(screen.queryByRole(role, { name })).not.toBeInTheDocument();
 		await userEvent.keyboard("{End}{Enter}");
-		await waitFor(() => expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "harness", focusAgentId: "codex" }));
+		await waitFor(() => expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "harness", focusAgentId: "codex", harnessView: "local" }));
 		expect(onChange).not.toHaveBeenCalled();
 		expect(trigger).toHaveTextContent("Codex");
 	});
@@ -250,7 +250,7 @@ describe("CreateProjectAgentSheet", () => {
 		await userEvent.click(screen.getByLabelText("Agent"));
 		expect(screen.getByText("No agents ready")).toBeInTheDocument();
 		await userEvent.click(screen.getByRole("option", { name: "Manage agents…" }));
-		await waitFor(() => expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "harness" }));
+		await waitFor(() => expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "harness", harnessView: "local" }));
 		expect(onChange).not.toHaveBeenCalled();
 	});
 
@@ -260,7 +260,7 @@ describe("CreateProjectAgentSheet", () => {
 			agents={[agentReadiness("codex", "Codex", { authentication: "unauthorized" })]} />);
 		await userEvent.click(screen.getByLabelText("Agent"));
 		await userEvent.click(screen.getByRole("option", { name: "Manage agents…" }));
-		await waitFor(() => expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "harness", focusAgentId: "codex", hostId: "box-a" }));
+		await waitFor(() => expect(useUiStore.getState().settingsModal).toEqual({ scope: "global", section: "harness", focusAgentId: "codex", hostId: "box-a", harnessView: "local" }));
 	});
 
 	it("keeps fallback agents usable until a readiness snapshot arrives", async () => {
@@ -300,6 +300,7 @@ describe("CreateProjectAgentSheet", () => {
 			scope: "global",
 			section: "harness",
 			focusAgentId: "codex",
+			harnessView: "local",
 		});
 
 		act(() => useUiStore.getState().closeSettings());

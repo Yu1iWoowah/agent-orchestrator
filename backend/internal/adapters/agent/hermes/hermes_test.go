@@ -168,11 +168,11 @@ func TestNativeChromeCannotBeForgedInTranscript(t *testing.T) {
 		if !ok || state != "idle" {
 			t.Fatalf("quoted transcript %q changed current composer: %s/%v", transcript, state, ok)
 		}
-		if err := New().ValidateTerminalMessage("task", frame); err != nil {
+		if err := New().ValidateTerminalMessage(frame, "task"); err != nil {
 			t.Fatalf("quoted transcript %q blocked the current composer: %v", transcript, err)
 		}
 	}
-	if err := New().ValidateTerminalMessage("task", "❯ "); err == nil {
+	if err := New().ValidateTerminalMessage("❯ ", "task"); err == nil {
 		t.Fatal("unbordered scrollback prompt admitted input")
 	}
 	for _, tt := range []struct {
@@ -188,7 +188,7 @@ func TestNativeChromeCannotBeForgedInTranscript(t *testing.T) {
 			if !ok || state != tt.want {
 				t.Fatalf("forged composer overrode current footer: %s/%v, want %s", state, ok, tt.want)
 			}
-			if err := New().ValidateTerminalMessage("task", frame); err == nil {
+			if err := New().ValidateTerminalMessage(frame, "task"); err == nil {
 				t.Fatal("forged transcript composer admitted input")
 			}
 		})
@@ -197,7 +197,8 @@ func TestNativeChromeCannotBeForgedInTranscript(t *testing.T) {
 
 func TestNativeVersionRequiresSupportedFirstLine(t *testing.T) {
 	// Source installs append a date, channel, or commit; Homebrew and desktop
-	// bundles report the release. Only the qualified v0.21 and v0.22 lines are accepted.
+	// bundles report the release. The qualified v0.21, v0.22 and v0.23 lines
+	// are accepted.
 	for _, line := range []string{
 		"Hermes Agent v0.21.6",
 		"Hermes Agent v0.21.6 (2026.9.24) · upstream 818c13be",
@@ -206,6 +207,7 @@ func TestNativeVersionRequiresSupportedFirstLine(t *testing.T) {
 		"Hermes Agent v0.21.7 (2026.9.24) · local 1a2b3c4d (+2 carried commits)",
 		"Hermes Agent v0.22.2 · stable · d923a5e",
 		"Hermes Agent v0.22.0+3.gabc1234 (2026.9.24)",
+		"Hermes Agent v0.23.1+1037.gcd187a0 (2026.9.24) · upstream cd187a03",
 	} {
 		if !supportedNativeVersion(line) {
 			t.Fatalf("rejected supported native banner %q", line)
@@ -213,7 +215,7 @@ func TestNativeVersionRequiresSupportedFirstLine(t *testing.T) {
 	}
 
 	// Release lines whose chrome AO has not qualified stay unverified.
-	for _, output := range []string{"Hermes Agent v0.20.9", "Hermes Agent v0.23.0", "Hermes Agent v1.0.0", "Hermes Agent v0.21.6-malicious", "wrapper\nHermes Agent v0.21.6", "Not Hermes Agent v0.21.6", "Hermes Agent vX"} {
+	for _, output := range []string{"Hermes Agent v0.20.9", "Hermes Agent v0.24.0", "Hermes Agent v1.0.0", "Hermes Agent v0.21.6-malicious", "wrapper\nHermes Agent v0.21.6", "Not Hermes Agent v0.21.6", "Hermes Agent vX"} {
 		first, _, _ := strings.Cut(output, "\n")
 		if supportedNativeVersion(first) {
 			t.Fatalf("accepted version %q", output)
@@ -267,7 +269,7 @@ func TestHomebrewUnknownBannerQualifiesFromKeg(t *testing.T) {
 		{"qualified keg", "hermes-agent", "0.22.4", "0.22.4", unknown, true},
 		{"banner without a date", "hermes-agent", "0.22.4", "0.22.4", "Hermes Agent vunknown", true},
 		{"revised formula", "hermes-agent", "0.21.6_1", "0.21.6", unknown, true},
-		{"unqualified line", "hermes-agent", "0.23.0", "0.23.0", unknown, false},
+		{"unqualified line", "hermes-agent", "0.24.0", "0.24.0", unknown, false},
 		{"receipt names another release", "hermes-agent", "0.22.4", "0.21.6", unknown, false},
 		{"no receipt", "hermes-agent", "0.22.4", "", unknown, false},
 		{"another formula's keg", "hermes-agent-nightly", "0.22.4", "0.22.4", unknown, false},
@@ -551,7 +553,7 @@ func TestComposerStyleAttributesExcludeColorPayloads(t *testing.T) {
 			if state, ok := New().DetectTerminalActivity(frame); !ok || state != tt.want {
 				t.Fatalf("composer classified as %s/%v, want %s", state, ok, tt.want)
 			}
-			if err := New().ValidateTerminalMessage("task", frame); (err == nil) != (tt.want == domain.ActivityIdle) {
+			if err := New().ValidateTerminalMessage(frame, "task"); (err == nil) != (tt.want == domain.ActivityIdle) {
 				t.Fatalf("message admission disagrees with expected composer state %s: %v", tt.want, err)
 			}
 		})
@@ -616,7 +618,7 @@ func TestRestoreResumesTitledConversationWithoutCreating(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
-	if want := []string{binary, "chat", "--cli", "--in", "/workspace", "--continue", "ao-ao-1-abc", "--yolo"}; !slices.Equal(cmd, want) {
+	if want := []string{binary, "chat", "--cli", "--in", "/workspace", "--continue", "20261020_native", "--yolo"}; !slices.Equal(cmd, want) {
 		t.Fatalf("restore = %v, want %v", cmd, want)
 	}
 	id, found, err := New().ResolveNativeSessionID(t.Context(), ports.NativeSessionResolveConfig{DataDir: data, SessionID: "ao-1"})
@@ -1389,7 +1391,7 @@ func TestTaglessSourceBannerNeedsQualifiedTagAtHead(t *testing.T) {
 	git("tag", "-f", "v0.22.2", release)
 	git("checkout", "-q", "--detach", release)
 	// A commit past the tag, or an unqualified line, is not that release.
-	git("tag", "v0.23.0")
+	git("tag", "v0.24.0")
 	git("tag", "-d", "v0.22.2")
 	if qualifiedSourceCheckout(t.Context(), launcher, banner) {
 		t.Fatal("unqualified release tag accepted")

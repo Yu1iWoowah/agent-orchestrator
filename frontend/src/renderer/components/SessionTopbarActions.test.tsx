@@ -69,6 +69,8 @@ vi.mock("../lib/api-client", () => ({
 	getApiBaseUrl: () => "http://127.0.0.1:3001",
 	subscribeApiBaseUrl: () => () => undefined,
 	hasTrustedApiBaseUrl: () => false,
+	apiErrorCode: (error: unknown) =>
+		typeof error === "object" && error !== null && "code" in error ? String((error as { code: unknown }).code) : undefined,
 	apiErrorMessage: (error: unknown, fallback = "Request failed") => {
 		if (error instanceof Error) return error.message;
 		if (typeof error === "object" && error !== null && "message" in error) {
@@ -271,8 +273,9 @@ describe("optimistic orchestrator topbar", () => {
 		expect(screen.getByRole("button", { name: "New task" })).toBeDisabled();
 		expect(screen.getByRole("button", { name: "Board" })).toBeDisabled();
 		expect(screen.queryByRole("button", { name: "Notifications" })).not.toBeInTheDocument();
-		// The editor and cue controls hold their place so nothing slides in when the session lands.
-		expect(screen.getByRole("button", { name: "Choose editor", hidden: true })).toBeDisabled();
+		// The cue control holds its place so nothing slides in when the session lands;
+		// open-in-editor lives in session menus, not the topbar.
+		expect(screen.queryByRole("button", { name: "Choose editor", hidden: true })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Run a cue" })).toBeDisabled();
 	});
 
@@ -648,28 +651,6 @@ describe("SessionTopbarActions panel controls", () => {
 	});
 });
 
-describe("SessionTopbarActions open-in-editor control", () => {
-	it("shows the open-in-editor control for a local session", async () => {
-		renderTopbarSessions([worker], "sess-1");
-
-		expect(await screen.findByRole("button", { name: "Open in Cursor" })).toBeInTheDocument();
-	});
-
-	it("hides the open-in-editor control for a cloud session instead of asking the local daemon for it", async () => {
-		// Cloud sessions have no local workspace: the local daemon has never
-		// heard of them, so this control's own "workspace" query would 404 with
-		// "Unknown session" and surface that raw local-daemon error in the
-		// topbar (see issue #4570). Hiding the control for kind === CLOUD_PROJECT_KIND
-		// avoids the query entirely.
-		renderTopbarSessions([worker], "sess-1", undefined, CLOUD_PROJECT_KIND);
-
-		await waitFor(() => {
-			expect(screen.queryByRole("button", { name: "Open in Cursor" })).not.toBeInTheDocument();
-			expect(screen.queryByRole("button", { name: "Choose editor" })).not.toBeInTheDocument();
-		});
-	});
-});
-
 describe("SessionArchiveShortcut", () => {
 	it("opens the same confirmation from the archive shortcut, and archives only after Confirm", async () => {
 		renderKill();
@@ -678,7 +659,7 @@ describe("SessionArchiveShortcut", () => {
 
 		const dialog = await screen.findByRole("dialog", { name: "Are you sure you want to archive this session?" });
 		expect(postMock).not.toHaveBeenCalled();
-		await userEvent.click(within(dialog).getByRole("button", { name: "No" }));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 		expect(postMock).not.toHaveBeenCalled();
 
 		act(() => appShortcutBus.emit({ id: "archive-session" }));
@@ -695,7 +676,7 @@ describe("SessionArchiveShortcut", () => {
 		const confirmation = screen.getByRole("dialog", { name: "Are you sure you want to archive this session?" });
 		expect(confirmation).toHaveClass("left-[50%]", "top-[50%]", "bg-overlay", "p-0");
 		expect(confirmation).toHaveTextContent("You can always restore it from the Archive section later.");
-		expect(within(confirmation).getByRole("button", { name: "No" })).toBeInTheDocument();
+		expect(within(confirmation).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
 		expect(within(confirmation).getByRole("button", { name: "Confirm, archive session" })).toHaveTextContent("Confirm");
 
 		await clickKillDialogConfirm();
@@ -726,9 +707,9 @@ describe("SessionArchiveShortcut", () => {
 			renderKill(withArtifacts(["report.md", "notes.md"]));
 
 			const dialog = await openDialog();
-			const box = within(dialog).getByRole("checkbox", { name: "Delete 2 artifacts" });
+			const box = within(dialog).getByRole("checkbox", { name: "Also delete 2 artifacts" });
 			expect(box).not.toBeChecked();
-			expect(dialog).toHaveTextContent("Delete 2 artifactsThis can't be undone, and a restored session starts without them.");
+			expect(dialog).toHaveTextContent("Also delete 2 artifactsCan't be undone.");
 			expect(dialog).not.toHaveTextContent("report.md");
 
 			await clickKillDialogConfirm();
@@ -741,8 +722,8 @@ describe("SessionArchiveShortcut", () => {
 			renderKill(withArtifacts(["report.md"]));
 
 			const dialog = await openDialog();
-			expect(dialog).toHaveTextContent("This can't be undone, and a restored session starts without it.");
-			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));
+			expect(dialog).toHaveTextContent("Can't be undone.");
+			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" }));
 			expect(within(dialog).getByRole("button", { name: "Confirm, archive session" })).toHaveClass("[--button-color:var(--color-danger-strong)]");
 			await clickKillDialogConfirm();
 
@@ -758,11 +739,11 @@ describe("SessionArchiveShortcut", () => {
 			renderKill(withArtifacts(["report.md"]));
 
 			let dialog = await openDialog();
-			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));
-			await userEvent.click(within(dialog).getByRole("button", { name: "No" }));
+			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" }));
+			await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
 
 			dialog = await openDialog();
-			expect(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" })).not.toBeChecked();
+			expect(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" })).not.toBeChecked();
 			expect(postMock).not.toHaveBeenCalled();
 		});
 
@@ -773,7 +754,7 @@ describe("SessionArchiveShortcut", () => {
 			renderKill(withArtifacts(["report.md"]));
 
 			const dialog = await openDialog();
-			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));
+			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" }));
 			await clickKillDialogConfirm();
 
 			await waitFor(() =>
@@ -793,7 +774,7 @@ describe("SessionArchiveShortcut", () => {
 			const { queryClient } = renderKill(withArtifacts(["report.md"]));
 
 			const dialog = await openDialog();
-			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Delete 1 artifact" }));
+			await userEvent.click(within(dialog).getByRole("checkbox", { name: "Also delete 1 artifact" }));
 			await clickKillDialogConfirm();
 
 			await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
@@ -808,7 +789,7 @@ describe("SessionArchiveShortcut", () => {
 		renderKill();
 
 		openArchiveConfirm();
-		await userEvent.click(screen.getByRole("button", { name: "No" }));
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
 		expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 		expect(postMock).not.toHaveBeenCalled();
@@ -919,7 +900,7 @@ describe("SessionArchiveShortcut", () => {
 		view.rerenderTopbar();
 		openArchiveConfirm();
 		expect(screen.getByRole("dialog", { name: "Are you sure you want to archive this session?" })).toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "No" }));
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
 		paramsMock.sessionId = "sess-1";
 		view.rerenderTopbar();

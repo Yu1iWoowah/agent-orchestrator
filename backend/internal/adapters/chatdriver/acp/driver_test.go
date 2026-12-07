@@ -4874,7 +4874,7 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeSpawn(agent))
 
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir())
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4906,7 +4906,7 @@ func TestDiscoverConfigOptionsReadsLegacyModels(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
 
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir())
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5447,31 +5447,6 @@ func compactionStatusPrompt(agent *fakeAgent, statuses ...map[string]any) func(c
 	}
 }
 
-type compactionTurnResult struct {
-	turn      ports.ChatEvent
-	compacted bool
-	// timelineError is the turn's error row, the only timeline item a failed
-	// compaction has. Without one the timeline leaves the turn out.
-	timelineError error
-}
-
-func awaitCompactionTurn(t *testing.T, opened ports.ChatConversation) compactionTurnResult {
-	t.Helper()
-	var result compactionTurnResult
-	for {
-		ev := nextEvent(t, opened.Events())
-		switch ev.Kind {
-		case ports.ChatEventCompacted:
-			result.compacted = true
-		case ports.ChatEventError:
-			result.timelineError = ev.Err
-		case ports.ChatEventTurnCompleted:
-			result.turn = ev
-			return result
-		}
-	}
-}
-
 func TestACPCompactionReportedFailedFailsTheTurn(t *testing.T) {
 	started := map[string]any{"status": "started", "reason": "manual"}
 	for name, test := range map[string]struct {
@@ -5512,8 +5487,12 @@ func TestACPCompactionReportedFailedFailsTheTurn(t *testing.T) {
 			if result.turn.Err == nil || result.turn.Err.Error() != test.want {
 				t.Fatalf("turn error = %v, want %q", result.turn.Err, test.want)
 			}
-			if result.timelineError == nil || result.timelineError.Error() != test.want {
-				t.Fatalf("timeline error = %v, want %q", result.timelineError, test.want)
+			if !result.running || result.failure != test.want || len(result.rows) != 1 {
+				t.Fatalf("compaction row = running %v, failure %q, %d rows; want one row that ran and failed with %q",
+					result.running, result.failure, len(result.rows), test.want)
+			}
+			if result.timelineError != nil {
+				t.Fatalf("timeline error = %v, want the failure on the compaction row only", result.timelineError)
 			}
 		})
 	}
@@ -5575,8 +5554,12 @@ func TestACPAutomaticCompactionFailureLeavesANormalTurnCompleted(t *testing.T) {
 	if err := opened.(ports.ChatDeferredTurnStarter).StartDeferredTurn(ref.ProviderTurnID); err != nil {
 		t.Fatalf("StartDeferredTurn: %v", err)
 	}
-	if result := awaitCompactionTurn(t, opened); result.turn.TurnState != domain.TurnStateCompleted || result.compacted {
+	result := awaitCompactionTurn(t, opened)
+	if result.turn.TurnState != domain.TurnStateCompleted || result.compacted {
 		t.Fatalf("turn = %+v, want completed and not compacted", result)
+	}
+	if result.failure != "Compaction failed" || len(result.rows) != 1 {
+		t.Fatalf("compaction rows = %v, failure %q; want one failed row", result.rows, result.failure)
 	}
 }
 
@@ -5773,8 +5756,9 @@ func TestACPCompactionCancelledDoesNotSettle(t *testing.T) {
 
 	for {
 		ev := nextEvent(t, opened.Events())
-		if ev.Kind == ports.ChatEventCompacted {
-			t.Fatal("ChatEventCompacted emitted on cancelled prompt")
+		if ev.Kind == ports.ChatEventCompacted && ev.ActivityStatus != domain.ActivityStatusRunning {
+			// The running row settles with the interrupted turn.
+			t.Fatalf("compaction settled as %q on a cancelled prompt", ev.ActivityStatus)
 		}
 		if ev.Kind == ports.ChatEventTurnCompleted {
 			if ev.TurnState != domain.TurnStateInterrupted {
@@ -6316,7 +6300,7 @@ func TestLegacyModelDiscoveryStaysHermesOnly(t *testing.T) {
 				},
 			}, slog.New(slog.DiscardHandler))
 			driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir())
+			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -6408,5 +6392,47 @@ func TestModelAliasAdmissionUsesTheBindingHarness(t *testing.T) {
 				t.Fatalf("Hermes selected %q, want auto:model", agent.model)
 			}
 		})
+	}
+}
+
+type compactionTurnResult struct {
+	turn ports.ChatEvent
+	// running is whether the compaction's row was reported under way first.
+	running bool
+	// compacted is whether the row settled as a finished compaction.
+	compacted bool
+	// failure is the reason a failed compaction's row carries.
+	failure string
+	// rows are the compaction rows reported, by provider item id.
+	rows map[string]bool
+	// timelineError is a separate error row, which a compaction only needs for
+	// an account problem.
+	timelineError error
+	last          ports.ChatEvent
+}
+
+func awaitCompactionTurn(t *testing.T, opened ports.ChatConversation) compactionTurnResult {
+	t.Helper()
+	result := compactionTurnResult{rows: map[string]bool{}}
+	for {
+		ev := nextEvent(t, opened.Events())
+		switch ev.Kind {
+		case ports.ChatEventCompacted:
+			result.rows[ev.ProviderItemID] = true
+			result.last = ev
+			switch ev.ActivityStatus {
+			case domain.ActivityStatusRunning:
+				result.running = true
+			case domain.ActivityStatusFailed:
+				result.failure = ev.Summary
+			default:
+				result.compacted = true
+			}
+		case ports.ChatEventError:
+			result.timelineError = ev.Err
+		case ports.ChatEventTurnCompleted:
+			result.turn = ev
+			return result
+		}
 	}
 }

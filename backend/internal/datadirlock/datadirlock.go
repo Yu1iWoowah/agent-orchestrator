@@ -53,13 +53,20 @@ type Lock struct {
 // (wait <= 0 tries once), then returns an error wrapping ErrLocked that names
 // the holder's PID when it can be read.
 func Acquire(ctx context.Context, dataDir string, wait time.Duration) (*Lock, error) {
+	return AcquireNamed(ctx, dataDir, lockFileName, wait)
+}
+
+// AcquireNamed is Acquire for another lock file in dataDir, for a short
+// operation that must not run twice at once without excluding the daemon
+// (which holds daemon.lock for as long as it runs).
+func AcquireNamed(ctx context.Context, dataDir, name string, wait time.Duration) (*Lock, error) {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil, fmt.Errorf("data dir lock: data dir is required")
 	}
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
 		return nil, fmt.Errorf("data dir lock: create %s: %w", dataDir, err)
 	}
-	return AcquireFile(ctx, filepath.Join(dataDir, lockFileName), wait)
+	return AcquireFile(ctx, filepath.Join(dataDir, name), wait)
 }
 
 // AcquireFile takes an exclusive advisory lock on path in an existing directory.

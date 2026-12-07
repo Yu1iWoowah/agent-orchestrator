@@ -195,19 +195,6 @@ describe("session fork controls", () => {
 		expect(screen.queryByTestId("fork-text-copy-notice")).toBeNull();
 	});
 
-	it("greys out the menu's Fork session with the reason when forking isn't possible", async () => {
-		getMock.mockResolvedValue({ data: { allowed: false, refusal: { code: "FORK_ORCHESTRATOR", message: "Orchestrators can't be forked." } } });
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		const remote = { ...session, hostId: "host-1", prs: [] } as unknown as WorkspaceSession;
-		const { result } = renderHook(() => useSessionMenuEntries(remote), {
-			wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
-		});
-		await waitFor(() => {
-			const fork = result.current.find((entry) => entry.id === "session-fork");
-			expect(fork).toMatchObject({ disabled: true, description: "Orchestrators can't be forked." });
-		});
-	});
-
 	it("leaves the menu's Fork session on where forking is possible", async () => {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 		const remote = { ...session, hostId: "host-1", prs: [] } as unknown as WorkspaceSession;

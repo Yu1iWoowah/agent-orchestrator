@@ -5,6 +5,7 @@ const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }),
 	dismiss: vi.fn(),
 	platform: "ios",
+	fontScale: 1,
 	listeners: new Map<string, (event: { data: { closing: boolean } }) => void>(),
 	pasteLayout: () => {},
 	useImagePaste: vi.fn(),
@@ -14,6 +15,7 @@ vi.mock("react-native", () => ({
 	Platform: { get OS() { return fixtures.platform; } },
 	ActivityIndicator: "ActivityIndicator", Keyboard: { dismiss: fixtures.dismiss }, Pressable: "Pressable", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
+	useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: fixtures.fontScale }),
 }));
 vi.mock("react-native-reanimated", () => ({
 	default: { View: "AnimatedView" },
@@ -35,8 +37,9 @@ vi.mock("./chat/ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmen
 vi.mock("./voice/DictationField", () => ({ DictationField: "DictationField" }));
 vi.mock("./chat/useImagePaste", () => ({ useImagePaste: fixtures.useImagePaste }));
 vi.mock("./chat/composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
+vi.mock("./chat/ComposerSuggestionPanel", () => ({ ComposerSuggestionPanel: "ComposerSuggestionPanel" }));
 
-import { SpawnComposer, type SpawnComposerProps } from "./spawn-composer";
+import { SpawnComposer,  type SpawnComposerProps } from "./spawn-composer";
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -54,6 +57,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+	fixtures.fontScale = 1;
 	if (renderer) await act(async () => renderer?.unmount());
 	renderer = undefined;
 	vi.restoreAllMocks();
@@ -98,7 +102,6 @@ describe("SpawnComposer", () => {
 		expect(props.onChoosePhoto).toHaveBeenCalledOnce();
 	});
 
-	// Pasting an image is a way to attach, as in a conversation's composer.
 	it("takes pasted images into the field, and stops while they can't be attached", async () => {
 		const onPasteImages = vi.fn();
 		const root = await render(baseProps({ onPasteImages }));

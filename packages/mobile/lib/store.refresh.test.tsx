@@ -8,6 +8,7 @@ const state = vi.hoisted(() => ({
 	resolve: vi.fn(), sessions: vi.fn(), notifications: vi.fn(), selected: "a",
 	endpoints: [] as unknown[],
 	paired: [] as unknown[], others: {} as Record<string, unknown>,
+	stillAnswers: vi.fn(async (): Promise<boolean> => false),
 }));
 vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({ org: null, projects: [], sessions: [], connections: [], chatHarnesses: [], client: {}, upsertSession: () => {}, refreshSessions: async () => {}, refresh: async () => {} }) }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => {} } }));
@@ -22,7 +23,7 @@ vi.mock("expo-network", () => ({
 vi.mock("./api", () => ({ ApiError: class extends Error {}, getSessions: state.sessions, getNotifications: state.notifications }));
 vi.mock("./resolveConfig", () => ({ resolveActiveConfig: state.resolve, runtimeResolveDeps: () => ({}) }));
 vi.mock("./race", () => ({ IncompatibleHostVersionError: class extends Error {} }));
-vi.mock("./connectRuntime", () => ({ rejectedEndpointNeedsRace: () => false }));
+vi.mock("./connectRuntime", () => ({ endpointStillAnswers: () => state.stillAnswers(), rejectedEndpointNeedsRace: () => false }));
 vi.mock("./hosts", () => ({
 	activeHost: async () => ({ id: state.selected, name: state.selected, endpoints: state.endpoints, token: "secret" }),
 	loadHosts: async () => state.paired, sameHostConnections: (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b),
@@ -62,6 +63,7 @@ beforeEach(() => {
 	state.resolve.mockImplementation(async () => ({ hostId: state.selected, host: `${state.selected}.test`, httpPort: "3011", muxPort: "3011", password: "secret" }));
 	state.sessions.mockResolvedValue(board("Fresh"));
 	state.notifications.mockResolvedValue({ notifications: [], unreadCount: 0 });
+	state.stillAnswers.mockImplementation(async () => false);
 });
 afterEach(async () => {
 	await act(async () => { renderer?.unmount(); }); renderer = undefined;
@@ -99,7 +101,9 @@ it("cancels the load on backgrounding and ignores its late response", async () =
 	await act(async () => { state.onState!("background"); });
 	expect(signal?.aborted).toBe(true);
 	await act(async () => { slow.resolve(board("Stale")); });
-	expect(current.connection).toBe("closed");
+	// The late answer opened nothing: the route is dropped until it is checked again.
+	expect(current.connection).not.toBe("open");
+	expect(current.config).toBeNull();
 	expect(state.notifications).not.toHaveBeenCalled();
 });
 

@@ -7,6 +7,8 @@ const fixtures = vi.hoisted(() => {
 		mac: { host: "mac.local", httpPort: "3011", muxPort: "3012", secure: false, password: "secret", hostId: "mac" },
 	};
 	return {
+		os: "ios" as "ios" | "android",
+		navigation: { setOptions: vi.fn() },
 		configs,
 		offline: new Set<string>(),
 		clearNotification: vi.fn(async () => {}),
@@ -37,13 +39,14 @@ const fixtures = vi.hoisted(() => {
 	};
 });
 
+vi.mock("./useHeaderOverlap", () => ({ useGlassBarInset: () => 0, useHeaderOverlap: () => 0 }));
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
 		ActivityIndicator: host("ActivityIndicator"),
 		Alert: { alert: fixtures.alert },
-		Platform: { OS: "ios" },
+		Platform: { get OS() { return fixtures.os; } },
 		Pressable: host("Pressable"),
 		RefreshControl: host("RefreshControl"),
 		ScrollView: host("ScrollView"),
@@ -80,6 +83,7 @@ vi.mock("expo-router", async () => {
 	return {
 		Stack: { Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }) },
 		useRouter: () => fixtures.router,
+		useNavigation: () => fixtures.navigation,
 		// Runs the effect while focused and its cleanup on blur, like react-navigation.
 		useFocusEffect: (effect: () => (() => void) | void) => {
 			const focused = React.useSyncExternalStore(fixtures.focus.subscribe, () => fixtures.focus.value);

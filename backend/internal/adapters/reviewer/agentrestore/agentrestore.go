@@ -16,6 +16,8 @@ type Options struct {
 	Permissions     ports.PermissionMode
 	AllowedTools    []string
 	DisallowedTools []string
+	// Env, when set, is passed to the restore as the launch environment.
+	Env map[string]string
 }
 
 // Command asks the wrapped agent adapter to resume the reviewer's native
@@ -23,6 +25,10 @@ type Options struct {
 // still get the call when no hook-captured id is present.
 func Command(ctx context.Context, agent ports.Agent, inv ports.ReviewInvocation, opts Options) (ports.ReviewCommandSpec, bool, error) {
 	agentSessionID := strings.TrimSpace(inv.AgentSessionID)
+	env := inv.Env
+	if opts.Env != nil {
+		env = opts.Env
+	}
 	prompt := ""
 	if strings.TrimSpace(inv.RunID) != "" {
 		// A dead reviewer relaunched for an active run must receive that run's
@@ -35,7 +41,7 @@ func Command(ctx context.Context, agent ports.Agent, inv ports.ReviewInvocation,
 		metadata[ports.MetadataKeyAgentSessionID] = agentSessionID
 	}
 	argv, ok, err := agent.GetRestoreCommand(ctx, ports.RestoreConfig{
-		Env:    inv.Env,
+		Env:    env,
 		Config: inv.Config,
 		Session: ports.SessionRef{
 			ID:            inv.ReviewerID,

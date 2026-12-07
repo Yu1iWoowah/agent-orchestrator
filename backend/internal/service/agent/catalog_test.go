@@ -912,7 +912,7 @@ func TestFindInstalledBinary_ResolvesWithoutRefreshingInventory(t *testing.T) {
 	})
 
 	got, ok := svc.FindInstalledBinary(context.Background())
-	if !ok {
+	if ok != PresenceFound {
 		t.Fatal("FindInstalledBinary() found no binary, want Codex")
 	}
 	if got.ID != "codex" || got.Label != "Codex" {
@@ -946,7 +946,7 @@ func TestFindInstalledBinaryUsesPresenceResolverWithoutAuthOrNormalResolution(t 
 	})
 
 	got, ok := svc.FindInstalledBinary(context.Background())
-	if !ok || got.ID != "muse" {
+	if ok != PresenceFound || got.ID != "muse" {
 		t.Fatalf("FindInstalledBinary() = (%#v, %v), want Muse", got, ok)
 	}
 	if got := presenceCalls.Load(); got != 1 {
@@ -973,7 +973,7 @@ func TestFindInstalledBinaryKeepsNameOnlyGooseMatchUnknown(t *testing.T) {
 		},
 	}})
 
-	if _, ok := svc.FindInstalledBinary(context.Background()); ok {
+	if _, ok := svc.FindInstalledBinary(context.Background()); ok == PresenceFound {
 		t.Fatal("FindInstalledBinary() treated an unverified name match as installed")
 	}
 	if got := presenceCalls.Load(); got != 1 {
@@ -1020,7 +1020,7 @@ func TestPresslyGooseDoesNotSatisfyStartupOrFreshInventory(t *testing.T) {
 		Manifest: adapters.Manifest{ID: "goose", Name: "Goose"},
 		Agent:    pressly,
 	}})
-	if _, ok := svc.FindInstalledBinary(context.Background()); ok {
+	if _, ok := svc.FindInstalledBinary(context.Background()); ok == PresenceFound {
 		t.Fatal("Pressly-only PATH match satisfied the process-free startup check")
 	}
 	if got := presenceCalls.Load(); got != 1 {
