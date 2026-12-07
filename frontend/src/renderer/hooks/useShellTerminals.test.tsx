@@ -32,7 +32,10 @@ vi.mock("../lib/host-clients", () => ({
 	},
 }));
 
-vi.mock("../lib/platform", () => ({ isWindowsPlatform: isWindowsMock }));
+vi.mock("../lib/platform", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../lib/platform")>()),
+	isWindowsPlatform: isWindowsMock,
+}));
 vi.mock("./useCloudCp", () => ({
 	useCloudCp: () => ({ client: { resumeSession: cloudResumeMock } }),
 }));
@@ -54,6 +57,9 @@ import {
 	useShellTerminals,
 } from "./useShellTerminals";
 import { takeCloudShellInput } from "../lib/cloud-shell-input";
+import { resetOptimisticRenamesForTest } from "./optimistic-renames";
+import { useUiStore } from "../stores/ui-store";
+import { useShellAgentStore } from "../stores/shell-agent-store";
 
 const shells: ShellTerminal[] = [
 	{
@@ -85,6 +91,9 @@ function queryClientWithShells() {
 }
 
 beforeEach(() => {
+	resetOptimisticRenamesForTest();
+	useUiStore.getState().clearGlobalToast();
+	useShellAgentStore.setState({ agents: {} });
 	deleteMock.mockReset();
 	getMock.mockReset();
 	patchMock.mockReset();

@@ -24,7 +24,7 @@ vi.mock("./artifactDownload", () => ({
 	discardArtifact: vi.fn(),
 	downloadArtifact: mocks.downloadArtifact,
 }));
-vi.mock("./connectionError", () => ({ userFacingError: (_: unknown, fallback: string) => fallback }));
+vi.mock("./connectionError", () => ({ userFacingError: (_: unknown, fallback: string) => fallback, UnreachableError: class extends Error {} }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => ({}), useThemedStyles: () => ({}) }));
 vi.mock("./ui", () => ({ Button: "Button", EmptyState: "EmptyState" }));
 vi.mock("./useHeaderOverlap", () => ({ useGlassBarInset: () => 0 }));

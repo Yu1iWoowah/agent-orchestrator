@@ -12,7 +12,9 @@ import { LOCAL_HOST } from "../../../lib/hosts";
 import { Button } from "../../ui/button";
 import { Input } from "../../ui/input";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
+import type { AgentEndpointStatus } from "../../../hooks/useAgentEndpoint";
 import { CatalogProviderPickerSkeleton } from "./CatalogProviderPicker";
+import { CustomEndpointMethod } from "./CustomEndpointMethod";
 import { DeviceEnvToggle, KEY_FIELD_CLASS, KeyWarning, providerKeyNeedsModel, REMOVE_CONFIRM_MS, savedKeySummary } from "../providerKeyUi";
 import { cn } from "../../../lib/utils";
 
@@ -26,8 +28,19 @@ const CRUSH_SIGN_IN_PROVIDERS = new Set(["openai", "xai", "anthropic"]);
 
 type MenuAction = "previous" | "next" | "select" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
 
-export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, providerKeysError, onRetryProviderKeys, onProviderKeysChanged, onVerify, onClose, onTerminal }: {
+/** The harness's custom base URL, offered as one more option beside its API keys. */
+export type EndpointLoginOption = {
+	status: AgentEndpointStatus;
+	/** Opens with the base URL row expanded, as Edit on a saved endpoint does. */
+	initiallyOpen?: boolean;
+	/** Runs after the endpoint was saved or removed. */
+	onChanged: () => void | Promise<void>;
+};
+
+export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, providerKeysError, onRetryProviderKeys, onProviderKeysChanged, onVerify, onClose, onTerminal, endpoint }: {
 	agentId: AgentId;
+	/** Offers a custom base URL beside the API keys. */
+	endpoint?: EndpointLoginOption;
 	methods: components["schemas"]["AgentLoginMethod"][];
 	hostId?: string;
 	/** Saved provider keys, without values, for this host. Undefined while loading or after a failed load. */
@@ -39,14 +52,18 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	onVerify: (methodId: string) => Promise<boolean | "configured">;
 	/** Closes the panel; signedIn when a verified sign-in closed it. */
 	onClose: (signedIn?: boolean) => void;
-	onTerminal: () => Promise<unknown>;
+	/** Hands the sign-in to a terminal; without it the panel offers none. */
+	onTerminal?: () => Promise<unknown>;
 }) {
 	const { t } = useTranslation();
 	const titleId = useId();
 	const panelRef = useRef<HTMLElement>(null);
 	const remote = Boolean(hostId && hostId !== LOCAL_HOST);
 	const availableMethods = remote && agentId === "codex" ? methods.filter((item) => item.id !== "browser") : methods;
-	const [methodId, setMethodId] = useState(availableMethods[0]?.id ?? "browser");
+	const [methodId, setMethodId] = useState(endpoint?.initiallyOpen ? "" : availableMethods[0]?.id ?? "browser");
+	// The base URL row is not one of the harness's methods, so it opens on its
+	// own; opening it or a method closes the other.
+	const [endpointOpen, setEndpointOpen] = useState(Boolean(endpoint?.initiallyOpen));
 	const [secret, setSecret] = useState("");
 	const [model, setModel] = useState("");
 	const [device, setDevice] = useState(false);
@@ -120,8 +137,9 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 			mounted.current = false;
 			const current = operationRef.current;
 			// A failed cancellation (for example on a disconnected host) is retried
-			// and keeps the harness pending, so updates stay blocked meanwhile.
-			if (current) void disposeAgentLogin(agentId, hostId, () => cancelAgentUILogin(agentId, current.id, hostId)).catch(() => undefined);
+			// and keeps the harness pending, so updates stay blocked meanwhile. A
+			// sign-in that finished at once has no operation to cancel.
+			if (current?.id) void disposeAgentLogin(agentId, hostId, () => cancelAgentUILogin(agentId, current.id, hostId)).catch(() => undefined);
 		};
 	}, [agentId, hostId]);
 
@@ -254,6 +272,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 					? await startAgentUILogin(agentId, target.id, credential, hostId, model.trim())
 					: await startAgentUILogin(agentId, target.id, credential, hostId);
 				if (!mounted.current) {
+					if (!next.id) return;
 					const dispose = () => cancelAgentUILogin(agentId, next.id, hostId);
 					try {
 						await dispose();
@@ -305,10 +324,10 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		setLoginCode("");
 		try {
 			const current = operationRef.current;
-			if (current) await runAgentLoginTask(agentId, hostId, () => cancelAgentUILogin(agentId, current.id, hostId));
+			if (current?.id) await runAgentLoginTask(agentId, hostId, () => cancelAgentUILogin(agentId, current.id, hostId));
 			if (!mounted.current) return false;
 			operationRef.current = undefined;
-			if (terminal) await onTerminal(); else onClose(signedIn);
+			if (terminal && onTerminal) await onTerminal(); else onClose(signedIn);
 			return true;
 		} catch (err) {
 			if (mounted.current) setError(err instanceof Error ? err.message : t("settings.harness.authFailed"));
@@ -349,8 +368,17 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		return () => window.clearTimeout(timer);
 	}, [operation?.id, operation?.status, operation?.method, operation?.nativePrompt]);
 	const needsTerminal = running && (operation?.nativePrompt === "terminal_required" || stalled);
+	const toggleEndpoint = () => {
+		if (locked) return;
+		setEndpointOpen((wasOpen) => !wasOpen);
+		setMethodId("");
+		setSecret("");
+		setError("");
+		updateOperation(undefined);
+	};
 	const choose = (item: components["schemas"]["AgentLoginMethod"]) => {
 		if (locked) return;
+		setEndpointOpen(false);
 		// Clicking an open credential row again collapses it.
 		setMethodId(item.secret && selectedMethodId === item.id ? "" : item.id);
 		setSecret("");
@@ -488,7 +516,8 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 	// sign-in, the API keys come first. A real account sign-in (Claude,
 	// ChatGPT, GitHub, Kimi) keeps its place at the top.
 	const nativeOnlySignIn = signInGroup.items.length > 0 && signInGroup.items.every((item) => item.id === "native");
-	const methodGroups = (nativeOnlySignIn ? [keysGroup, signInGroup] : [signInGroup, keysGroup]).filter((group) => group.items.length > 0);
+	const methodGroups = (nativeOnlySignIn ? [keysGroup, signInGroup] : [signInGroup, keysGroup]).filter((group) => group.items.length > 0 || (group.id === "keys" && endpoint));
+	const offersMethods = availableMethods.length > 0 || Boolean(endpoint);
 	// Beside other methods, native sign-in takes a lighter, compact row.
 	const secondaryMethod = (id: string) => id === "native" && availableMethods.length > 1;
 	const methodKey = (id: string) => id !== "browser" || agentId === "codex" ? id : agentId === "claude-code" ? "claude" : agentId === "cline" ? "cline" : `${agentId}_browser`;
@@ -522,12 +551,12 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 
 	return <section ref={panelRef} aria-labelledby={titleId} className="@container min-w-0 space-y-3 px-3 py-3" data-settings-inline-edit="">
 		{/* While the method list shows, the Account heading and group captions already say what this is. */}
-		<div className={availableMethods.length > 0 && !connected && !running && !verifying && !remote ? "sr-only" : "space-y-1"}>
+		<div className={offersMethods && !connected && !running && !verifying && !remote ? "sr-only" : "space-y-1"}>
 			<h4 id={titleId} className="text-sm leading-5 font-medium text-settings-label">{t("settings.harness.loginUi.title", { agent: agentLabel(agentId) })}</h4>
-			{!connected && !locked && (availableMethods.length === 0 || methodGroups.length < 2) && <p className="text-xs leading-4 text-settings-muted">{availableMethods.length ? t("settings.harness.loginUi.method") : t("settings.harness.loginUi.nativeInteractive")}</p>}
+			{!connected && !locked && (!offersMethods || methodGroups.length < 2) && <p className="text-xs leading-4 text-settings-muted">{offersMethods ? t("settings.harness.loginUi.method") : t("settings.harness.loginUi.nativeInteractive")}</p>}
 			{remote && !connected && <p className="max-w-prose text-xs leading-4 text-settings-muted">{t(agentId === "codex" ? "settings.harness.loginUi.remoteCodex" : "settings.harness.loginUi.remoteClaude")}</p>}
 		</div>
-		{availableMethods.length > 0 && !connected && !running && !verifying && <form id={titleId + "-form"} className="space-y-3" onSubmit={(event) => { event.preventDefault(); void start(); }}>
+		{offersMethods && !connected && !running && !verifying && <form id={titleId + "-form"} className="space-y-3" onSubmit={(event) => { event.preventDefault(); void start(); }}>
 			<fieldset disabled={locked} className="space-y-3">
 				<legend className="sr-only">{t("settings.harness.loginUi.method")}</legend>
 				{methodGroups.map((group) => <div key={group.id} className="space-y-1.5">
@@ -610,6 +639,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 					</div>}
 					</div>;
 				})}
+				{group.id === "keys" && endpoint ? <CustomEndpointMethod agentId={agentId} endpoint={endpoint.status} hostId={hostId} open={endpointOpen} disabled={locked} onToggle={toggleEndpoint} onChanged={endpoint.onChanged} /> : null}
 				</div>
 				{group.note && <p className="text-xs leading-4 text-settings-muted">{group.note}</p>}
 				</div>)}
@@ -618,7 +648,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 		{(running || verifying || connected) && <div className="space-y-3">
 			{!operation?.deviceCode && <p className="text-xs leading-4 text-settings-muted">{methodLabel}</p>}
 			<div className="space-y-1">
-				<p role="status" aria-live="polite" className={connected ? "flex items-center gap-2.5 text-[15px] leading-5 font-medium text-settings-label" : "flex items-center gap-2 text-[13px] leading-5 text-settings-label"}>
+				<p role="status" aria-live="polite" className={connected ? "flex items-center gap-2.5 text-subtitle leading-5 font-medium text-settings-label" : "flex items-center gap-2 text-control leading-5 text-settings-label"}>
 					{connected ? <span className={`flex size-6 shrink-0 items-center justify-center rounded-full ${configured ? "bg-(--color-bg-tertiary) text-settings-muted" : "bg-success/10 text-success"}`}>{configured ? <KeyRound className="size-4" aria-hidden="true" /> : <Check className="size-4" aria-hidden="true" />}</span> : needsTerminal ? <Terminal className="size-3.5 shrink-0 text-settings-muted" aria-hidden="true" />
 						: <LoaderCircle className="size-3.5 shrink-0 animate-spin text-settings-muted" aria-hidden="true" />}
 					{status}
@@ -629,7 +659,7 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 				{operation?.withdrawFailed && <KeyWarning className="pl-8.5">{t("settings.apiKeys.savedWithdrawFailed")}</KeyWarning>}
 			</div>
 			{operation?.deviceCode && running && <div className="inline-flex max-w-full items-center gap-1 rounded-md border border-border bg-(--color-bg-secondary) py-1 pr-1 pl-3">
-				<code className="break-all font-mono text-[15px] leading-6 font-medium tracking-wide text-settings-label" aria-label={t("settings.harness.loginUi.deviceCode")}>{operation.deviceCode}</code>
+				<code className="break-all font-mono text-subtitle leading-6 font-medium tracking-wide text-settings-label" aria-label={t("settings.harness.loginUi.deviceCode")}>{operation.deviceCode}</code>
 				<Button size="sm" variant="ghost" onClick={() => act(async () => { await aoBridge.clipboard.writeText(operation.deviceCode!); setCopied(true); })}>{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{t(copied ? "settings.harness.loginUi.copied" : "settings.harness.loginUi.copyCode")}</Button>
 			</div>}
 			{running && operation?.nativePrompt === "menu" && nativeOptions.length > 0 && <div className="space-y-2 rounded-md bg-(--color-bg-secondary) p-3">
@@ -662,16 +692,16 @@ export function HarnessLoginPanel({ agentId, methods, hostId, providerKeys, prov
 			<p className="text-xs leading-4 text-settings-muted">{t("settings.harness.loginUi.codeHint")}</p>
 			<Button type="submit" size="sm" disabled={busy || !loginCode.trim()}>{busy && <LoaderCircle className="animate-spin" aria-hidden="true" />}{t("settings.harness.loginUi.submitCode")}</Button>
 		</form>}
-		{status && !running && !verifying && !connected && <p role="status" className="text-[13px] leading-5 text-settings-muted">{status}</p>}
-		{error && !errorInForm && <p role="alert" className="text-[13px] leading-5 text-error">{error}</p>}
+		{status && !running && !verifying && !connected && <p role="status" className="text-control leading-5 text-settings-muted">{status}</p>}
+		{error && !errorInForm && <p role="alert" className="text-control leading-5 text-error">{error}</p>}
 		{/* The panel's own actions sit together at the trailing edge, as outline
 		    buttons like Log in again and Log out on the Account card. */}
 		<div className="flex flex-wrap items-center justify-end gap-2">
-			{!connected && (availableMethods.length === 0 || !needsTerminal) && <Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => void leave(true)}><Terminal aria-hidden="true" />{t("settings.harness.loginUi.terminal")}</Button>}
+			{onTerminal && !connected && (availableMethods.length === 0 || !needsTerminal) && <Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => void leave(true)}><Terminal aria-hidden="true" />{t("settings.harness.loginUi.terminal")}</Button>}
 			<div className="flex flex-wrap items-center justify-end gap-2">
 				{operation?.loginUrl && running && (agentId !== "claude-code" || operation.acceptsCode) && !(remote && agentId === "codex" && operation.method === "browser") && <Button size="sm" onClick={() => act(() => aoBridge.app.openExternal(operation.loginUrl!))}><ExternalLink aria-hidden="true" />{t("settings.harness.loginUi.openBrowser")}</Button>}
 				{running && operation?.method === "native" && operation.nativePrompt !== "terminal_required" && <Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => void checkNativeSignIn()}>{verifying ? <LoaderCircle className="animate-spin" aria-hidden="true" /> : <Check aria-hidden="true" />}{t("settings.harness.loginUi.nativeCheck")}</Button>}
-				{needsTerminal && <Button size="sm" disabled={busy} onClick={() => void leave(true)}><Terminal aria-hidden="true" />{t("settings.harness.loginUi.terminal")}</Button>}
+				{needsTerminal && onTerminal && <Button size="sm" disabled={busy} onClick={() => void leave(true)}><Terminal aria-hidden="true" />{t("settings.harness.loginUi.terminal")}</Button>}
 				<Button variant="outline" size="sm" disabled={busy || verifying} onClick={() => void leave()}>{t(connected ? "common.close" : "settings.harness.loginUi.cancel")}</Button>
 			</div>
 		</div>

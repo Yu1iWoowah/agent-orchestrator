@@ -5,7 +5,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 vi.mock("react-native", () => ({ StyleSheet: { create: <T,>(styles: T) => styles }, View: "View" }));
 vi.mock("@expo/ui/jetpack-compose", () => ({
 	Button: "Button", Checkbox: "Checkbox", Column: "Column", Host: "Host", ListItem: "ListItem",
-	OutlinedTextField: "OutlinedTextField",
+	OutlinedTextField: Object.assign(function OutlinedTextField() { return null; }, { Placeholder: "OutlinedTextField.Placeholder" }),
 	RadioButton: "RadioButton", Row: "Row", Spacer: "Spacer", Text: "Text", TextButton: "TextButton", useNativeState: () => ({ get: () => "", set: vi.fn() }),
 }));
 // Each modifier records its name and arguments, so a test can read what a control was given.
@@ -14,7 +14,6 @@ vi.mock("@expo/ui/jetpack-compose/modifiers", () => Object.fromEntries([
 ].map((name) => [name, (...args: unknown[]) => ({ [name]: args })])));
 vi.mock("../haptics", () => ({ haptics: { select: vi.fn(), tap: vi.fn() } }));
 vi.mock("../ThemeProvider", () => ({ useTheme: () => ({ accent: "#0a84ff", onAccent: "#ffffff" }), useThemeState: () => ({ scheme: "light" }) }));
-
 import { haptics } from "../haptics";
 import { ElicitationAction, ElicitationActionRow } from "./elicitation-native-controls";
 

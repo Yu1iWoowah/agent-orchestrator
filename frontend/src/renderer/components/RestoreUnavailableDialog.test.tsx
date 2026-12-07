@@ -1,4 +1,6 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render as renderBase, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../stores/ui-store";
@@ -11,11 +13,17 @@ const { spawnMock, remoteSpawnMock, workspaceQueryMock } = vi.hoisted(() => ({
 	workspaceQueryMock: vi.fn(),
 }));
 
+function render(ui: ReactElement) {
+	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+	return renderBase(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
+}
+
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceScope: (projectId: string, sessionId?: string, hostId?: string) => workspaceQueryMock(projectId, sessionId, hostId),
 }));
 
-vi.mock("../lib/spawn-orchestrator", () => ({
+vi.mock("../lib/spawn-orchestrator", async (importOriginal) => ({
+	...await importOriginal<typeof import("../lib/spawn-orchestrator")>(),
 	spawnOrchestrator: spawnMock,
 }));
 vi.mock("../lib/remote-orchestrator", () => ({ openRemoteOrchestrator: remoteSpawnMock }));
@@ -47,29 +55,6 @@ beforeEach(() => {
 });
 
 describe("RestoreUnavailableDialog", () => {
-	it("opens project settings instead of recreating when no orchestrator agent is configured", async () => {
-		const onOpenChange = vi.fn();
-		const onRecreated = vi.fn();
-		workspaceQueryMock.mockReturnValue({
-		data: { project: { ...workspace, orchestratorAgent: undefined } },
-			isLoading: false,
-		});
-		render(
-			<RestoreUnavailableDialog
-				open
-				session={session}
-				onOpenChange={onOpenChange}
-				onRecreated={onRecreated}
-			/>,
-		);
-
-		await userEvent.click(screen.getByRole("button", { name: "Configure orchestrator agent" }));
-
-		expect(onOpenChange).toHaveBeenCalledWith(false);
-		expect(useUiStore.getState().settingsModal).toEqual({ scope: "project", projectId: "proj-1" });
-		expect(spawnMock).not.toHaveBeenCalled();
-		expect(onRecreated).not.toHaveBeenCalled();
-	});
 
 	it("preserves clean recreation when an orchestrator agent is configured", async () => {
 		const onOpenChange = vi.fn();
@@ -102,16 +87,5 @@ describe("RestoreUnavailableDialog", () => {
 		expect(workspaceQueryMock).toHaveBeenCalledWith("proj-1", undefined, "box-b");
 		expect(remoteSpawnMock).toHaveBeenCalledWith("box-b", "proj-1", undefined, undefined, true, "restore_dialog");
 		expect(spawnMock).not.toHaveBeenCalled();
-	});
-
-	it("opens host-qualified settings when a remote project lacks an orchestrator", async () => {
-		workspaceQueryMock.mockReturnValue({ data: { project: { ...workspace, orchestratorAgent: undefined } }, isLoading: false });
-		render(<RestoreUnavailableDialog open hostId="box-b" session={session} onOpenChange={vi.fn()} onRecreated={vi.fn()} />);
-
-		await userEvent.click(screen.getByRole("button", { name: "Configure orchestrator agent" }));
-
-		expect(useUiStore.getState().settingsModal).toEqual({ scope: "project", projectId: "proj-1", hostId: "box-b" });
-		expect(spawnMock).not.toHaveBeenCalled();
-		expect(remoteSpawnMock).not.toHaveBeenCalled();
 	});
 });

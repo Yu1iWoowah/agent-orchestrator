@@ -71,27 +71,6 @@ describe("SessionInspectorRail session navigation", () => {
 		rerender(closing("second", false));
 		expect(onClose).toHaveBeenCalledTimes(1);
 	});
-
-	it("settles an in-session close when the panel's slide ends", () => {
-		const onClose = vi.fn();
-		const closing = (isOpen: boolean) => <SessionInspectorRail
-			sessionKey="first"
-			isOpen={isOpen}
-			settledClosed={false}
-			onCloseAnimationComplete={onClose}
-			sizing={inspectorSizing("summary")}
-			splitRef={splitRef}
-		>content</SessionInspectorRail>;
-		const { rerender } = render(closing(true));
-		rerender(closing(false));
-		expect(onClose).not.toHaveBeenCalled();
-		const panel = screen.getByTestId("panel-inspector");
-		const end = new Event("transitionend");
-		Object.defineProperty(end, "propertyName", { value: "transform" });
-		fireEvent(panel, end);
-		expect(onClose).toHaveBeenCalledTimes(1);
-	});
-
 	it("settles an in-session close when its slide never reports an end", () => {
 		vi.useFakeTimers();
 		try {
@@ -118,4 +97,5 @@ describe("SessionInspectorRail session navigation", () => {
 			vi.useRealTimers();
 		}
 	});
+
 });

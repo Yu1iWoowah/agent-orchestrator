@@ -9,7 +9,7 @@ const fixtures = vi.hoisted(() => ({
 	openGitHub: vi.fn(),
 }));
 vi.mock("react-native", () => ({
-	View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView",
+	View: "View", Text: "Text", Pressable: "Pressable", ScrollView: "ScrollView", Image: "Image",
 	StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
 }));
 vi.mock("expo-router", () => ({ router: { push: fixtures.push } }));
@@ -24,7 +24,7 @@ vi.mock("./ChatMarkdown", () => ({ ChatMarkdown: "ChatMarkdown", ChatLinkProvide
 vi.mock("../ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme) }));
 
 import { useState } from "react";
-import { ConversationHarness, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { ConversationHarness,  WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
 import type { WorkerUpdate } from "./automationMessages";
 
 const update = (key: string, sessionId: string): WorkerUpdate => ({ key, state: "done", name: sessionId, sessionId, projectId: "p", body: "Done.", createdAt: "2026-10-27T10:00:00Z" });

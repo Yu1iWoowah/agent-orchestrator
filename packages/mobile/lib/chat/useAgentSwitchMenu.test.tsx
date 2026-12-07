@@ -5,14 +5,16 @@ import type { ServerConfig } from "../config";
 const fixture = vi.hoisted(() => ({
 	getAgentModels: vi.fn(),
 	signals: [] as AbortSignal[],
+	reads: [] as string[],
 }));
 vi.mock("../api", () => ({
 	getAgents: async () => {
+		fixture.reads.push("agents");
 		const agent = (id: string, label: string) => ({ id, label, authStatus: "authorized" });
 		const all = [agent("claude-code", "Claude Code"), agent("codex", "Codex"), agent("cursor", "Cursor")];
 		return { supported: all, installed: all, authorized: all };
 	},
-	getSettings: async () => ({ defaultSessionMode: "chat", chatHarnesses: ["claude-code", "codex", "cursor"] }),
+	getSettings: async () => { fixture.reads.push("settings"); return { defaultSessionMode: "chat", chatHarnesses: ["claude-code", "codex", "cursor"] }; },
 	getAgentModels: fixture.getAgentModels,
 }));
 import { useAgentSwitchMenu, type AgentSwitchMenu } from "./useAgentSwitchMenu";
@@ -25,6 +27,7 @@ function Harness() { menu = useAgentSwitchMenu({ cfg: config, current: "claude-c
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixture.signals = [];
+	fixture.reads = [];
 	// Codex answers at once; Cursor is still discovering and only stops when told to.
 	fixture.getAgentModels.mockReset().mockImplementation((_cfg: ServerConfig, id: string, _project: unknown, signal: AbortSignal) => {
 		fixture.signals.push(signal);

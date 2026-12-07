@@ -11,7 +11,8 @@ const navigateMock = vi.hoisted(() => vi.fn());
 const spawnMock = vi.hoisted(() => vi.fn());
 const choosePathMock = vi.hoisted(() => vi.fn());
 const getMock = vi.hoisted(() => vi.fn());
-const NO_CONNECTED_HOSTS = vi.hoisted((): never[] => []);
+// The other AO machines connected; none unless a test connects some.
+const connectedHostsMock = vi.hoisted(() => ({ value: [] as string[] }));
 const postMock = vi.hoisted(() => vi.fn());
 const openExternalMock = vi.hoisted(() => vi.fn());
 const writeTextMock = vi.hoisted(() => vi.fn());
@@ -122,6 +123,7 @@ function notifyCtxChange() {
 	for (const listener of ctx.listeners) listener();
 }
 
+
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigateMock,
 	useParams: () => {
@@ -164,6 +166,10 @@ vi.mock("../lib/api-client", () => ({
 		GET: getMock,
 		POST: postMock,
 	},
+	apiErrorCode: (error: unknown) =>
+		typeof error === "object" && error !== null && typeof (error as { code?: unknown }).code === "string"
+			? (error as { code: string }).code
+			: undefined,
 	apiErrorMessage: (error: unknown, fallback = "Request failed") => {
 		if (error instanceof Error) return error.message;
 		if (typeof error === "object" && error !== null && "message" in error) {
@@ -173,13 +179,24 @@ vi.mock("../lib/api-client", () => ({
 	},
 }));
 
+// Search across machines is its own hook with its own tests; here it says what
+// the other machines answered. By default there are none.
+const remoteSearchMock = vi.hoisted(() => {
+	const none = { answers: [] as unknown[], settled: true };
+	return { none, value: none };
+});
+vi.mock("../hooks/useRemoteMachineSearch", () => ({
+	// The answers are for the words the palette asked about.
+	useRemoteMachineSearch: (request: { query: string }) => ({ query: request.query.trim(), ...remoteSearchMock.value }),
+}));
+
 vi.mock("../lib/host-clients", () => ({
 	clientForSessionHost: () => ({ GET: getMock, POST: postMock }),
 	clientForHost: () => ({ GET: getMock, POST: postMock }),
 	// The session menu's hooks read the connected hosts.
 	subscribeConnectedHosts: () => () => {},
 	connectedHost: () => undefined,
-	connectedHosts: () => NO_CONNECTED_HOSTS,
+	connectedHosts: () => connectedHostsMock.value,
 }));
 
 
@@ -397,8 +414,8 @@ describe("CommandPalette workspace file search", () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		mockSearch([{ path: "src/components/App.tsx", status: "modified", size: 42, binary: false, fileFingerprint: "v1" }]);
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "App" } });
 
 		const file = await screen.findByText(rowTitle("App.tsx"), {}, { timeout: 2_000 });
@@ -423,8 +440,8 @@ describe("CommandPalette workspace file search", () => {
 			return { data: {} };
 		});
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "zqx1" } });
 		await screen.findByText(rowTitle("zqx1.ts"), {}, { timeout: 2_000 });
 
@@ -456,8 +473,8 @@ describe("CommandPalette workspace file search", () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		mockSearch([{ path: "src/77.ts" }]);
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "77" } });
 		await screen.findByText(rowTitle("77.ts"), {}, { timeout: 2_000 });
 
@@ -482,16 +499,20 @@ describe("CommandPalette workspace file search", () => {
 			return { data: {} };
 		});
 		const { rerenderPalette } = renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "zqx1" } });
 		await screen.findByText(rowTitle("local-only.ts"), {}, { timeout: 2_000 });
 
 		// The same session id, now on a remote host.
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
 		ctx.workspaces[0].hostId = "host-a";
 		for (const session of ctx.workspaces[0].sessions) session.hostId = "host-a";
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix", hostId: "host-a" };
 		rerenderPalette();
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const remoteInput = await screen.findByPlaceholderText("Search files");
+		fireEvent.change(remoteInput, { target: { value: "zqx1" } });
 		await waitFor(() => expect(fileSearches).toBe(2));
 		expect(screen.queryByText(rowTitle("local-only.ts"))).not.toBeInTheDocument();
 	});
@@ -534,8 +555,8 @@ describe("CommandPalette workspace file search", () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		getMock.mockResolvedValue({ data: { query: "", results: [], truncated: false } });
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "A" } });
 		await new Promise((resolve) => window.setTimeout(resolve, 250));
 		expect(getMock).not.toHaveBeenCalledWith(expect.stringContaining("/workspace/search"), expect.anything());
@@ -557,8 +578,8 @@ describe("CommandPalette workspace file search", () => {
 			truncated: false,
 		});
 		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		const input = await screen.findByPlaceholderText(/search sessions/i);
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
 		fireEvent.change(input, { target: { value: "cloud" } });
 
 		expect(await screen.findByText(rowTitle("cloud.ts"), {}, { timeout: 2_000 })).toBeInTheDocument();
@@ -712,7 +733,6 @@ describe("CommandPalette content search", () => {
 		fireEvent.change(input, { target: { value: "new query" } });
 		expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 	});
-
 	it("leaves text inside files to Go to file", async () => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		mockSearch([], [{ path: "src/Sidebar.tsx", line: 3, text: "// \x02hide\x03 \x02sidebar\x03" }]);
@@ -723,6 +743,7 @@ describe("CommandPalette content search", () => {
 		expect(screen.queryByText(rowTitle("Sidebar.tsx:3"))).not.toBeInTheDocument();
 		expect(getMock).not.toHaveBeenCalledWith("/api/v1/sessions/{sessionId}/workspace/search/content", expect.anything());
 	});
+
 });
 
 // Chords are matched in the main process (see main/app-shortcuts.ts and its
@@ -1008,20 +1029,6 @@ describe("CommandPalette actions", () => {
 		fireEvent.click(screen.getByText(rowTitle("Open orchestrator")));
 		expect(spawnMock).not.toHaveBeenCalled();
 		expect(navigateMock).not.toHaveBeenCalled();
-	});
-
-	it("opens project settings instead of spawning when no orchestrator agent is configured", async () => {
-		ctx.params = { projectId: "proj-2" };
-		ctx.workspaces[1].orchestratorAgent = undefined;
-		renderPalette();
-		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		await screen.findByPlaceholderText(/search sessions/i);
-		fireEvent.click(screen.getByText(rowTitle("Open orchestrator")));
-
-		expect(useUiStore.getState().settingsModal).toEqual({ scope: "project", projectId: "proj-2" });
-		expect(navigateMock).not.toHaveBeenCalled();
-		expect(spawnMock).not.toHaveBeenCalled();
-		await waitFor(() => expect(paletteInput()).toBeNull());
 	});
 
 	it("navigates and closes when selecting a project", async () => {
@@ -1526,6 +1533,8 @@ describe("CommandPalette New task", () => {
 describe("CommandPalette session-text search", () => {
 	beforeEach(() => {
 		resetSessionSearchReveals();
+		remoteSearchMock.value = remoteSearchMock.none;
+		connectedHostsMock.value = [];
 	});
 
 	function searchResponse(results: unknown[], coverage: Record<string, unknown> = { state: "ready" }) {

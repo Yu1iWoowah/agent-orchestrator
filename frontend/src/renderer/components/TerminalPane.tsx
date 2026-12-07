@@ -86,6 +86,8 @@ type TerminalPaneProps = {
 	switchingLabel?: string;
 	/** Focus the terminal when an in-flight controller asks for human input. */
 	focusRequested?: boolean;
+	/** Ignore standalone SGR dim in this login terminal across theme changes. */
+	suppressLoginDim?: boolean;
 	/** Observe attachment state without taking ownership of the terminal lifecycle. */
 	onTerminalStateChange?: (state: TerminalSessionState) => void;
 	/** Cloud agent screen has painted nonblank terminal content. */
@@ -163,6 +165,7 @@ function terminalPropsMatch(left: TerminalPaneProps, right: TerminalPaneProps): 
 		left.booting === right.booting &&
 		left.switchingLabel === right.switchingLabel &&
 		left.focusRequested === right.focusRequested &&
+		left.suppressLoginDim === right.suppressLoginDim &&
 		left.onTerminalStateChange === right.onTerminalStateChange &&
 		left.onTerminalContentReadyChange === right.onTerminalContentReadyChange &&
 		left.inputRequest === right.inputRequest &&
@@ -805,6 +808,7 @@ export function TerminalPane({
 	booting,
 	switchingLabel,
 	focusRequested,
+	suppressLoginDim,
 	onTerminalStateChange,
 	onTerminalContentReadyChange,
 	inputRequest,
@@ -909,6 +913,7 @@ export function TerminalPane({
 		booting,
 		switchingLabel,
 		focusRequested,
+		suppressLoginDim,
 		onTerminalStateChange,
 		onTerminalContentReadyChange,
 		inputRequest,
@@ -943,6 +948,7 @@ export function TerminalPane({
 			onChangeFontSize={onChangeFontSize}
 			onToggleFullscreen={onToggleFullscreen}
 			focusRequested={focusRequested}
+			suppressLoginDim={suppressLoginDim}
 			onTerminalStateChange={onTerminalStateChange}
 			onTerminalContentReadyChange={onTerminalContentReadyChange}
 			inputRequest={inputRequest}
@@ -1109,6 +1115,7 @@ function AttachedTerminal({
 	booting,
 	switchingLabel,
 	focusRequested,
+	suppressLoginDim,
 	onTerminalStateChange,
 	onTerminalContentReadyChange,
 	inputRequest,
@@ -1468,6 +1475,7 @@ function AttachedTerminal({
 					droppedFileMaxBytes={saveCloudDrop && cloudAttachmentMaxBytes !== undefined ? Math.min(cloudAttachmentMaxBytes, MAX_CLOUD_CP_BINARY_BYTES) : undefined}
 					fontSize={fontSize}
 					focusRequested={focusRequested}
+					suppressLoginDim={suppressLoginDim}
 					isFullscreen={isFullscreen}
 					isVisible={isVisible}
 					onChangeFontSize={onChangeFontSize}

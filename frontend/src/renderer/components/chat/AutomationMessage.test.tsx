@@ -8,13 +8,19 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatDiffSelectionMessage } from "../../../shared/diff-selection";
 import { formatFileAnnotationMessage, formatFileAnnotationMessages } from "../../../shared/file-annotations";
 import type { ConversationMessage } from "../../types/conversation";
 import { gitActionMessage, otherPRConflictMessage } from "../SessionBranchSummary";
 import { TooltipProvider } from "../ui/tooltip";
-import { AutomationMessage, readAutomation } from "./AutomationMessage";
+import { useUiStore } from "../../stores/ui-store";
+import { AutomationMessage,   readAutomation } from "./AutomationMessage";
+
+vi.mock("../../lib/external-link-policy", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../../lib/external-link-policy")>()),
+	openLinkInSystemBrowser: vi.fn(async () => {}),
+}));
 
 const PR = 'PR #6974 "feat: link this computer" (ao/remote/this-computer → main)';
 const URL = "https://github.com/o/r/pull/6974";
@@ -221,36 +227,13 @@ describe("drawing AO's automation messages", () => {
 		expect(feedback).not.toHaveTextContent("Apply this feedback");
 	});
 
-	it("draws failing CI on the PR, with each check's log a click away", async () => {
-		draw(ciFailing);
-
-		const event = screen.getByTestId("pull-request-event");
-		expect(event).toHaveTextContent("CI failing on #6974");
-		expect(within(event).getByRole("link", { name: "#6974" })).toHaveAttribute("href", URL);
-		expect(within(event).getByRole("link", { name: "renderer-smoke" })).toHaveAttribute("href", "https://github.com/o/r/actions/runs/1/job/2");
-		expect(event).not.toHaveTextContent("npm ERR!");
-
-		await userEvent.click(within(event).getByRole("button", { name: "Show log" }));
-		expect(event).toHaveTextContent("npm ERR! smoke failed");
-	});
-
-	it("links only to the forge, so a look-alike message cannot send the user elsewhere", () => {
+	it("links only to the forge, so a look-alike message cannot send the user elsewhere", async () => {
 		draw(ciFailing.replace("https://github.com/o/r/actions/runs/1/job/2", "https://evil.example/login").replace(`PR: ${URL}`, "PR: https://evil.example/pr"));
 
 		const event = screen.getByTestId("pull-request-event");
+		await userEvent.click(within(event).getByRole("button", { name: /CI failing on #6974/ }));
 		expect(within(event).queryByRole("link")).toBeNull();
 		expect(event).toHaveTextContent("renderer-smoke");
-	});
-
-	it("names every reviewer when comments come from several", () => {
-		const two = reviewComment
-			.replace("The following 1 unresolved", "The following 2 unresolved")
-			.replace("   Thread ID: PRRT_1\n", "   Thread ID: PRRT_1\n\n2. a.ts:3 (@whoisasx):\nRename this.\n");
-		draw(two);
-
-		const event = screen.getByTestId("pull-request-event");
-		expect(event).toHaveTextContent("@illegalcall and @whoisasx commented on #6974");
-		expect(event).toHaveTextContent("@whoisasxa.ts:3");
 	});
 
 	it("times a PR event by when it happened on the forge, not when AO delivered it", () => {
@@ -317,11 +300,13 @@ describe("drawing AO's automation messages", () => {
 		expect(screen.getByText("card")).toBeInTheDocument();
 	});
 
-	it("draws a review comment as who said what, and where", () => {
+	it("draws a review comment as who said what, and where", async () => {
 		draw(reviewComment);
 
 		const event = screen.getByTestId("pull-request-event");
 		expect(event).toHaveTextContent("@illegalcall commented on #6974");
+		expect(event).toHaveTextContent("1 file");
+		await userEvent.click(within(event).getByRole("button", { name: /@illegalcall commented on #6974/ }));
 		expect(event).toHaveTextContent("ThisComputerAccess.tsx:97");
 		expect(event).toHaveTextContent("A failed turn-on does not undo what it started.");
 		expect(event).not.toHaveTextContent("Thread ID");
@@ -360,6 +345,7 @@ describe("drawing AO's automation messages", () => {
 		draw(reviewComment.replace("A failed turn-on does not undo what it started.\n\nThe switch then shows **off**.", body));
 
 		const event = screen.getByTestId("pull-request-event");
+		await userEvent.click(within(event).getByRole("button", { name: /commented on #6974/ }));
 		expect(event).toHaveTextContent("Minor · Quick win");
 		expect(event).toHaveTextContent("Inserting the path into '<root>' breaks the query.");
 		expect(event).not.toHaveTextContent("<!--");
@@ -385,5 +371,91 @@ describe("drawing AO's automation messages", () => {
 		draw("Checks failed:\nlint exited 1");
 
 		expect(screen.getByText("card")).toBeInTheDocument();
+	});
+});
+
+// Developer Mode draws a PR's review comments and failing CI as one right-aligned line.
+describe("drawing PR feedback in Developer Mode", () => {
+	beforeEach(() => useUiStore.setState({ developerMode: true }));
+	afterEach(() => {
+		cleanup();
+		useUiStore.setState({ developerMode: false });
+	});
+
+	it("links only to the forge, so a look-alike message cannot send the user elsewhere", async () => {
+		draw(ciFailing.replace("https://github.com/o/r/actions/runs/1/job/2", "https://evil.example/login").replace(`PR: ${URL}`, "PR: https://evil.example/pr"));
+
+		const line = screen.getByTestId("pull-request-feedback");
+		await userEvent.click(within(line).getByRole("button", { name: /failing checks on #6974/ }));
+		expect(within(line).queryByRole("link")).toBeNull();
+		expect(line).toHaveTextContent("renderer-smoke");
+	});
+
+	it("draws a review comment as who said what, and where", async () => {
+		draw(reviewComment);
+
+		const line = screen.getByTestId("pull-request-feedback");
+		expect(line).toHaveTextContent("1 comment from illegalcall on #6974");
+		await userEvent.click(within(line).getByRole("button", { name: /1 comment from illegalcall on #6974/ }));
+		expect(line).toHaveTextContent("ThisComputerAccess.tsx:97");
+		expect(line).toHaveTextContent("A failed turn-on does not undo what it started.");
+		expect(line).not.toHaveTextContent("Thread ID");
+	});
+
+	it("draws a review comment's HTML the way GitHub does, without remote images", async () => {
+		const body = [
+			"<!-- coderabbit-ai-generated:v1 -->",
+			"",
+			'**<picture><img src="https://storage.googleapis.com/a/amber-16.svg" width="16" height="16" alt=""></picture> Minor** · **Quick win**',
+			"",
+			"Inserting the path into `'<root>'` breaks the query.",
+			"",
+			"![Flow diagram](https://example.com/flow.png)",
+			"",
+			"<details>",
+			'<summary><picture><source media="(prefers-color-scheme: dark)" srcset="https://storage.googleapis.com/a/bot-dark.svg"><img src="https://storage.googleapis.com/a/bot.svg" alt=""></picture> Prompt for AI Agents</summary>',
+			"<dl>",
+			"<dd>",
+			"",
+			"```",
+			"Bind the root as a parameter.",
+			"```",
+			"",
+			"</dd>",
+			"</dl>",
+			"</details>",
+			"",
+			"<pre>first",
+			"  second</pre>",
+			"",
+			"<pre>third<br>fourth</pre>",
+			"",
+			"<!-- This is an auto-generated comment by CodeRabbit -->",
+		].join("\n");
+		draw(reviewComment.replace("A failed turn-on does not undo what it started.\n\nThe switch then shows **off**.", body));
+
+		const event = screen.getByTestId("pull-request-feedback");
+		await userEvent.click(within(event).getByRole("button", { name: /1 comment from illegalcall on #6974/ }));
+		expect(event).toHaveTextContent("Minor · Quick win");
+		expect(event).toHaveTextContent("Inserting the path into '<root>' breaks the query.");
+		expect(event).not.toHaveTextContent("<!--");
+		expect(event).not.toHaveTextContent("<picture");
+		expect(event).not.toHaveTextContent("storage.googleapis.com");
+		expect(event).toHaveTextContent("Flow diagram");
+		expect(event).not.toHaveTextContent("example.com/flow.png");
+		// The only pictures are the reviewer's avatar, on the line and on the comment.
+		expect(event.querySelector("picture, source")).toBeNull();
+		expect([...event.querySelectorAll("img")].map((img) => img.getAttribute("src"))).toEqual(Array(2).fill("https://github.com/illegalcall.png?size=40"));
+		const details = event.querySelector("details");
+		expect(details).not.toHaveAttribute("open");
+		expect(details?.querySelector("summary")).toHaveTextContent("Prompt for AI Agents");
+		expect(details).toHaveTextContent("Bind the root as a parameter.");
+		expect([...event.querySelectorAll("pre")].map((pre) => pre.textContent)).toContain("first\n  second");
+		expect([...event.querySelectorAll("pre")].map((pre) => pre.textContent)).toContain("third\nfourth");
+
+		await userEvent.click(within(details as HTMLElement).getByText("Prompt for AI Agents"));
+		expect(details).toHaveAttribute("open");
+		await userEvent.click(await within(event).findByRole("button", { name: "Show less" }));
+		expect(details).not.toHaveAttribute("open");
 	});
 });

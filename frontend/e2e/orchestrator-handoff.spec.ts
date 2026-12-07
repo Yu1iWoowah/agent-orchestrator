@@ -61,7 +61,8 @@ for (const { locale, refusal } of cases) {
 		await field.press("Enter");
 		await expect.poll(() => requests.length).toBe(1);
 		if (refusal) {
-			await expect(page.getByRole("alert")).toContainText("This source is not supported.");
+			// The inspector rail has alerts of its own for the endpoints this test leaves unmocked.
+			await expect(page.getByRole("alert").filter({ hasText: "This source is not supported." })).toBeVisible();
 			await expect(field).toContainText("/handoff");
 			await page.screenshot({ path: testInfo.outputPath("handoff-refused.png") });
 		} else {

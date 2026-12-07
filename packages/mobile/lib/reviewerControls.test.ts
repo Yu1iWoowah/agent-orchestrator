@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultReviewerHarness, reviewerChoices, reviewerSelectionChanged, reviewerSwitchSelection, reviewerSwitchWarning } from "./reviewerControls";
+import { defaultReviewerHarness,  reviewerChoices, reviewerSelectionChanged, reviewerSwitchSelection, reviewerSwitchWarning } from "./reviewerControls";
 
 describe("mobile reviewer controls", () => {
 	it("allows authorized and auth-unknown reviewers but disables unavailable agents", () => {

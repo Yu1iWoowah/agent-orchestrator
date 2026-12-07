@@ -132,11 +132,6 @@ func (h heldBy) holders(key loginKey) map[string]bool {
 func heldLogins(readings []domain.AgentLimitReading, saved []domain.AgentAccount, confirmed map[string]domain.AgentAccountIdentityCheck) heldBy {
 	accounts := map[string]domain.AgentAccount{}
 	for _, p := range domain.AgentAccountProviders {
-		// AGY limits stay out of the limit windows until the wire and the
-		// desktop name AGY (UPSYNC3 E); no login holds its readings.
-		if p == domain.AgentAccountProviderAgy {
-			continue
-		}
 		accounts[domain.DeviceAgentAccountID(p)] = domain.AgentAccount{Provider: p}
 	}
 	for _, account := range saved {

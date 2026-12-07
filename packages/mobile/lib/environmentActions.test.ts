@@ -3,7 +3,8 @@ import type { EnvironmentMachineDraft } from "./environmentEditor";
 import type { Host } from "./hosts";
 
 // What persistManualHostEdit saves: the typed route, as plain as it was unless a test says otherwise.
-const savedAsTyped = vi.hoisted(() => async (host: Host, config: { host: string; httpPort: string }, _name: string, index: number): Promise<Host> => ({
+type PersistDeps = { saveHost: (edited: Host) => Promise<void> };
+const savedAsTyped = vi.hoisted(() => async (host: Host, config: { host: string; httpPort: string }, _name: string, index: number, _deps?: PersistDeps): Promise<Host> => ({
 	...host,
 	endpoints: host.endpoints.map((endpoint, i) => i === index ? { ...endpoint, host: config.host.trim(), port: Number(config.httpPort) } : endpoint),
 }));
@@ -11,11 +12,14 @@ const savedAsTyped = vi.hoisted(() => async (host: Host, config: { host: string;
 const fixtures = vi.hoisted(() => ({
 	activeHostMetadata: vi.fn<() => Promise<{ id: string } | null>>(async () => null),
 	loadHosts: vi.fn<() => Promise<Host[]>>(async () => []),
+	currentHost: vi.fn(async (host: Host): Promise<Host | null> => host),
+	followHostId: vi.fn((held: { id: string }, _stored: readonly { id: string }[]): string | null => held.id),
 	forgetServer: vi.fn(async () => {}),
 	forgetPairedHost: vi.fn(async () => {}),
 	persist: vi.fn(savedAsTyped),
 
-	updateHostAppearance: vi.fn(async () => {}),
+	updateHostAppearance: vi.fn(async (held: { id: string }, _appearance: unknown): Promise<string | null> => held.id),
+	saveHeldHost: vi.fn(async (held: { id: string }, _edited: Host): Promise<string | null> => held.id),
 }));
 
 vi.mock("./api", () => ({
@@ -29,9 +33,11 @@ vi.mock("./disconnect", () => ({ forgetServer: fixtures.forgetServer, forgetPair
 vi.mock("./hosts", () => ({
 	activeHostMetadata: fixtures.activeHostMetadata,
 	loadHosts: fixtures.loadHosts,
-	renameHost: vi.fn(),
-	saveHost: vi.fn(),
-	updateHostAppearance: fixtures.updateHostAppearance,
+	currentHost: fixtures.currentHost,
+	followHostId: fixtures.followHostId,
+	renameHeldHost: vi.fn(async (held: { id: string }) => held.id),
+	saveHeldHost: fixtures.saveHeldHost,
+	updateHeldHostAppearance: fixtures.updateHostAppearance,
 }));
 vi.mock("./manualConnect", async () => {
 	class AccountManagedHostError extends Error {}
@@ -50,6 +56,10 @@ const b: Host = { ...a, id: "b", name: "B", token: "b-token", lastConnected: 1 }
 beforeEach(() => {
 	for (const mock of Object.values(fixtures)) mock.mockReset();
 	fixtures.persist.mockImplementation(savedAsTyped);
+	fixtures.currentHost.mockImplementation(async (host: Host) => host);
+	fixtures.followHostId.mockImplementation((held: { id: string }) => held.id);
+	fixtures.updateHostAppearance.mockImplementation(async (held: { id: string }) => held.id);
+	fixtures.saveHeldHost.mockImplementation(async (held: { id: string }) => held.id);
 });
 
 describe("forgetting a machine", () => {
@@ -105,7 +115,7 @@ describe("saving a machine", () => {
 
 	it("stores a new icon and says whether the route changed", async () => {
 		expect(await saveEnvironmentMachine(a, draft({}, "cloud"), "ios")).toEqual({ routeChanged: false });
-		expect(fixtures.updateHostAppearance).toHaveBeenCalledWith("a", { symbol: "cloud" });
+		expect(fixtures.updateHostAppearance).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }), { symbol: "cloud" });
 		expect(await saveEnvironmentMachine(a, draft({ host: "10.0.0.9" }), "ios")).toEqual({ routeChanged: true });
 		expect(fixtures.updateHostAppearance).toHaveBeenCalledOnce();
 	});

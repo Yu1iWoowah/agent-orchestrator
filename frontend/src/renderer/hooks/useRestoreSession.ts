@@ -4,6 +4,7 @@ import { apiClient, apiErrorMessage } from "../lib/api-client";
 import { clientForHost } from "../lib/host-clients";
 import { aoBridge } from "../lib/bridge";
 import type { CloudCpSession } from "../lib/cloud-cp";
+import { restoreCloudSession } from "../lib/cloud-lifecycle";
 import { createRendererCloudCpClient } from "./useCloudCp";
 import { settingsQueryKey, type Settings } from "./useSettings";
 import { cloudSessionsQueryKey, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
@@ -12,7 +13,10 @@ import type { WorkspaceSummary } from "../types/workspace";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 
 export type RestoreSessionResult =
-	{ status: "success" } | { status: "not_resumable"; message: string } | { status: "error"; message: string };
+	| { status: "success" }
+	| { status: "not_resumable"; message: string }
+	/** `code` is the daemon's error code, when it answered with one. */
+	| { status: "error"; message: string; code?: string };
 
 /**
  * A deleted cloud session stays in the cloud sessions listing (flagged
@@ -61,7 +65,8 @@ export function useRestoreSession(): (sessionId: string, hostId?: string) => Pro
 					return { status: "error", message: "The cloud control plane is not configured." };
 				}
 				try {
-					await createRendererCloudCpClient(baseUrl).restoreSession(cloudOrgId, sessionId);
+					// One restore per session at a time: a second ask joins the one in flight.
+					await restoreCloudSession(createRendererCloudCpClient(baseUrl), cloudOrgId, sessionId);
 					// The session flips to reviving on the next fetch; refresh the cloud
 					// listing (and the merged board) so the UI reflects it immediately.
 					await queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
@@ -93,7 +98,7 @@ export function useRestoreSession(): (sessionId: string, hostId?: string) => Pro
 					if (code === "SESSION_NOT_RESUMABLE") {
 						return { status: "not_resumable", message };
 					}
-					return { status: "error", message };
+					return { status: "error", message, code };
 				}
 				await queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
 				if (data?.restoreMode === "saved_prompt") {

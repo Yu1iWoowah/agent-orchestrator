@@ -29,7 +29,8 @@ export type ArtifactCardSelection = {
 	onToggle: () => void;
 };
 
-export function ArtifactGalleryCard({ row, context, onPreview, actions, thumbnail, detail, previewLive = true, selection }: {
+export function ArtifactGalleryCard({ row, context, onPreview, actions, thumbnail, detail, previewLive = true, selection, className }: {
+	className?: string;
 	row: ArtifactRow | (Pick<ArtifactRow, "name" | "path" | "kind"> & { updatedAt?: string | null; generating?: boolean });
 	thumbnail?: ReactNode;
 	detail?: string;
@@ -44,7 +45,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, thumbnai
 	const toggle = selection && !selection.disabledReason ? selection.onToggle : undefined;
 	const descriptionId = useId();
 	return (
-		<li className={cn("group relative min-w-0 rounded-md bg-card ring-1 ring-foreground/10", selection?.selected && "ring-2 ring-primary")}>
+		<li className={cn("group relative min-w-0 rounded-md bg-card ring-1 ring-foreground/10", selection?.selected && "ring-2 ring-primary", className)}>
 			<span className="pointer-events-none absolute inset-x-0 top-0 z-[1] block aspect-[16/9] overflow-hidden rounded-t-md border-b border-border">
 				{thumbnail ?? ("rawUrl" in row ? <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} previewLive={previewLive} />: <span className="grid h-full place-items-center bg-muted text-muted-foreground"><KindIcon className="size-7" aria-hidden="true" /></span>)}
 			</span>

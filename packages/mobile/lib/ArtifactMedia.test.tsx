@@ -5,21 +5,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true });
 
 const player = vi.hoisted(() => ({ status: "loading" as string, sources: [] as unknown[] }));
+const platform = vi.hoisted(() => ({ OS: "ios" as string }));
 
 vi.mock("react-native", () => ({
+	AccessibilityInfo: { isScreenReaderEnabled: () => Promise.resolve(false), addEventListener: () => ({ remove: () => {} }) },
 	ActivityIndicator: "ActivityIndicator",
+	Platform: platform,
 	Pressable: "Pressable",
-	StyleSheet: { create: (styles: unknown) => styles },
+	StyleSheet: { create: (styles: unknown) => styles, absoluteFill: {} },
 	Text: "Text",
 	View: "View",
 }));
+vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("expo", () => ({
 	useEvent: (_player: unknown, event: string, initial: object) => (event === "statusChange" ? { status: player.status } : initial),
 }));
 vi.mock("expo-video", () => ({
 	useVideoPlayer: (source: unknown) => {
 		player.sources.push(source);
-		return { pause: vi.fn(), play: vi.fn(), playing: false, currentTime: 0, duration: 0, status: player.status };
+		return { pause: vi.fn(), play: vi.fn(), seekBy: vi.fn(), playing: false, currentTime: 0, duration: 0, status: player.status };
 	},
 	VideoView: "VideoView",
 }));
@@ -39,6 +43,7 @@ afterEach(() => {
 	renderer = undefined;
 	player.status = "loading";
 	player.sources.length = 0;
+	platform.OS = "ios";
 });
 
 function element(props: { active: boolean; uri?: string; renew?: () => void }) {

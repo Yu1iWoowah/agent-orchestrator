@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { AoError } from "../../shared/telemetry/ao-error";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SENTRY_DSN } from "./sentry-config";
 

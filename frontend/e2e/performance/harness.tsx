@@ -16,7 +16,7 @@ import { ChatMarkdown } from "../../src/renderer/components/chat/ChatMarkdown";
 import { AssistantMessage } from "../../src/renderer/components/chat/ChatTimelineItems";
 import { ChatWorkspace } from "../../src/renderer/components/chat/ChatWorkspace";
 import { chatFixtureLongHistory } from "../../src/renderer/lib/chat-fixture";
-import { highlight } from "../../src/renderer/lib/code-highlight";
+import { highlightSync } from "../../src/renderer/lib/code-highlight";
 import { createEventTransport } from "../../src/renderer/lib/event-transport";
 import { useUiStore } from "../../src/renderer/stores/ui-store";
 import { setApiBaseUrl } from "../../src/renderer/lib/api-client";
@@ -84,28 +84,32 @@ export const performanceHarness = {
 		render(<WorkspaceReviewPane annotation={{ targets: [], status: "idle", error: "", begin: noop, draftFor: () => "", statusFor: () => "idle", setDraft: noop, cancel: noop, submit: async () => {} }} target={target} filter="" sessionId="large-review" split={false} />);
 	},
 	async events() {
-		// The app opens local streams through the preload `daemonStream` bridge,
-		// which this page lacks; stand in for it for the duration of the run.
-		const streams = new Map<string, { path: string; listener?: (event: { type: "chunk"; data: string }) => void }>();
-		(window as unknown as { ao?: unknown }).ao = {
-			daemonStream: {
-				openStream: async ({ path }: { path: string }) => {
-					const streamId = `bench-${streams.size}`;
-					streams.set(streamId, { path });
-					return { streamId };
-				},
-				closeStream: () => undefined,
-				onStreamEvent: (streamId: string, listener: (event: { type: "chunk"; data: string }) => void) => {
-					streams.get(streamId)!.listener = listener;
-					return () => undefined;
-				},
-			},
-		};
-		const emit = (data: string) => {
-			for (const stream of streams.values()) {
-				if (stream.path.startsWith("/api/v1/events")) stream.listener?.({ type: "chunk", data: `event: session_updated\ndata: ${data}\n\n` });
+		const original = window.EventSource;
+		const sources: BenchSource[] = [];
+		class BenchSource {
+			readyState = 1;
+			onopen: (() => void) | null = null;
+			onerror: (() => void) | null = null;
+			onmessage: ((event: Event) => void) | null = null;
+			listeners = new Map<string, EventListener[]>();
+			constructor(public url: string) {
+				sources.push(this);
 			}
-		};
+			addEventListener(type: string, listener: EventListener) {
+				this.listeners.set(type, [
+					...(this.listeners.get(type) ?? []),
+					listener,
+				]);
+			}
+			close() {
+				this.readyState = 2;
+			}
+			emit(data: string) {
+				for (const listener of this.listeners.get("session_updated") ?? [])
+					listener(new MessageEvent("session_updated", { data }));
+			}
+		}
+		window.EventSource = BenchSource as unknown as typeof EventSource;
 		setApiBaseUrl("http://127.0.0.1:8080");
 		const queryClient = new QueryClient();
 		const queryKey = ["conversation", "performance-session"];
@@ -132,8 +136,11 @@ export const performanceHarness = {
 			flushes.length = 0;
 			completions.length = 0;
 			started = performance.now();
+			const source = sources.find((entry) =>
+				entry.url.includes("/api/v1/events"),
+			)!;
 			for (let index = 0; index < 20; index++) {
-				emit(
+				source.emit(
 					JSON.stringify({
 						sessionId: "performance-session",
 						payload: { conversationId: "performance-conversation" },
@@ -156,7 +163,7 @@ export const performanceHarness = {
 			disconnect();
 			unsubscribe();
 			queryClient.clear();
-			delete (window as unknown as { ao?: unknown }).ao;
+			window.EventSource = original;
 		}
 	},
 	async streaming() {
@@ -207,9 +214,7 @@ export const performanceHarness = {
 	},
 
 	async highlighting() {
-		// Load the existing grammar chunk first so this isolates large-block work,
-		// not network/module fetch differences. The worker still starts lazily.
-		await highlight("const warmup = 1", "typescript");
+		highlightSync("const warmup = 1", "typescript");
 		const code = Array.from(
 			{ length: 10000 },
 			(_, index) => `const value${index}: string = "Unicode 👨‍👩‍👧‍👦 ${index}";`,
@@ -223,7 +228,7 @@ export const performanceHarness = {
 		}, 4);
 		await wait(30);
 		const started = performance.now();
-		const tree = await highlight(code, "typescript");
+		const tree = highlightSync(code, "typescript");
 		const elapsedMs = performance.now() - started;
 		await wait(30);
 		clearInterval(timer);

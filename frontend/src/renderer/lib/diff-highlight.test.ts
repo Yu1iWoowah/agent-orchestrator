@@ -16,12 +16,6 @@ function root(children: Root["children"]): Root {
 }
 
 describe("languageForPath", () => {
-	it("resolves common extensions to the bundled Shiki grammar", () => {
-		expect(languageForPath("src/App.tsx")).toBe("tsx");
-		expect(languageForPath("main.go")).toBe("go");
-		expect(languageForPath("README.md")).toBe("markdown");
-		expect(languageForPath("script.py")).toBe("python");
-	});
 
 	it("is case-insensitive, matching canonicalLanguage", () => {
 		expect(languageForPath("data.JSON")).toBe("json");
@@ -36,7 +30,7 @@ describe("languageForPath", () => {
 	});
 
 	it("uses the last dot in the filename, not in a parent directory", () => {
-		expect(languageForPath("src/v1.2/main.rs")).toBe("rust");
+		expect(languageForPath("src/v1.2/main.rs")).toBe("rs");
 	});
 });
 

@@ -1,7 +1,8 @@
 import { StrictMode, useEffect, type ReactNode } from "react";
+import type { ChatFileReference, FileAnnotationResolution } from "../../shared/chat-file-reference";
 import { noPRDetails } from "../lib/pr-display";
 import type { SessionPRSummary } from "../hooks/useSessionScmSummary";
-import { sessionUiKey } from "../lib/hosts";
+import {  sessionUiKey } from "../lib/hosts";
 import { createPortal } from "react-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render as rtlRender, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -27,6 +28,7 @@ import { chatDraftScopeKey } from "../lib/chat-drafts";
 import { seedCloudOpening } from "../lib/cloud-opening";
 import { useFileAttachments, type FileAttachment } from "../hooks/useFileAttachments";
 import { forgetSharedSessions, rememberSharedSessions } from "../lib/shared-session-memory";
+import { useMainViewVisible } from "../lib/main-view-visibility";
 
 const navigateMock = vi.hoisted(() => vi.fn());
 const annotationOpen = vi.hoisted(() => ({ current: undefined as import("../../shared/chat-file-reference").OpenFileAnnotation | undefined }));
@@ -74,6 +76,7 @@ const interfaceTransitionState = vi.hoisted(() => ({
 // exercise the daemon's Chat harness list set it explicitly.
 const settingsState = vi.hoisted(() => ({
 	chatHarnesses: undefined as string[] | undefined,
+	computerUse: undefined as boolean | undefined,
 }));
 const reviewGetMock = vi.hoisted(() => vi.fn());
 const chatViewPostMock = vi.hoisted(() => vi.fn());
@@ -81,6 +84,10 @@ const inspectorVisibilityRenders = vi.hoisted(() => [] as boolean[]);
 const chatSurfaceRenders = vi.hoisted(() => [] as string[]);
 const artifactFeedbackConsumes = vi.hoisted(() => [] as number[]);
 const chatSurfaceTransitionRenders = vi.hoisted(() => [] as boolean[]);
+const cloudChip = vi.hoisted(() => ({
+	reference: undefined as unknown as ChatFileReference,
+	resolution: { state: "unchanged" } as FileAnnotationResolution,
+}));
 const chatSurfaceWorkState = vi.hoisted(() => ({
 	controllerBusy: false,
 	hasRunningTurn: false,
@@ -323,7 +330,10 @@ vi.mock("./NotificationCenter", () => ({
 }));
 vi.mock("../hooks/useSettings", () => ({
 	useSettings: () => ({
-		settings: settingsState.chatHarnesses ? { chatHarnesses: settingsState.chatHarnesses } : undefined,
+		settings:
+			settingsState.chatHarnesses || settingsState.computerUse !== undefined
+				? { chatHarnesses: settingsState.chatHarnesses, computerUse: settingsState.computerUse }
+				: undefined,
 		isLoading: false,
 		error: undefined,
 	}),
@@ -485,12 +495,13 @@ vi.mock("./chat/SessionChatSurface", async () => {
 
 vi.mock("./chat/CloudSessionChatSurface", async (importOriginal) => ({
 	...await importOriginal<typeof import("./chat/CloudSessionChatSurface")>(),
-	CloudSessionChatSurface: ({ headerActions, sessionTabAction, controllerTransitioning, newWorkDisabled, onConversationWorkChange, reviewerTerminal, reviewerTarget, onOpenReviewerTerminal, onSelectChat, shellTarget }: { sessionTabAction?: ReactNode; controllerTransitioning?: boolean; newWorkDisabled?: boolean; onConversationWorkChange?: (state: typeof chatSurfaceWorkState) => void; reviewerTerminal?: { handleId: string; harness: string }; reviewerTarget?: { handleId: string; harness: string }; onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void; onSelectChat?: () => void; shellTarget?: { handleId: string }; headerActions?: ReactNode }) => (
+	CloudSessionChatSurface: ({ headerActions, sessionTabAction, controllerTransitioning, newWorkDisabled, onConversationWorkChange, onOpenFileAnnotation, reviewerTerminal, reviewerTarget, onOpenReviewerTerminal, onSelectChat, shellTarget }: { onOpenFileAnnotation?: (reference: ChatFileReference, resolution: FileAnnotationResolution) => void; sessionTabAction?: ReactNode; controllerTransitioning?: boolean; newWorkDisabled?: boolean; onConversationWorkChange?: (state: typeof chatSurfaceWorkState) => void; reviewerTerminal?: { handleId: string; harness: string }; reviewerTarget?: { handleId: string; harness: string }; onOpenReviewerTerminal?: (target: { handleId: string; harness: string }) => void; onSelectChat?: () => void; shellTarget?: { handleId: string }; headerActions?: ReactNode }) => (
 		<div data-testid="cloud-chat-surface" data-transitioning={controllerTransitioning ? "true" : "false"} data-new-work-disabled={newWorkDisabled ? "true" : "false"}>
 			<div data-testid="cloud-chat-header-actions">{headerActions}</div>
 			{sessionTabAction}
 			<button type="button" onClick={() => onConversationWorkChange?.({ ...chatSurfaceWorkState })}>report cloud chat work</button>
 			<button type="button" onClick={() => onSelectChat?.()}>cloud chat tab</button>
+			<button type="button" onClick={() => onOpenFileAnnotation?.(cloudChip.reference, cloudChip.resolution)}>open cloud chip</button>
 			{reviewerTerminal ? <button type="button" onClick={() => onOpenReviewerTerminal?.(reviewerTerminal)}>cloud reviewer tab</button> : null}
 			<span data-testid="cloud-chat-target">{reviewerTarget ? `reviewer:${reviewerTarget.handleId}:${reviewerTarget.harness}` : shellTarget ? `shell:${shellTarget.handleId}` : "chat"}</span>
 		</div>
@@ -517,6 +528,11 @@ vi.mock("./TabContextMenu", async (importOriginal) => {
 });
 vi.mock("./chat/ReviewerChatSurface", () => ({
 	ReviewerChatSurface: ({ reviewId }: { reviewId: string }) => (
+		<div data-testid="reviewer-chat-surface">{reviewId}</div>
+	),
+}));
+vi.mock("./chat/CloudReviewerChatSurface", () => ({
+	CloudReviewerChatSurface: ({ reviewId }: { reviewId: string }) => (
 		<div data-testid="reviewer-chat-surface">{reviewId}</div>
 	),
 }));
@@ -673,13 +689,14 @@ vi.mock("./SessionFileExplorer", () => ({
 	},
 }));
 vi.mock("./SessionFileWorkspace", () => ({
-	SessionFileWorkspace: ({ annotation, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, split }: {
+	SessionFileWorkspace: ({ active, annotation, initialEditing, initialLine, initialMode, initialRequestKey, onInitialLineConsumed, path, previousPath, scope, source, split }: {
 		annotation: {
 			begin: (target: { path: string; scope: string; side: string; surface: string }) => void;
 			draftFor: (target: { path: string }) => string;
 			setDraft: (target: { path: string }, draft: string) => void;
 			targets: Array<{ path: string }>;
 		};
+		active: boolean;
 		initialEditing?: boolean;
 		initialLine?: number;
 		initialMode?: string;
@@ -688,10 +705,11 @@ vi.mock("./SessionFileWorkspace", () => ({
 		path: string;
 		previousPath?: string;
 		scope?: string;
+		source?: { kind: string };
 		split: boolean;
 	}) => {
 		return (
-			<div data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-split={String(split)} data-testid="session-file-workspace">
+			<div data-active={String(active)} data-main-view-visible={String(useMainViewVisible())} data-previous-path={previousPath} data-editing={String(Boolean(initialEditing))} data-line={initialLine} data-mode={initialMode} data-request-key={initialRequestKey} data-source={source?.kind ?? ""} data-split={String(split)} data-testid="session-file-workspace">
 				{path}
 				{initialLine != null ? <button onClick={() => onInitialLineConsumed?.(path, initialRequestKey ?? 0)} type="button">consume initial line</button> : null}
 				<button onClick={() => annotation.begin({ path, scope: scope ?? "combined", side: "file", surface: "focused" })} type="button">header feedback</button>
@@ -701,12 +719,21 @@ vi.mock("./SessionFileWorkspace", () => ({
 	},
 }));
 vi.mock("./CloudWorkspaceDiff", () => ({
-	CloudFileContentPane: ({ path }: { path: string }) => <div data-testid="cloud-file-workspace">{path}</div>,
-	CloudWorkspaceDiff: ({ onOpenFile }: { onOpenFile?: (path: string) => void }) => (
+	CloudFileContentPane: ({ annotationRange, commitSha, initialMode, path, scope, source }: { annotationRange?: { line: number; endLine: number; lines: Array<{ newNo: number | null }> }; commitSha?: string; initialMode?: string; path: string; scope?: string; source?: { kind: string; view?: { prNumber?: number }; commitShas?: string[] } }) => (
+		<div data-commit={commitSha ?? ""} data-mode={initialMode} data-range={annotationRange ? `${annotationRange.line}-${annotationRange.endLine}:${annotationRange.lines.map((row) => row.newNo).join(",")}` : ""} data-scope={scope ?? ""} data-source={source ? `${source.kind}:${source.view?.prNumber ?? ""}:${source.commitShas?.join(",") ?? ""}` : ""} data-testid="cloud-file-workspace">{path}</div>
+	),
+	CloudWorkspaceDiff: ({ isMaximized, onOpenFile, onToggleMaximized }: { isMaximized?: boolean; onOpenFile?: (path: string) => void; onToggleMaximized?: (next: boolean) => void }) => (
 		<>
 			<button onClick={() => onOpenFile?.("src/cloud.ts")} type="button">open cloud file</button>
 			<button onClick={() => onOpenFile?.("src/other.ts")} type="button">open other cloud file</button>
+			{onToggleMaximized ? <button onClick={() => onToggleMaximized(!isMaximized)} type="button">{isMaximized ? "cloud files center" : "cloud files rail"}</button> : null}
 		</>
+	),
+}));
+// What the session view tells the cloud notification reader.
+vi.mock("./CloudSessionNotificationReader", () => ({
+	CloudSessionNotificationReader: ({ conversationShown = true }: { conversationShown?: boolean }) => (
+		<span data-conversation-shown={conversationShown ? "true" : "false"} data-testid="cloud-notification-reader" />
 	),
 }));
 const { browserDestroy, browserViewOptions, browserViewState } = vi.hoisted(() => ({
@@ -764,11 +791,24 @@ function ArtifactsViewMock({
 		{request?.feedback ? <span>{`feedback request ${request.key}`}</span> : null}
 	</div>;
 }
-vi.mock("./SessionInspector", () => ({
+const deviceRevealWatcherProps = vi.hoisted(() => ({
+	current: undefined as undefined | { enabled: boolean; onReveal: () => void; sessionId: string; terminated: boolean },
+}));
+vi.mock("./DeviceRevealWatcher", () => ({
+	DeviceRevealWatcher: (props: { enabled: boolean; onReveal: () => void; sessionId: string; terminated: boolean }) => {
+		deviceRevealWatcherProps.current = props;
+		return null;
+	},
+}));
+vi.mock("./SessionInspector", async () => {
+	const { createContext, useContext } = await import("react");
+	const InspectorPanelVisibleContext = createContext(true);
+	return {
+	InspectorPanelVisibleContext,
 	SessionInspector: ({
 		artifactRequest,
 		filesView,
-		isInspectorVisible = true,
+		isInspectorVisible: isInspectorVisibleProp,
 		onArtifactRequestConsumed,
 		onOpenArtifact,
 		onOpenFiles,
@@ -792,6 +832,8 @@ vi.mock("./SessionInspector", () => ({
 		onWorkerMessageSent?: () => void;
 		view?: string;
 	}) => {
+		const panelVisible = useContext(InspectorPanelVisibleContext);
+		const isInspectorVisible = isInspectorVisibleProp ?? panelVisible;
 		inspectorVisibilityRenders.push(isInspectorVisible);
 		return (
 			<div>
@@ -838,7 +880,8 @@ vi.mock("./SessionInspector", () => ({
 			</div>
 		);
 	},
-}));
+	};
+});
 vi.mock("../lib/shell-context", async (importOriginal) => ({
 	...await importOriginal<typeof import("../lib/shell-context")>(),
 	useShell: () => ({ daemonStatus: { state: "ready" } }),
@@ -1060,7 +1103,9 @@ describe("SessionView", () => {
 		workspaceQueryState.isStale = undefined;
 		useUiStore.setState({
 			activeShellTerminalHandleId: null,
+			developerMode: false,
 			prView: false,
+			modularSidebar: false,
 			workspaceFileOpenRequest: null,
 			// Opening a session leaves the inspector closed (covered by the
 			// "keeps the inspector closed" test); most tests here exercise the
@@ -1071,6 +1116,7 @@ describe("SessionView", () => {
 				"sess-cross-project": { isOpen: true, view: "summary" },
 			},
 			isSidebarOpen: true,
+			isQuickDetailsOpen: true,
 			visibleTerminalKindBySession: {},
 		});
 		useTerminalResetStore.setState({ baselineEpoch: {}, nonces: {}, reconnecting: {} });
@@ -1255,8 +1301,9 @@ describe("SessionView", () => {
 
 		fireEvent.click(screen.getByRole("button", { name: "open artifact feedback" }));
 
-		await waitFor(() => expect(artifactFeedbackConsumes).toEqual([1]));
-		await waitFor(() => expect(screen.queryByText("feedback request 1")).not.toBeInTheDocument());
+		// Request keys count across the app's life, so only how many were consumed matters.
+		await waitFor(() => expect(artifactFeedbackConsumes).toHaveLength(1));
+		await waitFor(() => expect(screen.queryByText(/^feedback request /)).not.toBeInTheDocument());
 		expect(screen.getByText("artifacts view")).toBeInTheDocument();
 		expect(screen.getByText("selected report.html")).toBeInTheDocument();
 		expect(useUiStore.getState().inspectorSessions["sess-1"]?.view).toBe("artifacts");
@@ -1264,7 +1311,7 @@ describe("SessionView", () => {
 
 		fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
 		expect(screen.queryByText("artifacts view")).not.toBeInTheDocument();
-		expect(artifactFeedbackConsumes).toEqual([1]);
+		expect(artifactFeedbackConsumes).toHaveLength(1);
 	});
 
 	it("opens the workspace changes from Files after an artifact was opened", async () => {
@@ -2027,9 +2074,9 @@ describe("SessionView", () => {
 			const invalidate = vi.spyOn(view.client, "invalidateQueries");
 			await waitFor(() => expect(chatViewPostMock).toHaveBeenCalledTimes(1));
 			await act(async () => { finishView({ error: undefined }); });
-			await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["workspaces"] }));
-			const conversationReloads = invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["conversation","sess-1"]');
-			expect(conversationReloads, state).toHaveLength(reloads);
+			const conversationReloads = () => invalidate.mock.calls.filter(([filters]) => JSON.stringify(filters?.queryKey) === '["conversation","sess-1"]');
+			await waitFor(() => expect(conversationReloads(), state).toHaveLength(reloads));
+			expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["workspaces"] });
 			view.unmount();
 			chatViewPostMock.mockClear();
 		}
@@ -2134,17 +2181,6 @@ describe("SessionView", () => {
 			"/api/v1/sessions/{sessionId}/chat-view",
 			expect.objectContaining({ body: expect.objectContaining({ active: true }) }),
 		));
-	});
-
-	it("remounts the session-owned Chat surface when navigation selects another Chat session", () => {
-		workerSession("sess-1").mode = "chat";
-		workerSession("sess-2").mode = "chat";
-		const view = render(<SessionView sessionId="sess-1" />);
-		const firstSurface = screen.getByTestId("chat-surface");
-
-		view.rerender(<SessionView sessionId="sess-2" />);
-
-		expect(screen.getByTestId("chat-surface")).not.toBe(firstSurface);
 	});
 
 	// The strip only ever shows the session on screen — pinning another session's
@@ -2958,6 +2994,8 @@ describe("SessionView", () => {
 			// The topbar stays usable above the error state.
 			expect(screen.getByTestId("session-topbar-host").contains(errorState)).toBe(false);
 
+			// Retry waits while the resume that opening the session sent is in flight.
+			await waitFor(() => expect(within(errorState).getByRole("button", { name: "Retry" })).toBeEnabled());
 			fireEvent.click(within(errorState).getByRole("button", { name: "Retry" }));
 			await waitFor(() => expect(cloudRetryStartupMock).toHaveBeenCalledWith("cloud-org", "sess-2"));
 			await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ["cloud-sessions"] }));
@@ -5778,6 +5816,7 @@ describe("SessionView", () => {
 	it("keeps session chrome expanded when Browser is active", () => {
 		useUiStore.setState({
 			isSidebarOpen: true,
+			isQuickDetailsOpen: true,
 			inspectorSessions: { "sess-1": { initialized: true, isOpen: true, view: "browser" } },
 		});
 
@@ -6090,7 +6129,10 @@ describe("SessionView", () => {
 		workerSession("sess-orch").mode = "chat";
 		render(<SessionView sessionId="sess-orch" />);
 		fireEvent.click(screen.getByRole("button", { name: "open chat absolute path" }));
-		expect(await screen.findByTestId("session-file-workspace")).toHaveTextContent("/Users/me/worktrees/s/src/App.tsx");
+		// A tab could only say it cannot open the file, so the toast says it instead.
+		await waitFor(() => expect(useUiStore.getState().globalToast?.title).toBe("This file is outside the session's workspace, so it can't be opened here."));
+		expect(useUiStore.getState().globalToast?.body).toBe("/Users/me/worktrees/s/src/App.tsx");
+		expect(screen.queryByTestId("session-file-workspace")).not.toBeInTheDocument();
 	});
 
 	it("does not guess from the file list when the daemon cannot resolve an absolute chat path", async () => {

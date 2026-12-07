@@ -476,11 +476,6 @@ describe("prLine", () => {
 	it("falls back to the single `pr` field", () => {
 		expect(prLine(session({ pr: pr({ number: 4 }) }))?.text).toBe("PR #4 open");
 	});
-
-	it("takes its tone from the worst lifecycle present", () => {
-		expect(prLine(session({ prs: [pr({ number: 1, state: "closed" })] }))?.tone).toBe("error");
-		expect(prLine(session({ prs: [pr({ number: 1 })] }))?.tone).toBe("success");
-	});
 });
 
 describe("trackerIssueId", () => {

@@ -670,6 +670,7 @@ describe("AssistantMessage streaming", () => {
 });
 
 describe("ActivityRow", () => {
+
 	it("renders inline code in provider activity titles without literal backticks", () => {
 		const path = "/Users/sachin/.ao/worktrees/murdock/docs/system-design.html";
 		const { container } = render(

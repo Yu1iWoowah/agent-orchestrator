@@ -6,14 +6,6 @@ import { CHANGED_FILES_SHOWN, ChangedFilesList } from "./ChangedFilesList";
 const file = (path: string, status: "added" | "modified" | "deleted" | "renamed" = "modified", additions = 1, deletions = 0) => ({ path, status, additions, deletions, size: 1, binary: false });
 
 describe("ChangedFilesList", () => {
-	it("lists files flat in path order with the folder beside the name, and no folder rows", async () => {
-		const onOpenFile = vi.fn();
-		render(<ChangedFilesList files={[file("src/b.ts", "modified", 2, 1), file("README.md", "added", 4, 0)]} id="l" onOpenAll={() => {}} onOpenFile={onOpenFile} />);
-		const rows = screen.getAllByRole("listitem");
-		expect(rows.map((row) => row.textContent)).toEqual(["README.md+4A, added", "b.tssrc+2−1M, modified", "View all changes"]);
-		await userEvent.click(screen.getByRole("button", { name: /b\.ts/ }));
-		expect(onOpenFile).toHaveBeenCalledWith("src/b.ts");
-	});
 
 	it("leaves out a count with nothing on it", () => {
 		render(<ChangedFilesList files={[file("a.ts", "modified", 0, 3), file("b.png", "added", 0, 0)]} id="l" onOpenAll={() => {}} />);

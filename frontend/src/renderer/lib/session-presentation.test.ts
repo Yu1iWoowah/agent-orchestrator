@@ -69,7 +69,7 @@ describe("session presentation", () => {
 				...mergeable,
 				status: "needs_input",
 				activity: { state: "waiting_input", lastActivityAt: "2026-01-01T00:00:00Z" },
-			}))).toBe("attention");
+			}))).toBe("input");
 		});
 
 		it("spins while the session is still being set up", () => {

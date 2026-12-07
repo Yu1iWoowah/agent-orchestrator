@@ -47,10 +47,10 @@ describe("environment overview presentation", () => {
 
 	it("names each connection state in words", async () => {
 		const view = await import("./environmentView");
-		expect(view.environmentStatus({ connection: "open", loading: true })).toEqual({ kind: "connected", label: "Connected" });
-		expect(view.environmentStatus({ connection: "connecting", loading: false })).toEqual({ kind: "connecting", label: "Connecting" });
-		expect(view.environmentStatus({ connection: "closed", loading: true })).toEqual({ kind: "connecting", label: "Connecting" });
-		expect(view.environmentStatus({ connection: "closed", loading: false })).toEqual({ kind: "offline", label: "Offline" });
+		expect(view.environmentStatus({ reach: { phase: "connected", attempting: false } })).toEqual({ kind: "connected", label: "Connected" });
+		expect(view.environmentStatus({ reach: { phase: "unknown", attempting: false } })).toEqual({ kind: "connecting", label: "Connecting" });
+		expect(view.environmentStatus({ reach: { phase: "connecting", attempting: true } })).toEqual({ kind: "connecting", label: "Connecting" });
+		expect(view.environmentStatus({ reach: { phase: "offline", attempting: false } })).toEqual({ kind: "offline", label: "Offline" });
 		expect(view.environmentStatus(undefined)).toEqual({ kind: "offline", label: "Offline" });
 	});
 

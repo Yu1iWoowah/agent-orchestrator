@@ -19,6 +19,8 @@ const approvedLiterals: Record<string, readonly string[]> = {
 		"ready in 418 ms",
 		"Local: http://localhost:5173/",
 	],
+	"components/approvals/ApprovalChatCard.tsx": ["Esc"],
+	"components/approvals/ApprovalPrompt.tsx": ["Esc"],
 	"components/CenterPane.tsx": ["px"],
 	"components/CreateProjectFlow.tsx": [
 		"my-workspace/", "my-project", "web-app", "main",

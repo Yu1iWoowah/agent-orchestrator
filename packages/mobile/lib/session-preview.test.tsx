@@ -10,6 +10,14 @@ const fixtures = vi.hoisted(() => ({
 	router: { navigate: vi.fn(), dismissTo: vi.fn() },
 	backHandlers: [] as Array<() => boolean>,
 	web: { reload: vi.fn(), goBack: vi.fn() },
+	// The app in the background or reconnecting: no verified connection.
+	away: false,
+	unreachable: false,
+	// The status the board poll was refused with, if it was.
+	refusedWith: null as number | null,
+	// How often the live browser pane mounted and unmounted: a remount is a new
+	// pane, whose stream and page state start over.
+	paneLife: { mounts: 0, unmounts: 0 },
 }));
 
 vi.mock("react-native", async () => {
@@ -52,11 +60,19 @@ vi.mock("react-native-webview", async () => {
 vi.mock("./api", () => ({ getPreview: fixtures.getPreview }));
 vi.mock("./config", () => ({ authHeaders: () => ({ Authorization: "Bearer test" }) }));
 vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn() } }));
-vi.mock("./connectionError", () => ({ userFacingError: String }));
+vi.mock("./connectionError", async (importOriginal) => ({ ...(await importOriginal<typeof import("./connectionError")>()), userFacingError: String }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 vi.mock("./store", () => ({
 	HostScope: ({ children }: { children: React.ReactNode }) => children,
-	useApp: () => ({ config: fixtures.config, currentHostId: fixtures.config.hostId, connection: "open" }),
+	useApp: () => ({
+		config: fixtures.away ? null : fixtures.config,
+		currentHostId: fixtures.config.hostId,
+		connection: fixtures.away ? "closed" : "open",
+		paired: true,
+		unreachable: fixtures.unreachable,
+		error: fixtures.refusedWith ? "Your machine rejected this phone's password." : null,
+		errorStatus: fixtures.refusedWith,
+	}),
 }));
 vi.mock("./ThemeProvider", () => {
 	const theme = new Proxy({}, { get: () => "#888" });
@@ -73,7 +89,14 @@ vi.mock("./ui", async () => {
 vi.mock("./useHeaderOverlap", () => ({ useGlassBarInset: () => 0 }));
 vi.mock("./preview/BrowserLivePane", async () => {
 	const React = await import("react");
-	return { BrowserLivePane: (props: object) => React.createElement("BrowserLivePane", props) };
+	function BrowserLivePane(props: object) {
+		React.useEffect(() => {
+			fixtures.paneLife.mounts += 1;
+			return () => { fixtures.paneLife.unmounts += 1; };
+		}, []);
+		return React.createElement("BrowserLivePane", props);
+	}
+	return { BrowserLivePane };
 });
 vi.mock("./preview/LoadingBar", async () => {
 	const React = await import("react");
@@ -147,8 +170,12 @@ beforeEach(() => {
 	fixtures.router.navigate.mockClear();
 	fixtures.router.dismissTo.mockClear();
 	fixtures.backHandlers.length = 0;
+	fixtures.paneLife = { mounts: 0, unmounts: 0 };
 	fixtures.web.reload.mockClear();
 	fixtures.web.goBack.mockClear();
+	fixtures.away = false;
+	fixtures.unreachable = false;
+	fixtures.refusedWith = null;
 });
 
 afterEach(() => {

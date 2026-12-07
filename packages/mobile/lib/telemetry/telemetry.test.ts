@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { ACTIVE_STORAGE_KEY } from "./dailyActive";
 import { MOBILE_EVENTS } from "./events";
 import { createMobileTelemetry, type MobileTelemetryClient } from "./telemetry";

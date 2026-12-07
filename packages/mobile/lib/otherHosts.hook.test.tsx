@@ -1,8 +1,10 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ServerConfig } from "./config";
+import type { SavedBoard } from "./boardSnapshot";
 import type { Host } from "./hosts";
 import { connectedSpawnHosts } from "./hostRoute";
+import { createConnectionWaiters } from "./machineConnection";
 import { emptyHostSnapshot, useOtherHosts, type HostSnapshot, type VerifiedHostSnapshot } from "./otherHosts";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -14,7 +16,7 @@ vi.mock("./api", () => ({
 }));
 vi.mock("./connectRuntime", () => ({ connectToHost: vi.fn() }));
 vi.mock("./hosts", () => ({ findHost: vi.fn() }));
-vi.mock("./config", () => ({ isConfigured: (config: ServerConfig) => Boolean(config.host) }));
+vi.mock("./config", () => ({ isConfigured: (config: ServerConfig) => Boolean(config.host), hostMachineIdentity: (hostId: string) => `host.${hostId}` }));
 vi.mock("./pollInterval", () => ({ pollIntervalFor: () => 60_000 }));
 
 type HandoffResult = ReturnType<typeof useOtherHosts> & {
@@ -33,8 +35,18 @@ const configs = { a: configA, b: configB, c: configC };
 
 let current!: HandoffResult;
 
+// The phone's saved boards, by machine: what the store hands useOtherHosts.
+const savedBoards = new Map<string, SavedBoard>();
+const boards = {
+	load: vi.fn(async (machine: string) => savedBoards.get(machine) ?? null),
+	save: vi.fn((board: Omit<SavedBoard, "v">) => { savedBoards.set(board.machine, { v: 1, ...board }); }),
+};
+
+// Actions waiting for a machine's route, shared with the selected machine's
+// store so a wait follows its machine across a change of owner.
+let sharedWaiters = createConnectionWaiters();
 function Harness(props: { selectedHostId: string; appActive: boolean; hosts?: Host[] }) {
-	current = useOtherHosts(props.hosts ?? hosts, props.selectedHostId, props.appActive);
+	current = useOtherHosts(props.hosts ?? hosts, props.selectedHostId, props.appActive, boards, sharedWaiters);
 	return null;
 }
 
@@ -59,6 +71,7 @@ async function renderHarness(selectedHostId = "a") {
 describe("other host ownership handoff", () => {
 	beforeEach(async () => {
 		vi.clearAllMocks();
+		savedBoards.clear();
 		const { connectToHost } = await import("./connectRuntime");
 		const { getSessions, getNotifications } = await import("./api");
 		vi.mocked(connectToHost).mockImplementation(async (hostId) => {
@@ -195,8 +208,11 @@ describe("other host ownership handoff", () => {
 				renderer.update(<Harness selectedHostId="a" appActive={false} />);
 				await Promise.resolve();
 			});
-			expect(current.snapshots.b).toMatchObject({ config: null, connection: "closed", loading: false });
-			expect(current.snapshots.c).toMatchObject({ config: null, connection: "closed", loading: false });
+			// The credentials go; the machines stay connected (not loading, not
+			// offline) until the check on return says otherwise.
+			const suspended = { config: null, reach: { phase: "connected", attempting: false }, connection: "connecting", loading: false };
+			expect(current.snapshots.b).toMatchObject(suspended);
+			expect(current.snapshots.c).toMatchObject(suspended);
 
 			await act(async () => {
 				renderer.update(<Harness selectedHostId="a" appActive />);

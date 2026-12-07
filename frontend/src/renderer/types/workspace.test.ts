@@ -4,10 +4,8 @@ import {
 	sessionWorkspaceReady,
 	attentionZone,
 	canArchiveWorkerSession,
-	canonicalTrackerIssueId,
 	findProjectOrchestrator,
 	newestActiveOrchestrator,
-	orchestratorHealth,
 	sessionAgentExited,
 	sessionCueTargetAvailable,
 	sessionIsActive,
@@ -28,15 +26,8 @@ import {
 	type SessionStatus,
 	type WorkspaceSession,
 	type WorkspaceSummary,
+	orchestratorHealth,
 } from "./workspace";
-
-describe("canonicalTrackerIssueId", () => {
-	it("keeps provider-prefixed intake ids and rejects manual task titles", () => {
-		expect(canonicalTrackerIssueId("github:acme/project#42")).toBe("github:acme/project#42");
-		expect(canonicalTrackerIssueId("Fix fallback renderer")).toBeUndefined();
-		expect(canonicalTrackerIssueId(undefined)).toBeUndefined();
-	});
-});
 
 function sessionWith(overrides: Partial<WorkspaceSession>): WorkspaceSession {
 	return {

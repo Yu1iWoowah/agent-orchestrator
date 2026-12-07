@@ -16,6 +16,7 @@ import { addRendererExceptionStep, captureRendererException } from "../lib/telem
 import { useUiStore } from "../stores/ui-store";
 import { useCanResumeAgent } from "./useCanResumeAgent";
 import { openRemoteOrchestrator } from "../lib/remote-orchestrator";
+import { apiErrorCode } from "../lib/api-client";
 import { sessionUiKey } from "../lib/hosts";
 import { orchestratorNavigateTarget } from "../lib/navigate-to-session";
 import { useConnectedHosts } from "./useHostConnection";
@@ -97,13 +98,20 @@ export function useProjectOrchestratorAction({
 			if (earlyResume && resumableOrchestrator && activeRoute.current === routeKey) {
 				void navigate(orchestratorNavigateTarget(projectId, resumableOrchestrator.id, hostId));
 			}
-			const openedSessionId = hostId
-				? await openRemoteOrchestrator(hostId, projectId, orchestrator, mode, false, source)
-				: resumableOrchestrator
-				? (await earlyResume, resumableOrchestrator.id)
-				: project?.kind === CLOUD_PROJECT_KIND
-					? await spawnCloudOrchestrator(queryClient, projectId)
-					: await spawnOrchestrator(projectId, source, false, mode);
+			let openedSessionId: string;
+			try {
+				openedSessionId = hostId
+					? await openRemoteOrchestrator(hostId, projectId, orchestrator, mode, false, source)
+					: resumableOrchestrator
+					? (await earlyResume, resumableOrchestrator.id)
+					: project?.kind === CLOUD_PROJECT_KIND
+						? await spawnCloudOrchestrator(queryClient, projectId)
+						: await spawnOrchestrator(projectId, source, false, mode);
+			} catch (cause) {
+				if (apiErrorCode(cause) !== "AGENT_REQUIRED" || activeRoute.current !== routeKey) throw cause;
+				useUiStore.getState().openProjectSettings(projectId, { hostId, section: "agents" });
+				return;
+			}
 			await queryClient.invalidateQueries({
 				queryKey: project?.kind === CLOUD_PROJECT_KIND ? cloudSessionsQueryKey : workspaceQueryKeyForHost(hostId),
 			});
@@ -134,9 +142,7 @@ export function useProjectOrchestratorAction({
 			source: "orchestrator-open", operation: "open_orchestrator",
 			surface: sessionId ? "session_detail" : "project_board", project_id: projectId,
 		});
-		if (hostId && projectId && !orchestrator && project && !hasConfiguredOrchestratorAgent(project)) {
-			useUiStore.getState().openProjectSettings(projectId, hostId);
-		} else if (resumableOrchestrator) {
+		if (resumableOrchestrator) {
 			mutation.mutate(mode);
 		} else if (orchestrator) {
 			void navigate(orchestratorNavigateTarget(projectId, orchestrator.id, hostId));

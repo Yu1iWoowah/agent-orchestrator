@@ -11,14 +11,17 @@ import { Alert, AppState, Platform } from "react-native";
 import { markNotificationRead } from "./api";
 import { shouldPoll } from "./appStatePoll";
 import { getInstallId } from "./installId";
+import { launchNotificationResponse, markNotificationResponseHandled } from "./launchNotification";
 import { findHost } from "./hosts";
 import { notificationTarget } from "./notificationView";
 import { announcePairedDevice, configurePushHandler, ensureAndroidChannel, onManualPushRegistration, registerForPush, retryPendingUnpairs } from "./push";
 import { useApp } from "./store";
 import { useCloud } from "./cloud/CloudProvider";
+import { CLOUD_HOST_ID } from "./cloud/mapping";
 import { cloudPushTarget, foreignCloudPushOrganization } from "./cloud/pushTarget";
 import { MOBILE_EVENTS } from "./telemetry/events";
 import { mobileTelemetry } from "./telemetry/runtime";
+import { reportOpenedBy, sessionTargetInPath } from "./telemetry/uiUsageRegistry";
 
 // Set the foreground presentation policy before any notification can arrive.
 configurePushHandler();
@@ -30,6 +33,8 @@ type PushData = {
 	projectId?: string;
 	prUrl?: string;
 	notificationId?: string;
+	/** A browser approval's id (type "browser_approval"). */
+	approvalId?: string;
 	/** "cloud" for a notification Orchestrator Cloud sent rather than a paired machine. */
 	source?: string;
 	orgId?: string;
@@ -105,14 +110,20 @@ export function PushManager(): null {
 
 		const handle = (resp: Notifications.NotificationResponse | null, coldStart: boolean) => {
 			if (!resp) return;
-			void route((resp.notification.request.content.data ?? {}) as PushData, coldStart);
+			const data = (resp.notification.request.content.data ?? {}) as PushData;
+			void route(data, coldStart);
 		};
 
+		// The launch's own tap only: one handled before (an earlier launch, or the
+		// listener below) is marked, and RouteRestorer reads the same answer.
 		if (!handledColdStart.current) {
 			handledColdStart.current = true;
-			void Notifications.getLastNotificationResponseAsync().then((r) => handle(r, true));
+			void launchNotificationResponse().then((r) => handle(r, true));
 		}
-		const sub = Notifications.addNotificationResponseReceivedListener((r) => handle(r, false));
+		const sub = Notifications.addNotificationResponseReceivedListener((r) => {
+			void markNotificationResponseHandled(r);
+			handle(r, false);
+		});
 		return () => sub.remove();
 		// route() reads the latest host snapshots through hostsRef.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -131,6 +142,8 @@ export function PushManager(): null {
 				return;
 			}
 			if (org && data.notificationId && (!data.orgId || data.orgId === org.id)) void client.markNotificationRead(org.id, data.notificationId).catch(() => {});
+			// Only a tap that opens a session credits the notification for it.
+			if (data.sessionId) reportOpenedBy("notification", { sessionId: data.sessionId, hostId: CLOUD_HOST_ID });
 			router.navigate(cloudTarget);
 			return;
 		}
@@ -138,7 +151,7 @@ export function PushManager(): null {
 		// saved pairing is the authority for whether this host may be opened.
 		const paired = data.hostId ? await findHost(data.hostId).catch(() => null) : null;
 		const hosts = hostsRef.current;
-		const destination = notificationTarget({ type: data.type ?? "", sessionId: data.sessionId, prUrl: data.prUrl, hostId: data.hostId }, paired?.id);
+		const destination = notificationTarget({ type: data.type ?? "", sessionId: data.sessionId, prUrl: data.prUrl, hostId: data.hostId, approvalId: data.approvalId }, paired?.id);
 		if (destination === "/") {
 			// Legacy or forgotten-machine push has no safe destination here.
 			router.navigate("/");
@@ -147,13 +160,15 @@ export function PushManager(): null {
 		const source = hosts.find(({ hostId }) => hostId === data.hostId);
 		const target = destination.startsWith("/review")
 			? "review"
-			: destination.startsWith("/session") ? "session" : "prs";
+			: destination.startsWith("/session") ? "session" : destination.startsWith("/preview") ? "preview" : "prs";
 		mobileTelemetry()?.capture(MOBILE_EVENTS.notificationOpened, { target, cold_start: coldStart });
 		// Best-effort mark-read so unread counts stay consistent with the dashboard.
 		if (source?.config && source.connection === "open" && data.notificationId) {
 			markNotificationRead(source.config, data.notificationId).catch(() => {});
 		}
 		// A review opens as a page even when a sheet is up when the tap arrives.
+		// The route it opens names the session and machine the session screen keys by.
+		if (target === "session") reportOpenedBy("notification", sessionTargetInPath(destination));
 		if (target === "review") openPage(destination as Href);
 		else router.navigate(destination);
 	}

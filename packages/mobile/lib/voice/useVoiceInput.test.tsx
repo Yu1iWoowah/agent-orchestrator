@@ -17,7 +17,6 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), select: vi.fn() } }));
 vi.mock("./deviceProvider", () => ({ getDeviceVoiceProvider: () => { throw new Error("tests inject a provider"); } }));
-
 import type { VoiceCallbacks, VoiceMode, VoiceProvider } from "./types";
 import { DENIED_MESSAGE, DENIED_NOTICE_MS, useVoiceInput, type UseVoiceInput } from "./useVoiceInput";
 

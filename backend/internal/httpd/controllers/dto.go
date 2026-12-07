@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/devimport"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/legacyimport"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -184,6 +185,12 @@ type PrewarmChatAgentResponse struct {
 // ListAgentAuthPlansResponse is the display-safe authentication catalog.
 type ListAgentAuthPlansResponse struct {
 	Plans []agentauth.Plan `json:"plans"`
+}
+
+// AgentEndpointResponse returns a harness's display-safe custom endpoint
+// status. The API key is never echoed.
+type AgentEndpointResponse struct {
+	Endpoint harnessendpoint.Status `json:"endpoint"`
 }
 
 // StartAgentAuthResponse returns the native terminal opened for authentication.
@@ -4851,7 +4858,7 @@ type AgentAccountUsageQuery struct {
 type AgentAccountResponse struct {
 	IdentityCheckedAt *time.Time                  `json:"identityCheckedAt,omitempty"`
 	ID                string                      `json:"id"`
-	Provider          domain.AgentAccountProvider `json:"provider" enum:"claude,codex"`
+	Provider          domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy"`
 	// Device marks the computer's own login, which AO launches with the CLI's
 	// config folder untouched.
 	Device bool `json:"device"`
@@ -4909,13 +4916,13 @@ type RebuildReviewerAccountResponse struct {
 
 // StartAgentAccountLoginRequest asks to add an account of a provider.
 type StartAgentAccountLoginRequest struct {
-	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex"`
+	Provider domain.AgentAccountProvider `json:"provider" enum:"claude,codex,agy"`
 }
 
 // StartAgentAccountLoginResponse is a sign-in running in a terminal.
 type StartAgentAccountLoginResponse struct {
 	OperationID   string                            `json:"operationId"`
-	Provider      domain.AgentAccountProvider       `json:"provider" enum:"claude,codex"`
+	Provider      domain.AgentAccountProvider       `json:"provider" enum:"claude,codex,agy"`
 	ShellTerminal CodexAccountLoginTerminalResponse `json:"shellTerminal"`
 }
 
@@ -4971,6 +4978,7 @@ type SessionAgentAccountsResponse struct {
 	Bindings map[domain.AgentAccountProvider]domain.AgentAccountBindingView `json:"bindings,omitempty"`
 	Claude   string                                                         `json:"claude,omitempty"`
 	Codex    string                                                         `json:"codex,omitempty"`
+	Agy      string                                                         `json:"agy,omitempty"`
 }
 
 // SwitchSessionAgentAccountRequest moves a session to another account.

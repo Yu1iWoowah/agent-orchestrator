@@ -362,7 +362,7 @@ func (c *AgentAccountsController) sessionAccounts(w http.ResponseWriter, r *http
 		}
 	}
 	envelope.WriteJSON(w, http.StatusOK, SessionAgentAccountsResponse{
-		Claude: accounts[domain.AgentAccountProviderClaude], Codex: accounts[domain.AgentAccountProviderCodex], Bindings: bindings,
+		Claude: accounts[domain.AgentAccountProviderClaude], Codex: accounts[domain.AgentAccountProviderCodex], Agy: accounts[domain.AgentAccountProviderAgy], Bindings: bindings,
 	})
 }
 

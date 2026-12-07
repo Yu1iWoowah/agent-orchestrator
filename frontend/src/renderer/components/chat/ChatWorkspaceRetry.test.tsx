@@ -70,7 +70,7 @@ describe("ChatWorkspace retry", () => {
 		{ autoResume: true, action: "Cancel auto-resume" },
 	])("keeps $action available when pagination omits the prompt", async ({ autoResume, action }) => {
 		const snapshot = limitedSnapshot(autoResume);
-		snapshot.turns[0]!.usageLimit!.resetsAt = new Date(Date.now() - 1_000).toISOString();
+		snapshot.turns[0]!.usageLimit!.resetsAt = autoResume ? new Date(Date.now() - 1_000).toISOString() : undefined;
 		snapshot.items = snapshot.items.filter((item) => item.kind !== "message" || item.role !== "user");
 		snapshot.hasMoreBefore = true;
 		snapshot.oldestSequence = 2;
@@ -101,7 +101,7 @@ describe("ChatWorkspace retry", () => {
 
 	it("keeps an earlier limited turn resumable when pagination omits its prompt", async () => {
 		const snapshot = limitedSnapshot();
-		snapshot.turns[0]!.usageLimit!.resetsAt = new Date(Date.now() - 1_000).toISOString();
+		snapshot.turns[0]!.usageLimit!.resetsAt = undefined;
 		snapshot.items = snapshot.items.filter((item) => item.kind !== "message" || item.role !== "user");
 		snapshot.hasMoreBefore = true;
 		snapshot.oldestSequence = 2;

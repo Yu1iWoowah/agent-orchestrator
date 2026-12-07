@@ -35,7 +35,7 @@ describe("spawn composer", () => {
 	// field rather than a row of chips stacked above it.
 	it("draws attachments inside the composer pill, over the field", () => {
 		expect(spawn).toContain("<ComposerAttachmentTray");
-		const pill = composer.slice(composer.indexOf("<View style={styles.composer}>"));
+		const pill = composer.slice(composer.indexOf("<View style={styles.composer}"));
 		expect(pill.indexOf("{attachments}")).toBeGreaterThan(0);
 		expect(pill.indexOf("{attachments}")).toBeLessThan(pill.indexOf("<TextInput"));
 		for (const controls of platformControls) {
@@ -65,13 +65,15 @@ describe("spawn composer", () => {
 		expect(finish).toContain('if (current !== "recording") return;');
 		expect(finish).toContain("device.stop();");
 		expect(finish.slice(finish.indexOf('if (current !== "recording") return;'))).not.toContain('setPhase("idle")');
-		expect(spawn).toContain('disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || loading || listening || voice.state === "transcribing" || Boolean(planBlock)}');
+		expect(spawn).toContain('disabled={!selectedHostId || (!config && !cloudSelected) || !projectId || !harness || busy || modelLoading || projectDetailsPending || loading || listening || voice.state === "transcribing" || Boolean(planBlock)}');
 	});
 
 	// The machine's catalog loads before a project is chosen, so a project is
 	// not part of the guard.
 	it("clears model loading when changing to a machine without a ready model request", () => {
-		expect(spawn).toContain('if (!config || !requestedHostId || !harness) { setModelCatalog(undefined); setModelLoading(false); return; }');
+		expect(spawn).toContain('if (!requestedHostId || !harness) { loadedFor.current.models = undefined; setModelCatalog(undefined); setModelLoading(false); return; }');
+		// A machine whose connection is away (or not up yet) stops loading too, and keeps what it showed.
+		expect(spawn).toContain('if (!config) { setModelLoading(false); return; }');
 	});
 });
 
@@ -94,7 +96,7 @@ describe("spawn effort", () => {
 	// daemon has no model to check it against (#7979).
 	it("sends no stand-in fallback effort with the default model", () => {
 		expect(spawn).toContain("const usingStandIn = !runningModel && effortModel !== undefined;");
-		expect(spawn).toContain("const chosenEffort = spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn);");
+		expect(spawn).toContain("const chosenEffort = spawnEffortToSend(effortChoices, effort, effortModel, usingStandIn, cloudSelected);");
 	});
 });
 

@@ -1,11 +1,12 @@
 /**
- * The orchestrator chat draws worker traffic as rows. These pin what a reader
- * keeps when it does: a quiet reply still copies and rolls back, a reply that asks
- * something stays a full reply, and a turn with no reply still shows its work.
+ * The orchestrator chat draws a spawned worker as a row in a spawn tree under its
+ * turn until it answers, and worker traffic as rows. These pin what a reader keeps when it does:
+ * a quiet reply still copies and rolls back, a reply that asks something stays a
+ * full reply, and a turn with no reply still shows its work.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act,  render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -58,13 +59,13 @@ function snapshot(items: ConversationItem[], turnState: "completed" | "running" 
 	};
 }
 
-function renderOrchestrator(items: ConversationItem[], onRollback = vi.fn(), workspaces: WorkspaceSummary[] = [], sessionRole: "orchestrator" | "worker" = "orchestrator", turnState: "completed" | "running" = "completed") {
+function renderOrchestrator(items: ConversationItem[], onRollback = vi.fn(), workspaces: WorkspaceSummary[] = [], sessionRole: "orchestrator" | "worker" = "orchestrator", turnState: "completed" | "running" = "completed", onSessionLinkOpen?: (url: string) => void) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	queryClient.setQueryData(workspaceQueryKey, workspaces);
 	render(
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
-				<ChatWorkspace snapshot={snapshot(items, turnState)} sessionRole={sessionRole} onRollback={onRollback} />
+				<ChatWorkspace snapshot={snapshot(items, turnState)} sessionRole={sessionRole} onRollback={onRollback} onSessionLinkOpen={onSessionLinkOpen} />
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -72,72 +73,16 @@ function renderOrchestrator(items: ConversationItem[], onRollback = vi.fn(), wor
 }
 
 describe("orchestrator worker updates", () => {
-	it("shows one collapsed spawn group and an idle worker when the daemon also recorded the spawn", async () => {
-		const workspaces = [{
-			id: "proj", name: "proj", path: "/tmp/proj",
-			sessions: [{ id: "proj-288", workspaceId: "proj", title: "Audit usage", provider: "codex", kind: "worker", status: "idle", prs: [] }],
-		}] as unknown as WorkspaceSummary[];
-		const spawn = {
-			...command("t1", 1, "ao spawn --project proj --name 'Audit usage'"),
-			detail: { command: "ao spawn --project proj --name 'Audit usage'", output: 'spawned session proj-288 "Audit usage" (idle)' },
-		};
-		const action: ConversationActivity = {
-			kind: "activity", id: "ao-action:session.spawned:proj-288", sequence: 13, revision: 0,
-			activityKind: "ao_action", status: "completed", summary: "Spawned an agent", createdAt: at(1),
-			detail: { action: "session.spawned", operationId: "proj-288", targetSessionId: "proj-288" },
-		};
-		renderOrchestrator([automation("t1", 1, "Check current usage."), spawn, reply("t1", 1, "Worker started."), action], vi.fn(), workspaces);
-
-		// The agents a turn spawned fold with its work.
-		await userEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
-		const group = screen.getByRole("button", { name: "Spawned 1 agent" });
-		expect(group).toHaveAttribute("aria-expanded", "false");
-		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
-		expect(screen.queryByText("Audit usage")).not.toBeInTheDocument();
-		await userEvent.click(group);
-		expect(group).toHaveAttribute("aria-expanded", "true");
-		expect(screen.getByText("Audit usage")).toBeInTheDocument();
-		const idle = screen.getByText("Idle");
-		expect(idle.parentElement?.querySelector(".animate-spin")).toBeNull();
+	const worker = (overrides: Record<string, unknown> = {}) => [{
+		id: "proj", name: "proj", path: "/tmp/proj",
+		sessions: [{ id: "proj-288", workspaceId: "proj", title: "Audit usage", provider: "codex", kind: "worker", status: "idle", prs: [], ...overrides }],
+	}] as unknown as WorkspaceSummary[];
+	const spawnCommand = (id = "proj-288", status: ConversationActivity["status"] = "completed"): ConversationActivity => ({
+		...command("t1", 1, "ao spawn --project proj --name 'Audit usage'"),
+		status,
+		detail: { command: "ao spawn --project proj --name 'Audit usage'", ...(status === "completed" ? { output: `spawned session ${id} "Audit usage" (idle)` } : {}) },
 	});
-
-	it("keeps a structured spawn action when no command group represents it", () => {
-		const action: ConversationActivity = {
-			kind: "activity", id: "action", sequence: 2, revision: 0, activityKind: "ao_action",
-			status: "completed", summary: "Spawned an agent", createdAt: at(1),
-			detail: { action: "session.spawned", operationId: "proj-288", targetSessionId: "proj-288" },
-		};
-		renderOrchestrator([automation("t1", 1, "Check current usage."), action]);
-		expect(screen.getByText("Spawned an agent")).toBeInTheDocument();
-	});
-
-	it("keeps an action filed under a rolled-back turn on its own line", () => {
-		const action: ConversationActivity = {
-			kind: "activity", id: "ao-action:session.spawned:proj-9", turnId: "t2", sequence: 25, revision: 0, activityKind: "ao_action",
-			status: "completed", summary: "Spawned an agent", createdAt: at(2),
-			detail: { action: "session.spawned", operationId: "proj-9", targetSessionId: "proj-9" },
-		};
-		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		queryClient.setQueryData(workspaceQueryKey, []);
-		render(
-			<QueryClientProvider client={queryClient}>
-				<TooltipProvider>
-					<ChatWorkspace
-						snapshot={{
-							...chatFixtureEmpty, latestSequence: 25,
-							items: [automation("t1", 1, "Check usage."), reply("t1", 1, "Checked."), action],
-							turns: [
-								{ id: "t1", state: "completed", providerTurnId: "provider-t1", requestedAt: at(1), completedAt: at(1) },
-								{ id: "t2", state: "completed", providerTurnId: "provider-t2", requestedAt: at(2), completedAt: at(2), rolledBack: true },
-							],
-						}}
-						sessionRole="orchestrator"
-					/>
-				</TooltipProvider>
-			</QueryClientProvider>,
-		);
-		expect(screen.getByText("Spawned an agent")).toBeInTheDocument();
-	});
+	const startedReply = { ...reply("t1", 1, "Worker started."), sequence: 13 };
 
 	it("hides the matching action as soon as the command completes during a running turn", () => {
 		const spawn = {
@@ -153,57 +98,38 @@ describe("orchestrator worker updates", () => {
 		expect(screen.queryByText("Spawned an agent")).not.toBeInTheDocument();
 	});
 
-	it("keeps a distinct structured spawn next to the command spawn group", async () => {
-		const spawn = {
-			...command("t1", 1, "ao spawn --project proj"),
-			detail: { command: "ao spawn --project proj", output: 'spawned session proj-288 "Audit" (idle)' },
-		};
-		const action: ConversationActivity = {
-			kind: "activity", id: "ao-action:session.spawned:proj-289", sequence: 13, revision: 0,
-			activityKind: "ao_action", status: "completed", summary: "Spawned an agent", createdAt: at(1),
-			detail: { action: "session.spawned", operationId: "proj-289", targetSessionId: "proj-289" },
-		};
-		renderOrchestrator([automation("t1", 1, "Check usage."), spawn, reply("t1", 1, "Started."), action]);
-		await userEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
-		expect(screen.getByRole("button", { name: "Spawned 1 agent" })).toBeInTheDocument();
-		expect(screen.getByText("Spawned an agent")).toBeInTheDocument();
-	});
-
 	it.each([
-		["provisioning", { provisionState: "provisioning" }, "Spawning", true],
+		["provisioning", { provisionState: "provisioning" }, "Starting", true],
 		["active", { status: "working", activity: { state: "active" } }, "Working", true],
 		["idle", { status: "idle", activity: { state: "idle" } }, "Idle", false],
 		["exited", { status: "exited", activity: { state: "exited" } }, "Exited", false],
 		["terminated", { status: "terminated", isTerminated: true }, "Terminated", false],
+		["terminated while waiting for input", { status: "terminated", isTerminated: true, activity: { state: "waiting_input" } }, "Terminated", false],
 		["failed start", { provisionState: "failed" }, "Start failed", false],
 		["status needs input", { status: "needs_input" }, "Needs input", false],
 		["PR waiting input", { status: "needs_input", prs: [{ number: 94, state: "open", ci: "pending", review: "pending", mergeability: "unknown" }] }, "Needs input", false],
 		["activity waiting input", { activity: { state: "waiting_input" } }, "Needs input", false],
 		["activity blocked", { activity: { state: "blocked" } }, "Needs input", false],
-		["checking", { statusReadiness: "checking" }, "Checking status", false],
+		["checking", { statusReadiness: "checking" }, "Checking", false],
+		["PR in review", { status: "idle", activity: { state: "idle" }, kanbanColumn: "needs_review", displayStatus: "Needs human review" }, "In review", false],
+		["PR ready", { status: "idle", activity: { state: "idle" }, kanbanColumn: "ready", displayStatus: "Mergeable" }, "Ready to merge", false],
+		["PR merged", { status: "idle", activity: { state: "idle" }, kanbanColumn: "ready", displayStatus: "Merged" }, "Merged", false],
+		["PR with failing CI", { status: "idle", activity: { state: "idle" }, displayStatus: "CI failing" }, "CI failing", false],
+		["working with a PR", { status: "working", activity: { state: "active" }, kanbanColumn: "needs_review", displayStatus: "Needs human review" }, "Working", true],
 		["unavailable", { statusReadiness: "unavailable" }, "Status unavailable", false],
 		["missing", null, "Status unavailable", false],
-	] as const)("shows %s child state without a false spinner", async (_case, child, label, spinning) => {
-		const workspaces = [{
-			id: "proj", name: "proj", path: "/tmp/proj",
-			sessions: child ? [{ id: "proj-288", workspaceId: "proj", title: "Audit usage", provider: "codex", kind: "worker", status: "idle", prs: [], ...child }] : [],
-		}] as unknown as WorkspaceSummary[];
-		const spawn = {
-			...command("t1", 1, "ao spawn --project proj"),
-			detail: { command: "ao spawn --project proj", output: 'spawned session proj-288 "Audit" (idle)' },
-		};
-		renderOrchestrator([automation("t1", 1, "Check usage."), spawn, reply("t1", 1, "Started.")], vi.fn(), workspaces);
-		await userEvent.click(screen.getByRole("button", { name: /^Worked for/ }));
-		await userEvent.click(screen.getByRole("button", { name: "Spawned 1 agent" }));
-		const line = screen.getByText(label).parentElement;
-		expect(line?.querySelector(".animate-spin") !== null).toBe(spinning);
+	] as const)("shows %s child state without a false spinner", (_case, child, label, spinning) => {
+		const workspaces = child ? worker(child) : ([{ id: "proj", name: "proj", path: "/tmp/proj", sessions: [] }] as unknown as WorkspaceSummary[]);
+		renderOrchestrator([automation("t1", 1, "Check usage."), spawnCommand(), startedReply], vi.fn(), workspaces);
+		const line = within(screen.getByTestId("spawned-agent")).getByText(label).parentElement;
+		expect(line?.querySelector('[data-testid="lattice-loader"]') !== null).toBe(spinning);
 	});
 
 	it("draws a report batch as one line that opens to its rows, and the orchestrator's answer as a normal reply", async () => {
 		renderOrchestrator([
 			report("t1", 1, "[done] [Check regressions](ao://sessions/proj/proj-288)\nOne strong candidate: #7043\nScreened 58 PRs."),
 			command("t1", 1, "gh pr merge 7054"),
-			reply("t1", 2, "Merged [#7054](https://github.com/o/r/pull/7054)."),
+			reply("t1", 2, "Merged [#7054](https://github.com/o/r/pull/7054). Close #7043 too?"),
 		]);
 
 		const line = screen.getByRole("button", { name: "1 Agent Report" });
@@ -240,7 +166,7 @@ describe("orchestrator worker updates", () => {
 		}] as unknown as WorkspaceSummary[];
 		renderOrchestrator([
 			automation("t1", 1, "[from proj-187] Rebased #5051; disk full during validation, retrying."),
-			reply("t1", 2, "Noted."),
+			reply("t1", 2, "Should I free some disk?"),
 		], vi.fn(), workspaces);
 
 		const row = screen.getByTestId("worker-update");
@@ -248,35 +174,6 @@ describe("orchestrator worker updates", () => {
 		expect(row).toHaveTextContent("Rebased #5051");
 		expect(row).not.toHaveTextContent("[from");
 		expect(within(row).getByRole("link", { name: "PR 5051 rebase" })).toHaveAttribute("href", "ao://sessions/proj/proj-187");
-	});
-
-	it("draws AO's task-naming prompt as the name it produced", () => {
-		renderOrchestrator([
-			automation("t1", 1, "AO TASK TITLE UPDATE\nChoose a concise task title from the brief and run:\nao session rename proj-150 \"<title>\""),
-			command("t1", 1, 'ao session rename proj-150 "Chat Link Browser"'),
-			reply("t1", 2, "Renamed the worker task to **Chat Link Browser**."),
-		]);
-
-		expect(screen.getByText("Chat Link Browser", { selector: "span" }).closest("p")).toHaveTextContent("New task named Chat Link Browser");
-		expect(screen.queryByText(/AO TASK TITLE UPDATE/)).not.toBeInTheDocument();
-	});
-
-	it("draws nothing for reports sent with a human message", () => {
-		const envelope = [
-			"Reports since your previous turn:", "",
-			"[needs_input] [iOS pages](ao://sessions/proj/proj-286)", "Tunnel or loopback?", "",
-			"[done] [Menus](ao://sessions/proj/proj-285)", "Menus render.",
-		].join("\n");
-		const human: ConversationMessage = {
-			kind: "message", id: "t1-human", turnId: "t1", sequence: 10, revision: 0, role: "user", origin: "human",
-			streaming: false, createdAt: at(1), text: `How is it going?\n\n<ao-worker-reports>\n${envelope}\n</ao-worker-reports>`,
-		};
-		renderOrchestrator([human, reply("t1", 2, "Both moved.")]);
-
-		expect(screen.getByText("How is it going?")).toBeInTheDocument();
-		expect(screen.queryByTestId("worker-reports")).not.toBeInTheDocument();
-		expect(screen.queryByTestId("worker-update")).not.toBeInTheDocument();
-		expect(screen.queryByText(/iOS pages/)).not.toBeInTheDocument();
 	});
 
 	it("keeps reports a worker's steer carried under that steer after the turn settles", async () => {
@@ -315,7 +212,7 @@ describe("orchestrator worker updates", () => {
 
 	it("draws one logo per sender on the reports line", () => {
 		const entries = [1, 2, 3, 4].map((n) => `[done] [Menus](ao://sessions/proj/proj-285)\nStep ${n}.`).join("\n\n");
-		renderOrchestrator([report("t1", 1, entries), reply("t1", 2, "Noted.")]);
+		renderOrchestrator([report("t1", 1, entries), reply("t1", 2, "Which one first?")]);
 		const line = screen.getByRole("button", { name: /^4 Agent Reports/ });
 		expect(line.querySelectorAll("[data-report-logo]")).toHaveLength(1);
 		expect(line).not.toHaveTextContent("...");
@@ -327,7 +224,8 @@ describe("orchestrator worker updates", () => {
 			command("t1", 1, "gh pr merge 7054"),
 		]);
 
-		await userEvent.click(screen.getByRole("button", { name: "1 Agent Report" }));
+		await userEvent.click(screen.getByRole("button", { name: /^1 background update/ }));
+		await userEvent.click(within(screen.getByTestId("background-turn")).getAllByRole("button")[0]!);
 		expect(screen.getByTestId("worker-update")).toHaveTextContent("Menus");
 		expect(screen.queryByTestId("orchestrator-reply")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /^Worked for/ })).toBeInTheDocument();

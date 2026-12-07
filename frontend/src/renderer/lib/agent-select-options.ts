@@ -118,10 +118,19 @@ function isConfirmedAgent(agent: AgentInfo): boolean {
 		["authorized", "not_applicable", "configured"].includes(agent.authentication.state);
 }
 
+// How much AO knows about an agent: confirmed installed and signed in, found
+// installed with sign-in not checked yet, or not checked at all.
+function readinessTier(agent: AgentInfo): number {
+	if (isConfirmedAgent(agent)) return 2;
+	return agent.installation.state === "installed" ? 1 : 0;
+}
+
 /**
  * The agents a new project can start on, most preferred first. Agents AO found
- * installed and signed in come before agents it has not confirmed yet; within
- * each group, AO's integration priority decides. Missing or signed-out agents
+ * installed and signed in come first, then agents it found installed but whose
+ * sign-in it has not checked, then agents it has not checked at all, so an
+ * agent that may not be installed never beats one that is. Within each group,
+ * AO's integration priority decides. Missing or signed-out agents
  * are left out. "configured" counts as signed in: AO cannot verify most
  * credentials, and that is not a reason to pass over an agent.
  */
@@ -131,7 +140,7 @@ export function preferredAgentList(agents: readonly AgentInfo[]): string[] {
 		.filter(isLaunchableAgent)
 		.sort(
 			(a, b) =>
-				Number(isConfirmedAgent(b)) - Number(isConfirmedAgent(a)) ||
+				readinessTier(b) - readinessTier(a) ||
 				priority(a) - priority(b) ||
 				agentLabelCompare(a, b),
 		)
@@ -204,6 +213,15 @@ export function isReadyAgent(agent: AgentInfo): boolean {
 /** Unknown readiness is not a rejection; only definite failures block launch. */
 export function isLaunchableAgent(agent: AgentInfo): boolean {
 	return agent.installation.state !== "not_installed" && agent.authentication.state !== "unauthorized";
+}
+
+/**
+ * Whether AO has found a launchable agent installed. A pick saved to an
+ * existing project needs one: with every agent unchecked the ranking always
+ * starts with Claude Code, installed or not.
+ */
+export function hasInstalledAgent(agents: readonly AgentInfo[]): boolean {
+	return agents.some((agent) => isLaunchableAgent(agent) && agent.installation.state === "installed");
 }
 
 export function buildRankedAgentOptions({
