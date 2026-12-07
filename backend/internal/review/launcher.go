@@ -1303,6 +1303,12 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 			}
 		}
 	}
+	// The account goes first and the custom endpoint after it, as for a worker:
+	// a user's endpoint replaces the bound account's login.
+	accountEnv, accountErr := l.accountEnv(ctx, spec)
+	for key, value := range accountEnv {
+		env[key] = value
+	}
 	// Use the same endpoint snapshot that command construction received, as
 	// resolved, so the variables it clears stay blank even when the project
 	// sets them.
@@ -1343,11 +1349,7 @@ func (l *agentLauncher) runtimeEnv(ctx context.Context, spec LaunchSpec, argv []
 			env[key] = value
 		}
 	}
-	accountEnv, err := l.accountEnv(ctx, spec)
-	for key, value := range accountEnv {
-		env[key] = value
-	}
-	return env, err
+	return env, accountErr
 }
 
 func (l *agentLauncher) ensureAOShimDir() (string, error) {

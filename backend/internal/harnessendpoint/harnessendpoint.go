@@ -153,8 +153,10 @@ func (s Spec) envNames() []string {
 // saved endpoint arrives already resolved by ProjectEnv, project values
 // included and validated, and is returned as is, so the project is never
 // read twice and the URL checked there is the URL the process runs with.
-// Without one, the project's own endpoint variables apply. An active endpoint
-// always blanks competing credentials and provider switches.
+// Without one, the project's own endpoint variables apply only when the
+// project sets the endpoint URL: a project key alone is not an endpoint, so
+// the result is empty and a bound account's login still wins over it. An
+// active endpoint always blanks competing credentials and provider switches.
 func (s Spec) WithProjectEnv(stored, project map[string]string, caseInsensitive bool) map[string]string {
 	env := make(map[string]string, len(stored))
 	maps.Copy(env, stored)
@@ -177,6 +179,9 @@ func (s Spec) WithProjectEnv(stored, project map[string]string, caseInsensitive 
 				}
 			}
 		}
+	}
+	if strings.TrimSpace(env[s.BaseURLEnv]) == "" {
+		return map[string]string{}
 	}
 	if s.activeIn(env) {
 		for _, name := range s.ClearEnv {

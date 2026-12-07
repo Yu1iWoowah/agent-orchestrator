@@ -8094,14 +8094,10 @@ func (m *Manager) runtimeEnvWithBindingPolicy(id domain.SessionID, project domai
 	// The project's own endpoint values apply even when the saved endpoint
 	// does not (none is saved, or the project moved to another origin), as for
 	// reviewers: Codex's AO-prefixed keys are otherwise stripped with other
-	// project env and never restored. Without a saved endpoint they apply only
-	// when the project sets the endpoint URL: a project key alone is not an
-	// endpoint, and a bound account's login still wins over it.
+	// project env and never restored. WithProjectEnv leaves a project key
+	// without the endpoint URL out, so a bound account's login still wins.
 	if spec, ok := harnessendpoint.Lookup(string(harness)); ok {
-		withProject := spec.WithProjectEnv(endpointEnv, projectEnv, caseInsensitive)
-		if endpointEnv != nil || strings.TrimSpace(withProject[spec.BaseURLEnv]) != "" {
-			endpointEnv = withProject
-		}
+		endpointEnv = spec.WithProjectEnv(endpointEnv, projectEnv, caseInsensitive)
 	}
 	env := spawnEnvForOS(id, project, issue, m.dataDir, projectEnv, caseInsensitive)
 	// projectSets reports whether the project sets key itself, matching
