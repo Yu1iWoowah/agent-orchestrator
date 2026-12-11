@@ -122,11 +122,12 @@ func (b *Bot) chooseProjects(ctx context.Context, ev Event, say func(string)) ([
 	return nil, nil
 }
 
+// projectIDChars are the characters a project id may contain.
+const projectIDChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
+
 // namedProjects returns the project ids written as words in text, in order.
 func namedProjects(text string, ids []string) []string {
-	words := strings.FieldsFunc(text, func(r rune) bool {
-		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-')
-	})
+	words := strings.FieldsFunc(text, func(r rune) bool { return !strings.ContainsRune(projectIDChars, r) })
 	var named []string
 	for _, word := range words {
 		if slices.Contains(ids, word) && !slices.Contains(named, word) {

@@ -42,7 +42,8 @@ func ReadJoins(stateDir, project string) ([]Join, error) {
 		return nil, err
 	}
 	var joins []Join
-	return joins, json.Unmarshal(data, &joins)
+	err = json.Unmarshal(data, &joins)
+	return joins, err
 }
 
 // WriteJoins replaces project's join file. The directory is 0700 and the file

@@ -13,13 +13,13 @@ import (
 
 // Event is the app_mention event the bot acts on.
 type Event struct {
-	Type       string `json:"type"`
-	User       string `json:"user"`
-	BotID      string `json:"bot_id"`
-	Text       string `json:"text"`
-	TS         string `json:"ts"`
-	ThreadTS   string `json:"thread_ts"`
-	Channel    string `json:"channel"`
+	Type       string      `json:"type"`
+	User       string      `json:"user"`
+	BotID      string      `json:"bot_id"`
+	Text       string      `json:"text"`
+	TS         string      `json:"ts"`
+	ThreadTS   string      `json:"thread_ts"`
+	Channel    string      `json:"channel"`
 	BotProfile *botProfile `json:"bot_profile"`
 }
 
@@ -38,15 +38,15 @@ type envelope struct {
 func listen(ctx context.Context, api *API, log io.Writer, handle func(Event)) error {
 	for {
 		wsURL, err := api.OpenConnection(ctx)
+		if ctx.Err() != nil {
+			return nil //nolint:nilerr // Ctrl-C stops serve; it is not a failure.
+		}
 		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
 			return err
 		}
 		err = connect(ctx, wsURL, log, handle)
 		if ctx.Err() != nil {
-			return nil
+			return nil //nolint:nilerr // Ctrl-C stops serve; it is not a failure.
 		}
 		if err != nil {
 			_, _ = fmt.Fprintf(log, "slack-bot: Socket Mode connection ended (%v); reconnecting\n", err)
@@ -60,7 +60,10 @@ func listen(ctx context.Context, api *API, log io.Writer, handle func(Event)) er
 // connection fails. Every envelope with an id is acknowledged before its
 // event is handed off, so Slack does not redeliver it.
 func connect(ctx context.Context, wsURL string, log io.Writer, handle func(Event)) error {
-	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	conn, response, err := websocket.Dial(ctx, wsURL, nil)
+	if response != nil && response.Body != nil {
+		defer func() { _ = response.Body.Close() }()
+	}
 	if err != nil {
 		// The URL carries a connection ticket; keep it out of the log.
 		var urlErr *url.Error

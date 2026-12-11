@@ -38,13 +38,13 @@ func LoadTokens(stateDir string) (Tokens, error) {
 	data, err := os.ReadFile(path) // #nosec G304 -- fixed file under the AO state dir.
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return Tokens{}, fmt.Errorf("Slack token file %s does not exist; create it as described in docs/slack-bot.md", path)
+			return Tokens{}, fmt.Errorf("slack token file %s does not exist; create it as described in docs/slack-bot.md", path)
 		}
 		return Tokens{}, fmt.Errorf("read Slack token file %s: %w", path, errors.Unwrap(err))
 	}
 	var tokens Tokens
 	if json.Unmarshal(data, &tokens) != nil || strings.TrimSpace(tokens.AppToken) == "" || strings.TrimSpace(tokens.BotToken) == "" {
-		return Tokens{}, fmt.Errorf("Slack token file %s must be JSON with non-empty appToken and botToken", path)
+		return Tokens{}, fmt.Errorf("slack token file %s must be JSON with non-empty appToken and botToken", path)
 	}
 	return tokens, nil
 }
@@ -63,11 +63,11 @@ func NewAPI(base string, httpClient *http.Client, tokens Tokens) *API {
 
 // Message is a Slack message as conversations.history/replies return it.
 type Message struct {
-	User       string `json:"user"`
-	BotID      string `json:"bot_id"`
-	Text       string `json:"text"`
-	TS         string `json:"ts"`
-	ThreadTS   string `json:"thread_ts"`
+	User       string      `json:"user"`
+	BotID      string      `json:"bot_id"`
+	Text       string      `json:"text"`
+	TS         string      `json:"ts"`
+	ThreadTS   string      `json:"thread_ts"`
 	BotProfile *botProfile `json:"bot_profile"`
 }
 
