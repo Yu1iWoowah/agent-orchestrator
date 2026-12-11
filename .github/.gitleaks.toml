@@ -253,4 +253,10 @@ title = "gitleaks config"
         # (backend/internal/cli/render_images_test.go), split in #8550;
         # this #6378 merge of main from before that split still carries it.
         "fc3d1db67f311a03187807b4f4a7f15601f06144",
+        # CGB-PR3: Slack token placeholders in backend/internal/slackbot/api.go,
+        # handler_test.go and docs/slack-bot.md, changed in 7a54cfd8; these
+        # three PR commits still carry the strings.
+        "3b40ad0bd816a112d49c0ca70dd42dbcda64c4a8",
+        "e9ebd314c6881c7d91efd8aa4a90dfbc8e95dd8f",
+        "cbaa238c669db92deb51fb11318ccba10d2a58f6",
     ]
