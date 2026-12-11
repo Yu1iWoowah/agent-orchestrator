@@ -47,8 +47,7 @@ func replyPrefix(project string) string {
 // this page. Without one, a full page is returned whole (its last reply may
 // be on an earlier page, so truncated is set), and a shorter page means the
 // project never spoke here, so it gets the latest firstTimeCount messages.
-// The triggering message is left out: it is quoted separately.
-func (d discussion) since(project, botUserID, triggerTS string) (messages []Message, truncated bool) {
+func (d discussion) since(project, botUserID string) (messages []Message, truncated bool) {
 	prefix := replyPrefix(project)
 	start := -1
 	for i := len(d.messages) - 1; i >= 0; i-- {
@@ -65,7 +64,7 @@ func (d discussion) since(project, botUserID, triggerTS string) (messages []Mess
 	default:
 		messages = d.messages[max(0, len(d.messages)-firstTimeCount):]
 	}
-	return slices.DeleteFunc(slices.Clone(messages), func(m Message) bool { return m.TS == triggerTS }), truncated
+	return messages, truncated
 }
 
 // speaker labels a message's author: the bot's own messages already carry

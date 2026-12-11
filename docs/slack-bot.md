@@ -47,7 +47,7 @@ settings:
 1. **App-Level Token（`xapp-` 開頭）**：「Basic Information」→「App-Level Tokens」→
    「Generate Token and Scopes」→ 加 scope `connections:write` →「Generate」。
 2. **Bot Token（`xoxb-` 開頭）**：「OAuth & Permissions」→「Bot User OAuth Token」。
-3. 用編輯器建立 `~/.ao/slack-bot/tokens.json`（有設 `AO_DATA_DIR` 時是 `$AO_DATA_DIR/slack-bot/tokens.json`），
+3. 用編輯器建立 `~/.ao/data/slack-bot/tokens.json`（有設 `AO_DATA_DIR` 時是 `$AO_DATA_DIR/slack-bot/tokens.json`），
    目錄權限 0700、檔案權限 0600：
 
 ```json
@@ -55,8 +55,8 @@ settings:
 ```
 
 ```bash
-mkdir -p -m 700 ~/.ao/slack-bot
-chmod 600 ~/.ao/slack-bot/tokens.json
+mkdir -p -m 700 ~/.ao/data/slack-bot
+chmod 600 ~/.ao/data/slack-bot/tokens.json
 ```
 
 token 只放在這個檔案：不要貼到任何對話、指令列或環境變數。`serve` 只從這個檔讀，錯誤訊息只寫檔案路徑。

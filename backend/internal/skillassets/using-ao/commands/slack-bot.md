@@ -5,7 +5,7 @@ their own terminal; it answers `@AO` mentions in Slack. An orchestrator joins
 or leaves a Slack channel for its project with `join` and `leave`.
 
 `join`, `leave` and `list` only edit this project's file under
-`~/.ao/slack-bot/joins/`. They do not read the Slack tokens, call Slack, or
+`~/.ao/data/slack-bot/joins/`. They do not read the Slack tokens, call Slack, or
 talk to `serve`, which rereads the files on every mention. Join state belongs
 to the project, so it carries over when the orchestrator is replaced.
 
@@ -30,7 +30,7 @@ ask the user for a link.
 | `join <slack-link>` | Adds the link's channel to this project. Joining a channel twice keeps one entry. Prints `已加入頻道 <channel id>。第一次在 Slack 被 @ 時會讀到加入前最近 50 則。若 AO 機器人還不在該頻道，請在頻道輸入 /invite @AO`; pass that on to the user. |
 | `leave <slack-link>` | Removes the link's channel from this project. Any link into the channel works. Prints `已離開頻道 <channel id>`. |
 | `list` | Prints each joined channel id and the link it was joined with, one per line, tab separated. |
-| `serve` | Runs the bot over Slack Socket Mode until Ctrl-C. Reads tokens only from `~/.ao/slack-bot/tokens.json`. For the user, not for agents: see `docs/slack-bot.md`. |
+| `serve` | Runs the bot over Slack Socket Mode until Ctrl-C. Reads tokens only from `~/.ao/data/slack-bot/tokens.json`. For the user, not for agents: see `docs/slack-bot.md`. |
 
 `join`, `leave` and `list` take the project from `AO_PROJECT_ID`, which every
 Orchestrator session has.

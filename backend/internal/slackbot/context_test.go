@@ -43,7 +43,7 @@ func TestDiscussionSinceTheProjectsLastReply(t *testing.T) {
 		wantTruncated bool
 	}{
 		{name: "after the last real reply, skipping notices and other speakers' prefixes", d: discussion{messages: page}, project: "P",
-			want: []string{"after", "[Q 主控] another project", "AO：P 主控這一輪未完成（failed），請重新 @ 或到 Orchestrator 查看", "[P 主控] quoted by dot"}},
+			want: []string{"after", "[Q 主控] another project", "AO：P 主控這一輪未完成（failed），請重新 @ 或到 Orchestrator 查看", "[P 主控] quoted by dot", "<@UAO> trigger"}},
 		{name: "a project that never spoke gets the latest 50", d: discussion{messages: numbered(60)}, project: "P",
 			want: texts(numbered(60)[10:])},
 		{name: "a full page without a reply is sent whole and marked", d: discussion{messages: numbered(200), full: true}, project: "P",
@@ -51,7 +51,7 @@ func TestDiscussionSinceTheProjectsLastReply(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, truncated := tc.d.since(tc.project, "UAO", "1.7")
+			got, truncated := tc.d.since(tc.project, "UAO")
 			if !slices.Equal(texts(got), tc.want) || truncated != tc.wantTruncated {
 				t.Fatalf("since = %q (truncated %v), want %q (truncated %v)", texts(got), truncated, tc.want, tc.wantTruncated)
 			}

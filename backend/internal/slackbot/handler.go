@@ -181,7 +181,7 @@ func (b *Bot) forward(ctx context.Context, ev Event, project string, d discussio
 		say(fmt.Sprintf("AO：%s 主控沒有收到訊息：%v", project, err))
 		return
 	}
-	messages, truncated := d.since(project, b.botUserID, ev.TS)
+	messages, truncated := d.since(project, b.botUserID)
 	body := struct {
 		Text            string `json:"text"`
 		ClientMessageID string `json:"clientMessageId"`

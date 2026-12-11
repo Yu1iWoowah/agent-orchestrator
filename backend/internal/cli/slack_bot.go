@@ -33,14 +33,14 @@ func newSlackBotCommand(c *commandContext) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			tokens, err := slackbot.LoadTokens(cfg.StateDir)
+			tokens, err := slackbot.LoadTokens(cfg.DataDir)
 			if err != nil {
 				return err
 			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			api := slackbot.NewAPI(slackbot.DefaultAPIBase, &http.Client{Timeout: 30 * time.Second}, tokens)
-			return slackbot.New(api, mcpserver.NewDaemonClient(), cfg.StateDir, c.deps.Err).Run(ctx)
+			return slackbot.New(api, mcpserver.NewDaemonClient(), cfg.DataDir, c.deps.Err).Run(ctx)
 		},
 	})
 	cmd.AddCommand(&cobra.Command{
@@ -125,7 +125,7 @@ func slackBotProject() (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	return cfg.StateDir, project, nil
+	return cfg.DataDir, project, nil
 }
 
 func slackBotTarget(link string) (stateDir, project, channel string, err error) {
