@@ -45,7 +45,7 @@ func newFakeSlack(t *testing.T) *fakeSlack {
 }
 
 func (f *fakeSlack) api() *API {
-	return NewAPI(f.srv.URL+"/", f.srv.Client(), Tokens{AppToken: "xapp-test", BotToken: "xoxb-test"})
+	return NewAPI(f.srv.URL+"/", f.srv.Client(), Tokens{AppToken: "app-test", BotToken: "bot-test"})
 }
 
 func (f *fakeSlack) serve(w http.ResponseWriter, r *http.Request) {

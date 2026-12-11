@@ -21,10 +21,10 @@ import (
 const DefaultAPIBase = "https://slack.com/api/"
 
 // Tokens are the two Slack tokens the bot needs. They are read only from
-// <StateDir>/slack-bot/tokens.json, never from flags or the environment.
+// <DataDir>/slack-bot/tokens.json, never from flags or the environment.
 type Tokens struct {
 	AppToken string `json:"appToken"` // xapp-…, Socket Mode
-	BotToken string `json:"botToken"` // xoxb-…, Web API
+	BotToken string `json:"botToken"` // Bot User OAuth Token, Web API
 }
 
 // TokensPath is where the user puts the token file.

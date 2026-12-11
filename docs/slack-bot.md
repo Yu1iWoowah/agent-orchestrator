@@ -46,12 +46,12 @@ settings:
 
 1. **App-Level Token（`xapp-` 開頭）**：「Basic Information」→「App-Level Tokens」→
    「Generate Token and Scopes」→ 加 scope `connections:write` →「Generate」。
-2. **Bot Token（`xoxb-` 開頭）**：「OAuth & Permissions」→「Bot User OAuth Token」。
+2. **Bot Token**：「OAuth & Permissions」→「Bot User OAuth Token」。
 3. 用編輯器建立 `~/.ao/data/slack-bot/tokens.json`（有設 `AO_DATA_DIR` 時是 `$AO_DATA_DIR/slack-bot/tokens.json`），
    目錄權限 0700、檔案權限 0600：
 
 ```json
-{"appToken": "<貼上 xapp- token>", "botToken": "<貼上 xoxb- token>"}
+{"appToken": "<貼上 xapp- token>", "botToken": "<貼上 Bot User OAuth Token>"}
 ```
 
 ```bash
