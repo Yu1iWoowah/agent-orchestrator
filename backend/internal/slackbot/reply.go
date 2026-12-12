@@ -29,9 +29,10 @@ func (b *Bot) postReply(ctx context.Context, project, conversation, turnID strin
 				State string `json:"state"`
 			} `json:"turns"`
 			Messages []struct {
-				TurnID string `json:"turnId"`
-				Role   string `json:"role"`
-				Text   string `json:"text"`
+				TurnID           string `json:"turnId"`
+				ConsumedByTurnID string `json:"consumedByTurnId"`
+				Role             string `json:"role"`
+				Text             string `json:"text"`
 			} `json:"messages"`
 		}
 		if err := b.daemon.GetJSON(ctx, path, &snapshot); err != nil {
@@ -40,13 +41,27 @@ func (b *Bot) postReply(ctx context.Context, project, conversation, turnID strin
 			}
 			return
 		}
-		state := ""
+		state, found := "", false
 		for _, turn := range snapshot.Turns {
 			if turn.ID == turnID {
-				state = turn.State
+				state, found = turn.State, true
 			}
 		}
-		if !domain.TurnState(state).Terminal() {
+		if !found {
+			// A message batched into, or steered into, another turn leaves the
+			// turn list; follow the turn that consumed it. Without one there is
+			// no outcome to wait for, so say the turn did not finish.
+			next := ""
+			for _, m := range snapshot.Messages {
+				if m.TurnID == turnID && m.Role == string(domain.MessageRoleUser) {
+					next = m.ConsumedByTurnID
+				}
+			}
+			if next != "" {
+				turnID = next
+				continue
+			}
+		} else if !domain.TurnState(state).Terminal() {
 			continue
 		}
 		text := ""
