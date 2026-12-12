@@ -3,6 +3,7 @@ package mobilebridge
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -21,19 +22,26 @@ type recordingRunner struct {
 
 func (r *recordingRunner) run(ctx context.Context, args ...string) ([]byte, error) {
 	r.calls = append(r.calls, args)
+	if strings.Join(args, " ") == "status --json" {
+		return selfStatus("prasads-macbook-pro.tail057d04.ts.net"), nil
+	}
 	return []byte(r.out), r.err
+}
+
+func selfStatus(name string) []byte {
+	return []byte(fmt.Sprintf(`{"BackendState":"Running","Self":{"DNSName":%q}}`, name+"."))
 }
 
 func TestServeApplyIssuesExpectedArgv(t *testing.T) {
 	r := &recordingRunner{}
 	s := &Serve{Run: r.run}
-	if err := s.Apply(context.Background(), 54014); err != nil {
+	if err := s.Apply(context.Background(), 54014, 0); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if len(r.calls) != 1 {
-		t.Fatalf("calls = %d, want 1", len(r.calls))
+	if len(r.calls) != 2 {
+		t.Fatalf("calls = %d, want the holder check and the serve", len(r.calls))
 	}
-	got := strings.Join(r.calls[0], " ")
+	got := strings.Join(r.calls[1], " ")
 	want := "serve --bg --https=443 http://127.0.0.1:54014"
 	if got != want {
 		t.Errorf("argv = %q, want %q", got, want)
@@ -43,11 +51,11 @@ func TestServeApplyIssuesExpectedArgv(t *testing.T) {
 func TestServeClearIssuesOff(t *testing.T) {
 	r := &recordingRunner{}
 	s := &Serve{Run: r.run}
-	if err := s.Clear(context.Background()); err != nil {
+	if err := s.Clear(context.Background(), 54014); err != nil {
 		t.Fatalf("Clear: %v", err)
 	}
 	want := "serve --https=443 off"
-	if got := strings.Join(r.calls[0], " "); got != want {
+	if got := strings.Join(r.calls[len(r.calls)-1], " "); got != want {
 		t.Errorf("argv = %q, want %q", got, want)
 	}
 }
@@ -104,7 +112,7 @@ func TestServeTargetZeroWhenUnset(t *testing.T) {
 func TestServeApplyPropagatesError(t *testing.T) {
 	r := &recordingRunner{err: errors.New("exit status 1")}
 	s := &Serve{Run: r.run}
-	if err := s.Apply(context.Background(), 3011); err == nil {
+	if err := s.Apply(context.Background(), 3011, 0); err == nil {
 		t.Error("Apply returned nil, want the CLI error")
 	}
 }

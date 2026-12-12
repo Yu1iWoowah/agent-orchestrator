@@ -1,13 +1,15 @@
 package controllers
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -179,6 +182,9 @@ func (c *ConversationsController) Register(r chi.Router) {
 	r.Post("/sessions/{sessionId}/renders/check", c.checkRender)
 	r.Get("/sessions/{sessionId}/renders/{renderId}", c.renderFile)
 	r.Post("/sessions/{sessionId}/renders/{renderId}/artifact", c.saveRenderArtifact)
+	r.Post("/sessions/{sessionId}/media", c.publishMedia)
+	r.Get("/sessions/{sessionId}/media/{mediaId}", c.mediaFile)
+	r.Post("/sessions/{sessionId}/media/{mediaId}/artifact", c.saveMediaArtifact)
 	r.Get("/reviews/{reviewId}/conversation/models", c.reviewModels)
 	r.Patch("/reviews/{reviewId}/conversation/settings", c.reviewSetSettings)
 	r.Get("/reviews/{reviewId}/conversation", c.reviewSnapshot)
@@ -805,7 +811,8 @@ type chatPermissionModesLister interface {
 }
 
 // chatPermissionModes lists the modes each asked agent runs a chat in, so a
-// picker can show the one a switch starts it in. Agents with no chat are left out.
+// picker can show the one a switch starts it in. Agents with no chat are left
+// out; one whose Chat check failed is named in Unavailable with the reason.
 func (c *ConversationsController) chatPermissionModes(w http.ResponseWriter, r *http.Request) {
 	lister, ok := c.Svc.(chatPermissionModesLister)
 	if c.Svc == nil || !ok {
@@ -815,6 +822,9 @@ func (c *ConversationsController) chatPermissionModes(w http.ResponseWriter, r *
 	response := ChatPermissionModesResponse{Agents: []ChatAgentPermissionModes{}}
 	for _, harness := range queryHarnesses(r) {
 		modes, err := lister.PermissionModes(r.Context(), harness)
+		if err != nil && !errors.Is(err, ports.ErrChatUnsupported) && r.Context().Err() == nil {
+			response.Unavailable = append(response.Unavailable, UnavailableChatAgent{Agent: string(harness), Reason: err.Error()})
+		}
 		if err != nil || len(modes) == 0 {
 			continue
 		}
@@ -987,6 +997,11 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	settledThrough, err := optionalPositiveInt64(query.Get("settledThrough"))
+	if err != nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation", "CONVERSATION_CURSOR_INVALID", "settledThrough must be a positive integer", nil)
+		return
+	}
 	var snapshot chatsvc.Snapshot
 	if paged, ok := c.Svc.(pagedConversationService); ok {
 		snapshot, err = paged.SnapshotPage(r.Context(), session, before, after, limit)
@@ -997,7 +1012,7 @@ func (c *ConversationsController) snapshot(w http.ResponseWriter, r *http.Reques
 		writeConversationErrorWithCode(w, r, err, "CONVERSATION_READ_FAILED", "Conversation read failed")
 		return
 	}
-	response := conversationSnapshotResponse(snapshot)
+	response := conversationTailResponse(snapshot, settledThrough, query.Get("settledDigest"))
 	if outputLimit > 0 {
 		for _, activity := range response.Activities {
 			capActivityOutput(activity.Detail, int(outputLimit))
@@ -1034,13 +1049,44 @@ func capActivityOutput(detail map[string]any, limit int) {
 	detail["outputBytes"] = len(output)
 }
 
+// settledRowsDigest must match the renderer's settledRowsDigest: the row count, then the 64-bit
+// FNV-1a hash of "id:sequence:revision;" per row in sequence order, as count-%016x.
+func settledRowsDigest(messages []domain.ConversationMessage, activities []domain.ConversationActivity, after, through int64) string {
+	type row struct {
+		id                 string
+		sequence, revision int64
+	}
+	rows := make([]row, 0, len(messages)+len(activities))
+	for _, message := range messages {
+		if message.Sequence > after && message.Sequence <= through {
+			rows = append(rows, row{message.ID, message.Sequence, message.Revision})
+		}
+	}
+	for _, activity := range activities {
+		if activity.Sequence > after && activity.Sequence <= through {
+			rows = append(rows, row{activity.ID, activity.Sequence, activity.Revision})
+		}
+	}
+	slices.SortFunc(rows, func(a, b row) int { return cmp.Compare(a.sequence, b.sequence) })
+	hash := fnv.New64a()
+	// Reuse one encoding buffer across the settled prefix.
+	buf := make([]byte, 0, 96)
+	for _, entry := range rows {
+		buf = append(buf[:0], entry.id...)
+		buf = strconv.AppendInt(append(buf, ':'), entry.sequence, 10)
+		buf = strconv.AppendInt(append(buf, ':'), entry.revision, 10)
+		_, _ = hash.Write(append(buf, ';'))
+	}
+	return fmt.Sprintf("%d-%016x", len(rows), hash.Sum64())
+}
+
 func optionalPositiveInt64(raw string) (int64, error) {
 	if raw == "" {
 		return 0, nil
 	}
 	value, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || value < 1 {
-		return 0, fmt.Errorf("beforeSequence must be a positive integer")
+		return 0, errors.Errorf("beforeSequence must be a positive integer")
 	}
 	return value, nil
 }
@@ -1114,6 +1160,14 @@ func chatUserMessage(req SendConversationMessageRequest, sessionID string) (port
 // sendConversationMessageResponse reports an accepted send. An empty turn means
 // the client message id was already delivered. Reporting the duplicate
 // explicitly lets a retrying client stop rather than assume a new turn began.
+// queuedSwitchTarget is the agent a turn still in the queue waits to switch to.
+func queuedSwitchTarget(turn domain.ConversationTurn) string {
+	if turn.State != domain.TurnStateQueued {
+		return ""
+	}
+	return string(chatsvc.QueuedSwitchTarget(turn.ProviderSwitchJSON))
+}
+
 func sendConversationMessageResponse(turn domain.ConversationTurn) SendConversationMessageResponse {
 	return SendConversationMessageResponse{
 		TurnID:         turn.ID,
@@ -1512,6 +1566,10 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
 			"CHAT_USAGE_LIMITED", "the agent's account reached its usage limit", nil)
 
+	case errors.Is(err, ports.ErrSessionOpenElsewhere):
+		envelope.WriteAPIError(w, r, http.StatusConflict, "conflict",
+			"SESSION_OPEN_ELSEWHERE", ports.ErrSessionOpenElsewhere.Error(), nil)
+
 	case errors.Is(err, ports.ErrChatResumeFailed):
 		// Deliberately not a silent recovery: the client must offer the user a
 		// choice rather than have AO invent a fresh conversation.
@@ -1528,9 +1586,37 @@ func writeConversationErrorWithCode(w http.ResponseWriter, r *http.Request, err 
 	}
 }
 
+// releasedTurnAnchor places a turn a provider switch released from a held queue just
+// after the switch row: after + rank/(rank+1), below the next row and in queue order.
+// It reads only the turn, because a history page carries only the turns with rows in
+// it, and a turn must sort the same on every page.
+func releasedTurnAnchor(turn domain.ConversationTurn) *float64 {
+	if turn.ReleasedAfterSequence <= 0 || turn.ReleasedRank <= 0 {
+		return nil
+	}
+	rank := float64(turn.ReleasedRank)
+	anchor := float64(turn.ReleasedAfterSequence) + rank/(rank+1)
+	return &anchor
+}
+
 // conversationSnapshotResponse maps the service snapshot onto the wire shape.
 // Items arrive already ordered by sequence, so nothing is re-sorted here.
 func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotResponse {
+	return conversationTailResponse(s, 0, "")
+}
+
+func conversationTailResponse(s chatsvc.Snapshot, through int64, digest string) ConversationSnapshotResponse {
+	// Verify revisions before decoding content and activity details. A partial
+	// page cannot prove that the client's entire prefix is still current.
+	if through <= s.AfterSequence || s.AfterSequence <= 0 || s.HasMoreBefore || digest == "" ||
+		settledRowsDigest(s.Messages, s.Activities, s.AfterSequence, through) != digest {
+		through = 0
+	}
+	messageCap, activityCap := len(s.Messages), len(s.Activities)
+	if through > 0 {
+		// Most of a long running turn is already on the client.
+		messageCap, activityCap = 0, 0
+	}
 	out := ConversationSnapshotResponse{
 		ContinueTurnID:                   chatsvc.ContinuableTurnID(s.Turns),
 		ConversationID:                   s.Conversation.ID,
@@ -1545,10 +1631,11 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 		OldestSequence:                   s.OldestSequence,
 		HasMoreBefore:                    s.HasMoreBefore,
 		AfterSequence:                    s.AfterSequence,
+		SettledThrough:                   through,
 		NativeForkAvailableAfterSequence: s.NativeForkAvailableAfterSequence,
 		Turns:                            make([]ConversationTurnResponse, 0, len(s.Turns)),
-		Messages:                         make([]ConversationMessageResponse, 0, len(s.Messages)),
-		Activities:                       make([]ConversationActivityResponse, 0, len(s.Activities)),
+		Messages:                         make([]ConversationMessageResponse, 0, messageCap),
+		Activities:                       make([]ConversationActivityResponse, 0, activityCap),
 		BranchPoints:                     make([]ConversationBranchPointResponse, 0, len(s.BranchPoints)),
 		BranchMaterialization:            branchMaterializationPayload(s.ActiveBranch),
 		Settings:                         turnSettingsPayload(s.Conversation.Settings),
@@ -1569,6 +1656,7 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 			State:             string(turn.State),
 			ProviderTurnID:    turn.ProviderTurnID,
 			RetryOfTurnID:     turn.RetryOfTurnID,
+			AnchorSequence:    releasedTurnAnchor(turn),
 			HasRetryAttempt:   turn.HasRetryAttempt,
 			HasHumanPrompt:    turn.HasHumanPrompt,
 			HasEventPrompt:    turn.HasEventPrompt,
@@ -1584,10 +1672,14 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 			RolledBack:        turn.RolledBackAt != nil,
 			AgentSettings:     publicTurnAgentSettings(turn.AgentSettings),
 			BatchInputTurnIDs: turn.BatchInputTurnIDs,
+			SwitchTo:          queuedSwitchTarget(turn),
 		})
 	}
 
 	for _, msg := range s.Messages {
+		if through > 0 && msg.Sequence <= through {
+			continue
+		}
 		message := ConversationMessageResponse{
 			Kind:              "message",
 			ID:                msg.ID,
@@ -1619,6 +1711,9 @@ func conversationSnapshotResponse(s chatsvc.Snapshot) ConversationSnapshotRespon
 	}
 
 	for _, activity := range s.Activities {
+		if through > 0 && activity.Sequence <= through {
+			continue
+		}
 		out.Activities = append(out.Activities, ConversationActivityResponse{
 			Kind:           "activity",
 			ID:             activity.ID,

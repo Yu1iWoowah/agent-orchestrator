@@ -240,6 +240,8 @@ func (permissionModesChatService) PermissionModes(_ context.Context, harness dom
 		return []ports.PermissionMode{ports.PermissionModeBypassPermissions}, nil
 	case domain.HarnessKimi:
 		return []ports.PermissionMode{ports.PermissionModeDefault}, nil
+	case domain.HarnessCodex:
+		return nil, errors.New("codex app-server exited during initialize")
 	}
 	return nil, ports.ErrChatUnsupported
 }
