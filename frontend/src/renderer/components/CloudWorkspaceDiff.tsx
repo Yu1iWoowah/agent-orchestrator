@@ -21,7 +21,7 @@ export function CloudWorkspaceDiff({ annotation, session, isMaximized = false, o
 	return <CloudWorkspaceExplorer annotation={annotation} isMaximized={isMaximized} onOpenFile={onOpenFile} onSplitChange={onSplitChange} onToggleMaximized={onToggleMaximized} session={session} split={split} />;
 }
 
-export function CloudFileContentPane({ active, annotation, commitSha, initialEditing, initialLine, initialMode, initialRequestKey, onDirtyChange, path, scope, session, split = false }: {
+export function CloudFileContentPane({ active, annotation, commitSha, fileKey, initialEditing, initialLine, initialMode, initialRequestKey, onDirtyChange, onSaveReady, path, scope, session, split = false }: {
 	/** False while the view is kept mounted behind another tab. */
 	active?: boolean;
 	annotation: FileAnnotationModel;
@@ -40,7 +40,9 @@ export function CloudFileContentPane({ active, annotation, commitSha, initialEdi
 	split?: boolean;
 }) {
 	const { baseUrl, client } = useCloudCp();
-	const handleDirtyChange = useCallback((dirty: boolean) => onDirtyChange?.(path, dirty), [onDirtyChange, path]);
+	const tabKey = fileKey ?? path;
+	const handleDirtyChange = useCallback((dirty: boolean) => onDirtyChange?.(tabKey, dirty), [onDirtyChange, tabKey]);
+	const handleSaveReady = useCallback((save: (() => Promise<true | CloudErrorCopy>) | null) => onSaveReady?.(tabKey, save), [onSaveReady, tabKey]);
 	// A sibling repository's file is opened as ../<repository>/<path>; its
 	// calls and comments go to that repository.
 	const target = splitWorkspaceRepositoryPath(path);
@@ -48,7 +50,7 @@ export function CloudFileContentPane({ active, annotation, commitSha, initialEdi
 	const scopedAnnotation = useMemo(() => repositoryAnnotationModel(annotation, target.repository), [annotation, target.repository]);
 	return <section className="relative flex h-full min-h-0 flex-col bg-background">
 		<div className="board-scrollbar min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
-			<CloudFileContent active={active} annotation={scopedAnnotation} baseUrl={baseUrl} client={scopedClient} commitSha={commitSha} initialEditing={initialEditing} initialLine={initialLine} initialMode={initialMode} initialRequestKey={initialRequestKey} onDirtyChange={handleDirtyChange} orgId={session.cloud?.orgId ?? ""} path={target.path} scope={scope} sessionId={session.id} split={split} />
+			<CloudFileContent active={active} annotation={scopedAnnotation} baseUrl={baseUrl} client={scopedClient} commitSha={commitSha} initialEditing={initialEditing} initialLine={initialLine} initialMode={initialMode} initialRequestKey={initialRequestKey} onDirtyChange={handleDirtyChange} onSaveReady={handleSaveReady} orgId={session.cloud?.orgId ?? ""} path={target.path} scope={scope} sessionId={session.id} split={split} />
 		</div>
 	</section>;
 }

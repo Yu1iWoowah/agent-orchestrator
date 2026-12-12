@@ -2918,11 +2918,11 @@ export const ChatComposer = memo(function ChatComposer({
 				}
 				return true;
 			}
-			const wantsSteer = enterSends && (event.metaKey || event.ctrlKey) && canSteerDraft;
+			const wantsSteer = canSteerDraft && (enterSends && (event.metaKey || event.ctrlKey) ? !defaultSteers : defaultSteers);
 			void submit(undefined, wantsSteer);
 			return true;
 		},
-		[canSteerDraft, canSteerNext, enterSends, fileAttachments, messageByteLimit, onCompact, onHandoff, pick, suggestionsFor],
+		[canSteerDraft, canSteerNext, defaultSteers, enterSends, fileAttachments, messageByteLimit, onCompact, onHandoff, pick, suggestionsFor],
 	);
 
 	function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
