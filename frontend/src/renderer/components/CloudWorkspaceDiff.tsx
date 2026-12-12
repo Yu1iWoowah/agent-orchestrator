@@ -1,3 +1,4 @@
+import type { CloudErrorCopy } from "../lib/cloud-error-copy";
 import { useCallback, useMemo } from "react";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { splitWorkspaceRepositoryPath, withWorkspaceRepository, type CloudCpWorkspaceReviewScope } from "../lib/cloud-cp";
@@ -25,11 +26,14 @@ export function CloudFileContentPane({ active, annotation, commitSha, initialEdi
 	active?: boolean;
 	annotation: FileAnnotationModel;
 	commitSha?: string;
+	/** Tab identity, distinct from the path for a read-only snapshot. */
+	fileKey?: string;
 	initialEditing?: boolean;
 	initialLine?: number;
 	initialMode?: CloudFileViewMode;
 	initialRequestKey?: number;
 	onDirtyChange?: (path: string, dirty: boolean) => void;
+	onSaveReady?: (path: string, save: (() => Promise<true | CloudErrorCopy>) | null) => void;
 	path: string;
 	scope?: CloudCpWorkspaceReviewScope;
 	session: WorkspaceSession;

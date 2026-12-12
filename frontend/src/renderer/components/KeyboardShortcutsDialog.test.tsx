@@ -7,16 +7,11 @@ import { enMessages } from "../i18n/messages";
 import type { ReactNode } from "react";
 import { TooltipProvider } from "./ui/tooltip";
 import { useKeybindingsStore } from "../stores/keybindings-store";
+import { useUiStore } from "../stores/ui-store";
 
 function render(ui: ReactNode) {
 	return renderUi(<TooltipProvider>{ui}</TooltipProvider>);
 }
-
-const ctx = vi.hoisted(() => ({ commandPaletteEnabled: true }));
-
-vi.mock("../hooks/useCommandPaletteEnabled", () => ({
-	useCommandPaletteEnabled: () => ctx.commandPaletteEnabled,
-}));
 
 function row(label: string): HTMLElement {
 	return screen.getByText(label).closest("[cmdk-item]") as HTMLElement;
@@ -24,8 +19,8 @@ function row(label: string): HTMLElement {
 
 describe("KeyboardShortcutsDialog", () => {
 	beforeEach(() => {
-		ctx.commandPaletteEnabled = true;
 		useKeybindingsStore.setState({ overrides: {}, loaded: true });
+		useUiStore.setState({ chatSendKeyMode: "enter", chatFollowUpMode: "queue" });
 	});
 
 	it("shows every shortcut grouped by purpose, with Windows/Linux keys", () => {
@@ -64,15 +59,6 @@ describe("KeyboardShortcutsDialog", () => {
 
 		render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac={false} />);
 		expect(within(row("Steer running agent")).getByText("Ctrl+Enter")).toBeInTheDocument();
-	});
-
-	it("hides the palette shortcuts when the feature is disabled", () => {
-		ctx.commandPaletteEnabled = false;
-		render(<KeyboardShortcutsDialog open onOpenChange={vi.fn()} isMac={false} />);
-
-		expect(screen.queryByText("Open command palette")).not.toBeInTheDocument();
-		expect(screen.queryByText("Quick open file")).not.toBeInTheDocument();
-		expect(screen.getByText("Go back")).toBeInTheDocument();
 	});
 
 	it("offers a direct path to customize shortcuts", () => {

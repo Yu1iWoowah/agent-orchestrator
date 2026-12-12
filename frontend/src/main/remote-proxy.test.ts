@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer, request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions, type Server } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -1179,8 +1180,8 @@ describe("startRemoteProxy through an HTTPS host's tunnel", () => {
 	// HTTP/2 inside a WebSocket at /api/v1/tunnel, as the AO daemon does. With a
 	// prefix it sits behind a reverse proxy that serves it there, stripped; the
 	// tunnel still ends at the daemon itself.
-	async function startSecureUpstream(tunnel: boolean, prefix = ""): Promise<{ port: number; direct: string[]; tunneled: Seen[]; tunnels: number }> {
-		const state = { port: 0, direct: [] as string[], tunneled: [] as Seen[], tunnels: 0 };
+	async function startSecureUpstream(tunnel: boolean, prefix = ""): Promise<{ port: number; direct: string[]; tunneled: Seen[]; tunnels: number; compressedEvents: string[] }> {
+		const state = { port: 0, direct: [] as string[], tunneled: [] as Seen[], tunnels: 0, compressedEvents: [] as string[] };
 		const identity = JSON.stringify({ hostId: "h_workbox", apiVersion: 1 });
 		const inner = createHttp2Server((req, res) => {
 			state.tunneled.push({ url: req.url, auth: req.headers.authorization, expectedHost: undefined, origin: undefined, appAuth: undefined, appOrigin: undefined, appDiagnosticCapability: undefined, body: req.httpVersion });
@@ -1191,6 +1192,7 @@ describe("startRemoteProxy through an HTTPS host's tunnel", () => {
 		const unprefixed = (url = "") => (url.startsWith(`${prefix}/`) ? url.slice(prefix.length) : "");
 		secureUpstream = createSecureServer({ cert, key, allowHTTP1: true }, (req, res) => {
 			state.direct.push(`${req.httpVersion} ${req.url}`);
+			if (req.headers["x-ao-event-stream-compression"] === "1") state.compressedEvents.push(`direct ${req.url}`);
 			res.end(unprefixed(req.url) === "/api/v1/identity" ? identity : JSON.stringify({ proto: req.httpVersion }));
 		});
 		secureUpstream.on("upgrade", (req: IncomingMessage, socket, head) => {

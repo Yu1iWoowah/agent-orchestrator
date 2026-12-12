@@ -6,10 +6,12 @@ import { appI18n } from "../../i18n/instance";
 import { useKeybindingsStore } from "../../stores/keybindings-store";
 import { isMacPlatform } from "../../lib/platform";
 
-vi.mock("../../hooks/useChatSelectionPosition", () => ({ useChatSelectionPosition: () => ({ left: 8, top: 8, visible: true }) }));
+const mockPosition = vi.hoisted(() => ({ current: { left: 8, top: 8, visible: true } }));
+vi.mock("../../hooks/useChatSelectionPosition", () => ({ useChatSelectionPosition: () => mockPosition.current }));
 vi.mock("../../lib/platform", () => ({ isMacPlatform: vi.fn(() => false) }));
 
 beforeEach(() => {
+	mockPosition.current = { left: 8, top: 8, visible: true };
 	useKeybindingsStore.setState({ overrides: {} });
 	vi.mocked(isMacPlatform).mockReturnValue(false);
 });

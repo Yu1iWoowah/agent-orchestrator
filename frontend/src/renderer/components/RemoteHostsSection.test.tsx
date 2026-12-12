@@ -1,5 +1,14 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+	cloudBaseUrl: "https://cloud.example.test",
+	removeRemoteHost: vi.fn(async (_host: { hostId: string; url: string }, _cloudBaseUrl: string) => undefined),
+	openGlobalSettings: vi.fn(),
+}));
+vi.mock("../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: mocks.cloudBaseUrl } }) }));
+vi.mock("../lib/remote-host-removal", () => ({ removeRemoteHost: mocks.removeRemoteHost }));
+
 import { RemoteHostsSection } from "./RemoteHostsSection";
 import { SidebarMenu, SidebarMenuItem, SidebarProvider } from "./ui/sidebar";
 
@@ -45,4 +54,10 @@ it("shows the last saved projects of a host that is offline or connecting", () =
 	expect(screen.getByRole("button", { name: "Retry Box A" })).toBeVisible();
 	expect(screen.getByTestId("project-box-a")).toHaveTextContent("Project A");
 	expect(screen.getByTestId("project-box-b")).toHaveTextContent("Project B");
+});
+
+afterEach(() => {
+	vi.useRealTimers();
+	vi.clearAllMocks();
+	mocks.cloudBaseUrl = "https://cloud.example.test";
 });

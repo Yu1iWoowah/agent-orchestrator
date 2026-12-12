@@ -98,7 +98,7 @@ const png = (name = "shot.png") =>
 	new File([new Uint8Array([137, 80, 78, 71])], name, { type: "image/png" });
 const textFile = (name = "notes.txt") => new File(["hello"], name, { type: "text/plain" });
 
-beforeEach(() => useUiStore.setState({ chatSendKeyMode: "enter" }));
+beforeEach(() => useUiStore.setState({ chatSendKeyMode: "enter", chatFollowUpMode: "queue" }));
 
 describe("send key preference", () => {
 	it("inserts a newline on Enter in the Cmd/Ctrl+Enter mode", async () => {
@@ -511,12 +511,12 @@ describe("send keys", () => {
 
 	it("insets the draft and the toolbar's ends the same from both sides", () => {
 		const { field } = renderComposer();
-		// Equal padding on both sides, and any classic scrollbar's gutter reserved on both edges.
-		expect(field).toHaveClass("px-[7px]", "[scrollbar-gutter:stable_both-edges]");
+		// Equal padding on both sides, with any classic scrollbar gutter reserved only on the scrollbar edge.
+		expect(field).toHaveClass("px-[7px]", "[scrollbar-gutter:stable]");
 		expect(field.className).not.toMatch(/(^|\s)(pl|pr|ps|pe)-/);
 		// The placeholder reserves the same gutter, so typing starts where it began.
 		const placeholder = field.parentElement?.querySelector<HTMLElement>(".pointer-events-none.text-muted-foreground");
-		expect(placeholder).toHaveClass("px-[7px]", "overflow-hidden", "chat-composer-scrollbar", "[scrollbar-gutter:stable_both-edges]");
+		expect(placeholder).toHaveClass("px-[7px]", "overflow-hidden", "chat-composer-scrollbar", "[scrollbar-gutter:stable]");
 		// The send circle sits on the form padding like the + does, so its right and bottom insets match.
 		expect(screen.getByRole("group", { name: "Send message controls" }).className).not.toMatch(/(^|\s)(me|mr|pe|pr)-/);
 	});
@@ -2063,14 +2063,15 @@ describe("steering", () => {
 /* ---- slash commands ------------------------------------------------------ */
 
 describe("slash commands", () => {
-	it("opens the skill menu on a leading slash", async () => {
+
+	it("leaves canvas and computer use out of the tree unless they are turned on", async () => {
 		const { field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/");
-		expect(screen.getByRole("listbox")).toBeTruthy();
-		expect(screen.getAllByRole("option")).toHaveLength(3);
+		expect(screen.queryByRole("option", { name: /^Canvas/ })).toBeNull();
+		expect(screen.queryByRole("option", { name: /^Computer use/ })).toBeNull();
 	});
 
-	it("hides the generic agent source and keeps the AO source label", async () => {
+	it("labels no row with where it came from", async () => {
 		const { field } = renderComposer({
 			skills: [
 				{ name: "built-in", displayName: "built-in", source: "agent" },
@@ -2078,18 +2079,21 @@ describe("slash commands", () => {
 			],
 		});
 		await typeInComposer(field, "/");
+		await userEvent.keyboard("{ArrowRight}");
 
 		expect(screen.queryByText("agent", { exact: true })).toBeNull();
-		expect(screen.getByText("Orchestrator", { exact: true })).toBeInTheDocument();
+		expect(screen.queryByText("Orchestrator", { exact: true })).toBeNull();
 	});
 
 	it("filters as the user types", async () => {
 		const { field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/rev");
 		const options = screen.getAllByRole("option");
-		expect(options).toHaveLength(2);
-		// The prefix match leads; the mid-name match follows.
-		expect(options[0]?.textContent).toMatch(/^Review/);
+		expect(options).toHaveLength(3);
+		// The prefix match leads; the mid-name match follows; Orchestrator's Review feature comes last.
+		expect(options[0]?.textContent).toMatch(/^ReviewLook it over/);
+		expect(options[1]?.textContent).toMatch(/^Code Review/);
+		expect(options[2]?.textContent).toMatch(/^Review.*pull request/);
 	});
 
 	// The whole point of gating on the provider's answer: with nothing to offer,
@@ -2108,7 +2112,7 @@ describe("slash commands", () => {
 		const { field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "look here /rev");
 		expect(screen.getByRole("listbox")).toBeInTheDocument();
-		expect(screen.getByRole("option", { name: /^Review/ })).toBeInTheDocument();
+		expect(screen.getByRole("option", { name: /^ReviewLook it over/ })).toBeInTheDocument();
 	});
 
 	it("moves the highlight with the arrow keys and wraps", async () => {
@@ -2121,7 +2125,7 @@ describe("slash commands", () => {
 		await userEvent.keyboard("{ArrowDown}");
 		expect(selected()).toBe(1);
 		await userEvent.keyboard("{ArrowUp}{ArrowUp}");
-		expect(selected()).toBe(2);
+		expect(selected()).toBe(screen.getAllByRole("option").length - 1);
 	});
 
 	it("does not let mouse movement change keyboard selection", async () => {
@@ -2306,6 +2310,7 @@ describe("slash commands", () => {
 	it("selects with the mouse", async () => {
 		const { field } = renderComposer({ skills: SKILLS });
 		await typeInComposer(field, "/");
+		await userEvent.click(screen.getByText("Skills"));
 		await userEvent.click(screen.getByText("Ship"));
 		expect(field.querySelector('[data-composer-token="skill"]')).toHaveTextContent("/ship");
 	});
@@ -2388,8 +2393,8 @@ describe("file mentions", () => {
 
 	it("says so when the worktree list was capped", async () => {
 		const { field } = renderComposer({ filePaths: FILES, filePathsTruncated: true });
-		await typeInComposer(field, "@chat");
-		expect(screen.getByText(/Showing part of a large worktree/)).toBeTruthy();
+		await typeInComposer(field, "@");
+		expect(screen.getByText("Part of a large worktree")).toBeTruthy();
 	});
 });
 
@@ -3148,14 +3153,15 @@ describe("unavailable states", () => {
 		render(<ChatComposer onSend={vi.fn()} disabled notice={<div data-composer-notice>Another writer</div>} queuedDock={<div>Queued message</div>} approval={<button onClick={approve}>Approve command</button>} />);
 		const notice = screen.getByText("Another writer");
 		expect(notice.previousElementSibling).toHaveAttribute("data-testid", "queued-composer-dock");
-		expect(notice.nextElementSibling?.tagName).toBe("FORM");
+		expect(notice.parentElement).toHaveClass("chat-composer-floating-stack");
+		expect(notice.parentElement?.nextElementSibling?.tagName).toBe("FORM");
 		await userEvent.click(screen.getByRole("button", { name: "Approve command" }));
 		expect(approve).toHaveBeenCalledOnce();
 	});
 
 	it("explains a stopped controller and refuses to send", async () => {
 		const { onSend, field } = renderComposer({ disabled: true, skills: SKILLS });
-		expect(field).toHaveAttribute("aria-placeholder", expect.stringContaining("not connected"));
+		expect(field).toHaveAccessibleDescription(expect.stringContaining("not connected"));
 		expect(field).toHaveAttribute("contenteditable", "false");
 		expect(field).toHaveAttribute("aria-readonly", "true");
 		expect(field).toHaveAttribute("tabindex", "-1");
@@ -3179,10 +3185,7 @@ describe("unavailable states", () => {
 
 	it("says a mid-turn message will be held", () => {
 		const { field } = renderComposer({ willQueue: true });
-		expect(field).toHaveAttribute(
-			"aria-placeholder",
-			"Next message you send will be queued",
-		);
+		expect(field).toHaveAccessibleDescription("Next message you send will be queued");
 	});
 
 	it("turns the primary composer action into stop while the agent is working and the draft is empty", async () => {

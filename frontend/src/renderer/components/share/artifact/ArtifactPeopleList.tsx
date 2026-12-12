@@ -52,7 +52,7 @@ export function ArtifactPeopleList({ owner, people, onRemove, removing }: {
 							type="button"
 							variant="quiet"
 						>
-							<X aria-hidden="true" className="size-3" />
+							<X aria-hidden="true" className="size-icon-xs" />
 						</Button>
 					</li>
 				))}

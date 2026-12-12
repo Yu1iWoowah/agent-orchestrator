@@ -9,8 +9,9 @@ import { FileContentPane } from "./FileContentPane";
 import type { FileAnnotationModel } from "./WorkspaceDiffView";
 import { TooltipProvider } from "./ui/tooltip";
 
-const { getMock, putMock, subscribeMock, highlightReadyMock } = vi.hoisted(() => ({ getMock: vi.fn(), putMock: vi.fn(), subscribeMock: vi.fn((_sessionId: string, _client: QueryClient, _hostId?: string) => vi.fn()), highlightReadyMock: vi.fn(() => true) }));
+const { artifactEventsMock, getMock, putMock, subscribeMock, highlightReadyMock } = vi.hoisted(() => ({ artifactEventsMock: vi.fn((_sessionId: string, _client: QueryClient) => vi.fn()), getMock: vi.fn(), putMock: vi.fn(), subscribeMock: vi.fn((_sessionId: string, _client: QueryClient, _hostId?: string) => vi.fn()), highlightReadyMock: vi.fn(() => true) }));
 
+vi.mock("../lib/artifact-file-events", () => ({ subscribeArtifactFileChanges: artifactEventsMock }));
 vi.mock("../lib/workspace-file-events", () => ({ subscribeWorkspaceFileChanges: subscribeMock }));
 
 vi.mock("../hooks/usePierreFileHighlight", () => ({
@@ -53,6 +54,7 @@ describe("FileContentPane", () => {
 		getMock.mockReset();
 		putMock.mockReset();
 		subscribeMock.mockClear();
+		artifactEventsMock.mockClear();
 		highlightReadyMock.mockReturnValue(true);
 		useUiStore.setState({ inspectorSessions: {} });
 	});

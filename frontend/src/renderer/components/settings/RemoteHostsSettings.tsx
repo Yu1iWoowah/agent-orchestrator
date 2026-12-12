@@ -6,7 +6,7 @@ import { disconnectHost } from "../../lib/host-clients";
 import { requestRemoteHostsRefresh } from "../../hooks/useRemoteHosts";
 import { useCloudLocalAuth } from "../../hooks/useCloudLocalAuth";
 import { useCloudSession } from "../../lib/cloud-session";
-import { deleteAccountRemoteHost } from "../../lib/account-remote-hosts";
+import { removeRemoteHost } from "../../lib/remote-host-removal";
 import { useSettings } from "../../hooks/useSettings";
 import { useLocalSignInDialogStore } from "../../stores/local-signin-dialog-store";
 import { useUiStore } from "../../stores/ui-store";
@@ -112,12 +112,9 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		setRemoveBusy(true);
 		setRemoveError("");
 		try {
-			if (confirmingRemoval.hostId && cloudBaseUrl) await deleteAccountRemoteHost(cloudBaseUrl, confirmingRemoval.hostId);
-			await aoBridge.remotes.remove(confirmingRemoval.url);
-			if (confirmingRemoval.hostId) await disconnectHost(confirmingRemoval.hostId);
+			await removeRemoteHost(confirmingRemoval, cloudBaseUrl);
 			await load();
 			setConfirmingRemoval(null);
-			requestRemoteHostsRefresh();
 		} catch (cause) {
 			setRemoveError(cause instanceof Error ? cause.message : t("remote.removeHostFailed"));
 		} finally {
@@ -167,11 +164,11 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 							setPassword("");
 							setFormError("");
 							formRef.current?.scrollIntoView?.({ block: "nearest" });
-						}} size="icon-sm" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-base" /></Button>
+						}} size="icon-sm" type="button" variant="quiet"><Pencil aria-hidden="true" className="size-icon-md" /></Button>
 						<Button aria-label={t("remote.removeHost", { label: host.label })} disabled={busy || removeBusy} onClick={() => {
 							setConfirmingRemoval(host);
 							setRemoveError("");
-						}} size="icon-sm" type="button" variant="destructive-ghost"><Trash2 aria-hidden="true" className="size-icon-base" /></Button>
+						}} size="icon-sm" type="button" variant="destructive-ghost"><Trash2 aria-hidden="true" className="size-icon-md" /></Button>
 					</div>
 				</SettingsRow>
 			))}
@@ -201,7 +198,7 @@ export function RemoteHostsSettings({ titleHidden }: { titleHidden?: boolean }) 
 		<ConfirmDialog
 			busy={removeBusy}
 			confirmLabel={t("shell.remove")}
-			description={t("remote.removeDescription")}
+			description={confirmingRemoval?.hostId && cloudBaseUrl ? t("remote.removeAccountDescription", { label: confirmingRemoval.label }) : t("remote.removeDescription")}
 			destructive
 			error={removeError || null}
 			onConfirm={() => void remove()}

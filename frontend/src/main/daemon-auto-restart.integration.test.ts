@@ -20,7 +20,7 @@ const source = ts.createSourceFile("main.ts", readFileSync(new URL("../main.ts",
 const functions = new Set([
 	"startDaemon", "startDaemonInner", "killDaemon", "readRunFileState", "cancelDaemonAutoRestart",
 	"scheduleDaemonAutoRestart", "daemonAutoRestartMarkerMatches", "stopDaemon", "reportDaemonRestartFailure", "startDaemonForRestart", "restartDaemon",
-	"refreshDaemonStatus", "handleBrowserRuntimeRejection",
+	"refreshDaemonStatus", "handleBrowserRuntimeRejection", "flushDaemonUsage", "retireSideChatsOnQuit", "shouldPreserveAgentsOnQuit",
 ]);
 const controllerSource = source.statements.filter((node) => {
 	if (ts.isFunctionDeclaration(node)) return functions.has(node.name?.text ?? "");
@@ -65,8 +65,8 @@ function setup(platform: "linux" | "win32" = "linux") {
 		return child;
 	});
 	const ipc = new Map<string, () => Promise<unknown> | unknown>();
-	const app = new EventEmitter();
-	Object.assign(app, { isPackaged: false, getAppPath: () => "/owned/lab", quit: vi.fn() });
+	const app = Object.assign(new EventEmitter(), { isPackaged: false, getAppPath: () => "/owned/lab", quit: vi.fn() });
+	const fetch = vi.fn(async (_url: string, _init: RequestInit): Promise<Response> => new Response(null, { status: 204 }));
 	const replace = vi.fn(async () => undefined);
 	const inspect = vi.fn(async (_launch?: unknown, _probe?: DaemonProber): Promise<unknown> => null);
 	const direct = vi.fn(async (_deps?: { expectedPort: number; probe: DaemonProber; identityError: (probe: DaemonProbe) => string | null }): Promise<unknown> => null);
@@ -82,9 +82,13 @@ function setup(platform: "linux" | "win32" = "linux") {
 	const planDaemonSpawnIsolation = vi.fn(async (): Promise<unknown> => ({ kind: "unchanged", reason: "disabled" }));
 	const applyDaemonOomScoreAdj = vi.fn(() => 300);
 	const openSync = vi.fn(() => 73);
+	let updateRestart = false;
+	let quitEventHeld = Promise.resolve();
+	const quitTelemetry = { begin: vi.fn(), finish: vi.fn((_result: string) => quitEventHeld) };
+	const shutdownDaemonForDesktopQuit = vi.fn(async () => undefined);
 	const context = vm.createContext({
 		lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj,
-		console, Date, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
+		console, Date, AbortSignal, fetch, setTimeout, clearTimeout, setInterval, clearInterval, Buffer, path,
 		openSync, closeSync: vi.fn(),
 		process: { env, platform, resourcesPath: "/owned/lab", kill },
 		os: { homedir: () => "/owned/home" }, app, ipcMain: { handle: (name: string, handler: () => unknown) => ipc.set(name, handler) },
@@ -111,12 +115,23 @@ function setup(platform: "linux" | "win32" = "linux") {
 		agentQuitCleanupComplete: false, agentQuitCleanupPromise: null, DesktopShutdownTimeout, shutdownDaemonForDesktopQuit: async () => undefined,
 		mainWindow: null, writeWindowState: vi.fn(), captureWindowState: vi.fn(),
 		BaseWindow: { getAllWindows: () => [] }, hideWindowsForQuit: vi.fn(),
+		isUpdateRestartRequested: () => updateRestart, preserveAgentsOnQuit: false, systemSessionEnding: false,
+		quitTelemetry,
 	});
 	vm.runInContext(`${controller}\nfunction setDaemonStatus(status) { daemonStatus = status; }`, context);
 	return {
 		read, unlink, spawn, children, replace, lifecycleLog, planDaemonSpawnIsolation, applyDaemonOomScoreAdj, openSync, inspect, direct, probe, readProcessStartMs, kill, stage, supervisorDisposed, establishSupervisorLink, daemonEnv, env,
+		fetch, app,
+		enableQuitCleanup() {
+			vm.runInContext('browserCleanupComplete = false; daemonStatus = { state: "ready", port: 3001 };', context);
+		},
 		setShellEnvReady(promise: Promise<void>) { shellEnvReady = promise; },
 		setMarker(value: string | Error) { marker = value; },
+		quitTelemetry, shutdownDaemonForDesktopQuit,
+		setUpdateRestart(value: boolean) { updateRestart = value; },
+		markPreserveAgentsOnQuit: () => vm.runInContext("preserveAgentsOnQuit = true", context),
+		markSystemSessionEnding: () => vm.runInContext("systemSessionEnding = true", context),
+		holdQuitEvent(promise: Promise<void>) { quitEventHeld = promise; },
 		start: () => ipc.get("daemon:start")!(), stop: () => ipc.get("daemon:stop")!(), restart: () => ipc.get("daemon:restart")!(),
 		status: () => vm.runInContext("daemonStatus", context),
 		refresh: () => ipc.get("daemon:getStatus")!(),

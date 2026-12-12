@@ -368,8 +368,8 @@ export function SplitPaneHeader({
 				className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-4"
 				data-pane-drag-chip
 			>
-				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 opacity-50" />
-				<span className="grid size-icon-base shrink-0 place-items-center">{shown.icon}</span>
+				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+				<span className="grid size-icon-md shrink-0 place-items-center">{shown.icon}</span>
 				<span className="truncate">{shown.label}</span>
 			</span>
 			<span className="min-w-1 flex-1" />

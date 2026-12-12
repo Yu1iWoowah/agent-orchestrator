@@ -64,9 +64,9 @@ import {
 	type ArtifactSharing,
 	type ArtifactType,
 } from "../lib/artifacts";
+import { useShellMaybe } from "../lib/shell-context";
 import { formatTimeCompact } from "../lib/format-time";
 import { LOCAL_HOST } from "../lib/hosts";
-import { useShellMaybe } from "../lib/shell-context";
 import { useNavigateToSession } from "../lib/navigate-to-session";
 import { cn } from "../lib/utils";
 import {
@@ -110,7 +110,7 @@ const MAX_CONFIRM_NAMES = 5;
  */
 function ArtifactProjectIcon({ workspace, avatarUrl }: { workspace: Pick<WorkspaceSummary, "id" | "name" | "path">; avatarUrl?: string }) {
 	return (
-		<span aria-hidden="true" className="inline-flex size-icon-md shrink-0 items-center justify-center">
+		<span aria-hidden="true" className="inline-flex size-icon-sm shrink-0 items-center justify-center">
 			<ProjectIcon avatarUrl={avatarUrl} expanded={false} name={workspace.name} seed={workspace.path || workspace.id} />
 		</span>
 	);
@@ -121,6 +121,8 @@ function ArtifactProjectIcon({ workspace, avatarUrl }: { workspace: Pick<Workspa
  * in cloud sessions when the control plane keeps artifacts.
  */
 export function ArtifactsView() {
+	// Tests re-render it with fresh mock data; a memoized child would skip that.
+	"use no memo";
 	return (
 		<DocumentReadingProvider scope="gallery">
 			<ArtifactsGallery />
@@ -823,10 +825,8 @@ const ArtifactCard = memo(function ArtifactCard({ row, pinId, projectName, view,
 						/>
 					) : null}
 					<Pressable
-						className={cn(
-							"flex min-w-0 flex-1 items-center gap-3 self-stretch after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/60",
-							selection?.disabledReason && "cursor-not-allowed",
-						)}
+						aria-disabled={Boolean(selection?.disabledReason) || undefined}
+						className="flex min-w-0 flex-1 items-center gap-3 self-stretch after:absolute after:inset-0 after:z-[1] after:rounded-md focus-visible:after:ring-2 focus-visible:after:ring-ring/60"
 						onClick={selection ? toggle : open}
 						title={selection?.disabledReason ?? `${context} · ${row.path}`}
 						{...(selection ? { tabIndex: -1, "aria-hidden": true } : {})}
@@ -836,7 +836,7 @@ const ArtifactCard = memo(function ArtifactCard({ row, pinId, projectName, view,
 							<span className="flex min-w-0 items-center gap-1.5 @3xl:max-w-[60%] @3xl:shrink-0">
 								{pinned ? (
 									<span role="img" aria-label={t("artifacts.pinned")} className="inline-flex shrink-0 text-passive">
-										<Pin aria-hidden="true" className="size-3" />
+										<Pin aria-hidden="true" className="size-icon-xs" />
 									</span>
 								) : null}
 								<span className="min-w-0 truncate text-control font-medium text-foreground">{row.name}</span>

@@ -94,6 +94,7 @@ describe("compaction in the timeline", () => {
 				])}
 			/>,
 		);
+		console.log("DUMP", document.body.textContent, [...document.querySelectorAll("[data-testid]")].map((n) => n.getAttribute("data-testid")).join(","));
 
 		expect(screen.getByTestId("compaction-row")).toHaveTextContent(/^Compacted conversation$/);
 		expect(screen.queryByText(/0 tokens/)).not.toBeInTheDocument();
@@ -103,6 +104,7 @@ describe("compaction in the timeline", () => {
 		const { container } = render(
 			<ChatWorkspace snapshot={snapshot([assistantSaid, compaction()])} />,
 		);
+		console.log("DUMP", document.body.textContent, [...document.querySelectorAll("[data-testid]")].map((n) => n.getAttribute("data-testid")).join(","));
 
 		expect(container.querySelector('[data-compaction="true"]')).toBeNull();
 		expect(

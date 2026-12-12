@@ -10,12 +10,15 @@ import { I18nextProvider } from "react-i18next";
 import "@xterm/xterm/css/xterm.css";
 import "./styles.css";
 import { preloadMarkdownFonts } from "./hooks/useMarkdownFontsReady";
+import { installFocusVisibleWithin } from "./lib/focus-visible-within";
+import { installWindowActivityState } from "./lib/window-activity";
 import { queryClient } from "./lib/query-client";
 import { mergeUnreadNotification, unreadNotificationsQueryKey } from "./lib/notifications";
 import { playNotificationSound } from "./lib/notification-sound-player";
 import { createAppRouter } from "./router";
 import { TelemetryBoundary } from "./components/TelemetryBoundary";
 import { CloudOnboardingGate } from "./components/CloudOnboardingGate";
+import { CloudSignInLinkPrompt } from "./components/CloudSignInLinkPrompt";
 import { CloudNotificationRuntime } from "./components/CloudNotificationRuntime";
 import { TelemetryIdentityRuntime } from "./components/TelemetryIdentityRuntime";
 import { QuestionAnswerRuntime } from "./hooks/useQuestionAnswerRecovery";
@@ -34,6 +37,8 @@ import { useAnalyticsOptOutStore } from "./stores/analytics-opt-out-store";
 // render used to fire before TelemetryBoundary's effect bound these. Captures
 // made before the consent policy arrives are held by preload.
 bindRendererErrorHandlers();
+installFocusVisibleWithin();
+installWindowActivityState();
 void preloadMarkdownFonts();
 const router = createAppRouter(queryClient);
 let diagnosticRouteRevision = 1;
@@ -177,6 +182,7 @@ async function renderApp(): Promise<void> {
 					<TelemetryIdentityRuntime />
 					<QuestionAnswerRuntime />
 					<RouterProvider router={router} />
+					<CloudSignInLinkPrompt />
 					<CloudOnboardingGate />
 				</QueryClientProvider>
 			</TelemetryBoundary>

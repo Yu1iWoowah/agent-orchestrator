@@ -204,7 +204,7 @@ describe("Cloud project settings", () => {
 		mocks.models.mockResolvedValue({ source: "worker", cliVersion: "2.1.287", models: [{ id: "opus", displayName: "Opus", default: true }] });
 		mount();
 		// The worker's role, and the reviewer's, which runs the worker's model.
-		const warnings = await screen.findAllByText("claude-opus-5-5 isn't available to your Claude Code account on Cloud, so tasks use the default. Pick another model.");
+		const warnings = await screen.findAllByText("claude-opus-5-5 isn't available to your Claude Code account in the cloud, so tasks use the default. Pick another model.");
 		expect(warnings.length).toBeGreaterThan(0);
 		// It takes its own line under the agent and model pickers, which stay side by side.
 		for (const warning of warnings) expect(warning).toHaveClass("basis-full");
@@ -448,7 +448,7 @@ describe("Cloud project settings", () => {
 		await userEvent.click(toggle);
 		fireEvent.submit(document.getElementById("project-settings-form")!);
 		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
-			title: "This Cloud control plane does not support the co-author setting yet, so it stays on.", tone: "error",
+			title: "This Orchestrator Cloud server does not support the co-author setting yet, so it stays on.", tone: "error",
 		}));
 		await waitFor(() => expect(toggle).toBeChecked());
 		// Nothing else changed, so nothing else is sent, and the next edit does not resend the setting.
@@ -747,7 +747,7 @@ describe("Cloud orchestrator placement", () => {
 	it("saves placement with the rest of the draft in one explicit write", async () => {
 		mocks.me.mockResolvedValue({ organizations: [], offering });
 		mount("general");
-		expect(await screen.findByRole("button", { name: label })).toHaveTextContent("Instant VM (default)");
+		expect(await screen.findByRole("button", { name: label })).toHaveTextContent("Orchestrator VM (default)");
 		await choose(label, "Coder");
 		await rename();
 		expect(mocks.patch).not.toHaveBeenCalled();

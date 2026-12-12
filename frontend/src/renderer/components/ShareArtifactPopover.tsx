@@ -281,8 +281,28 @@ function shareAccessOf(links: CloudShareLinks): ShareAccessByUrl {
 	return access;
 }
 
+/** A store subscription that listens to nothing, for a surface that is off. */
+function subscribeNothing(): () => void {
+	return () => undefined;
+}
+
 /** Link-list reads that have already had the artifact list read again after them. */
 const reconciledReads = new WeakSet<Promise<CloudShareLinks>>();
+
+/**
+ * How long a list that was read and reconciled is taken as is. Within it, a
+ * surface that mounts again (the composer's artifact picker, Cmd+K) neither
+ * reads the list nor has the artifact lists read again.
+ */
+const RECONCILED_FRESH_MS = 60_000;
+/** Link lists the artifact lists were read again after. */
+const reconciledLists = new WeakSet<CloudShareLinks>();
+
+/** Whether this scope's cached list was reconciled under a minute ago, with no link changed since. */
+function recentlyReconciled(scope: ShareScope): boolean {
+	const cached = shareLinksCache.get(scopeKey(scope));
+	return Boolean(cached && cached.revision === shareLinksRevision && Date.now() - cached.at < RECONCILED_FRESH_MS && reconciledLists.has(cached.links));
+}
 
 /**
  * Brings this computer's publish records up to date with the person's link
@@ -296,25 +316,28 @@ const reconciledReads = new WeakSet<Promise<CloudShareLinks>>();
  * read. Returns who each link opens for, so a private link is not marked
  * public: the last list read, and empty until one is.
  */
-export function useReconciledShareLinks(): ShareAccessByUrl {
+export function useReconciledShareLinks(enabled = true): ShareAccessByUrl {
 	const available = useShareAvailable();
 	const { signedIn, scope } = useShareAccess();
 	const queryClient = useQueryClient();
-	const revision = useSyncExternalStore(subscribeShareLinks, () => shareLinksRevision);
-	const cached = useSyncExternalStore(subscribeShareLinks, () => shareLinksCache.get(scopeKey(scope)));
+	// Off, the snapshot is still read (fresh each render) but no change re-renders the caller.
+	const subscribe = enabled ? subscribeShareLinks : subscribeNothing;
+	const revision = useSyncExternalStore(subscribe, () => shareLinksRevision);
+	const cached = useSyncExternalStore(subscribe, () => shareLinksCache.get(scopeKey(scope)));
 	useEffect(() => {
-		if (!available || !signedIn) return;
+		if (!enabled || !available || !signedIn) return;
+		if (recentlyReconciled(scope)) return;
 		const read = readShareLinks(scope);
 		if (reconciledReads.has(read)) return;
 		reconciledReads.add(read);
 		read
-			.then(() => Promise.all([
+			.then((links) => Promise.all([
 				queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost() }),
 				queryClient.invalidateQueries({ queryKey: HOST_SHARE_LINKS_KEY }),
-			]))
+			]).then(() => reconciledLists.add(links)))
 			// Offline or signed out: the records stay as they are until the next list.
 			.catch(() => undefined);
-	}, [available, signedIn, scope, queryClient, revision]);
+	}, [enabled, available, signedIn, scope, queryClient, revision]);
 	return available && signedIn && cached ? shareAccessOf(cached.links) : NO_SHARE_ACCESS;
 }
 
@@ -957,7 +980,7 @@ function SharePanel({
 	);
 	/** Secondary footer text, such as the plan usage. */
 	const meta = (text: string) => <span className="block truncate text-caption text-muted-foreground tabular-nums">{text}</span>;
-	const spinner = <Loader2 aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none" />;
+	const spinner = <Loader2 aria-hidden="true" className="size-icon-xs animate-spin motion-reduce:animate-none" />;
 	const ownerIdentity = { name: owner?.displayName, email: owner?.email };
 	// Under the email field: who the people added there are.
 	const viewersNote = <p className="-mt-2 text-caption leading-4 text-muted-foreground" data-share-viewers-note="">{t("artifacts.share.people.whoCanView")}</p>;
@@ -1044,7 +1067,7 @@ function SharePanel({
 					{titled(t("artifacts.share.title.publishing"))}
 					<div className="mt-3.5 flex items-start gap-2.5 rounded-md bg-muted/40 py-2 pr-2 pl-2.5" data-share-uploading="">
 						<span className={cn("grid size-6 shrink-0 place-items-center rounded-full bg-muted", iconClass)} aria-hidden="true">
-							<Icon className="size-3.5" />
+							<Icon className="size-icon-sm" />
 						</span>
 						<span className="flex min-w-0 flex-col">
 							<span className="text-control font-medium text-foreground">{accessName(t, phase.access, phase.invited)}</span>
@@ -1146,7 +1169,7 @@ function SharePanel({
 								type="button"
 								variant={phase.republish ? "secondary" : "primary"}
 							>
-								{copied ? <Check aria-hidden="true" className="size-3" /> : <Copy aria-hidden="true" className="size-3" />}
+								{copied ? <Check aria-hidden="true" className="size-icon-xs" /> : <Copy aria-hidden="true" className="size-icon-xs" />}
 								{t(copied ? "artifacts.share.copied" : "artifacts.share.copyLink")}
 							</Button>
 							{/* The file changed since it was published here: put the newer version on the link. */}

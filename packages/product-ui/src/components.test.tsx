@@ -255,7 +255,8 @@ describe("portable leaf components", () => {
 		expect([...tally.querySelectorAll("[data-state]")].map((count) => count.getAttribute("data-state"))).toEqual(["failed", "running", "passed"]);
 		// Each count has a shape, not only a colour; only the running one spins.
 		expect(tally.querySelector('[data-state="failed"] svg')).toHaveClass("icon-check-failed");
-		expect(tally.querySelector('[data-state="running"] svg')).toHaveClass("motion-safe:animate-spin");
+		expect(tally.querySelector('[data-state="running"] [data-spin-host]')).toHaveClass("motion-safe:animate-spin");
+		expect(tally.querySelector('[data-state="running"] [data-spin-host] > svg')).not.toHaveClass("motion-safe:animate-spin");
 		expect(tally.querySelector('[data-state="passed"] svg')).not.toHaveClass("motion-safe:animate-spin");
 		// A row without a link of its own has no arrow beside it.
 		expect(screen.queryByRole("link")).not.toBeInTheDocument();

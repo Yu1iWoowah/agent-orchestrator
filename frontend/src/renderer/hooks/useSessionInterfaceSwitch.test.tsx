@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
 	context: vi.fn(),
 	status: undefined as SessionInterfaceTransitionStatus | undefined,
 	settling: false,
+	starting: false,
+	startingPolicy: undefined as "drain" | "interrupt" | undefined,
 	meUserId: "user-1" as string | undefined,
 }));
 
@@ -31,8 +33,8 @@ vi.mock("./useSessionInterfaceTransition", async (importOriginal) => ({
 			isLoading: false,
 			statusError: undefined,
 			start: mocks.start,
-			starting: false,
-			startingPolicy: undefined,
+			starting: mocks.starting,
+			startingPolicy: mocks.startingPolicy,
 			settling: mocks.settling,
 			startError: undefined,
 			resetStartError: mocks.resetStartError,
@@ -79,6 +81,8 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		mocks.context.mockReset();
 		mocks.status = { supported: true, targetMode: "chat" };
 		mocks.settling = false;
+		mocks.starting = false;
+		mocks.startingPolicy = undefined;
 		mocks.meUserId = "user-1";
 	});
 

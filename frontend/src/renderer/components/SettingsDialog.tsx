@@ -30,7 +30,7 @@ import { PageTopbar, PageTopbarTitle } from "./PageTopbar";
 import { useAppShortcut } from "../hooks/useAppShortcut";
 import { type GlobalSettingsSection, type HarnessDiagnosticsRequest, type ProjectSettingsSection, type SettingsModal, useUiStore } from "../stores/ui-store";
 import { cn } from "../lib/utils";
-import { DialogHeader, settingsDialogBodyClass, settingsDialogHeaderClass, settingsDialogSurfaceClass } from "./ui/dialog";
+import { DialogHeader, settingsDialogBodyClass, settingsDialogHeaderClass } from "./ui/dialog";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { CloseButton } from "./ui/close-button";
 import { Pressable } from "./ui/pressable";
@@ -41,6 +41,10 @@ import { fetchMobileStatus, mobileStatusQueryKey } from "./settings/ConnectMobil
 import { fetchDevices, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
 import { findSettingsTarget, highlightSettingsTarget, SETTINGS_FOCUS_HIGHLIGHT_MS } from "../lib/settings-focus";
 import { useEdgeFade } from "../hooks/useEdgeFade";
+
+// The settings window draws its own frame on the Radix content.
+const settingsDialogSurfaceClass =
+	"flex max-h-[min(var(--size-settings-dialog-max-h),calc(100svh-var(--space-8)))] w-[min(var(--size-settings-dialog),calc(100vw-var(--space-8)))] max-w-none flex-col gap-0 overflow-hidden rounded-(--radius-settings-dialog-lg) border border-[var(--color-border-settings-dialog)] bg-overlay p-0 text-settings-label shadow-[var(--shadow-settings-dialog)]";
 
 function initialProjectSaveState(): ProjectSettingsSaveState {
 	return { phase: "idle" };

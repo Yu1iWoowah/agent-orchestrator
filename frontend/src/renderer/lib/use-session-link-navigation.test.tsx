@@ -7,13 +7,16 @@ import { useSessionLinkNavigation } from "./use-session-link-navigation";
 import { DocumentReadingContext } from "./document-reading-context";
 import { useDocumentReadingStore } from "../stores/document-reading-store";
 
-const mocks = vi.hoisted(() => ({ navigate: vi.fn(), restore: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn() }));
-vi.mock("./navigate-to-session", () => ({ useNavigateToSession: () => mocks.navigate }));
+const mocks = vi.hoisted(() => ({ navigate: vi.fn(), restore: vi.fn(), workspace: vi.fn(), cloudProjects: vi.fn(), cloudSessions: vi.fn(), routerNavigate: vi.fn(), location: { pathname: "/" } }));
+vi.mock("./navigate-to-session", async (original) => ({ ...await original<typeof import("./navigate-to-session")>(), useNavigateToSession: () => mocks.navigate }));
 vi.mock("../hooks/useRestoreSession", () => ({ useRestoreSession: () => mocks.restore }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => mocks.workspace(),
 	useCloudProjectsQuery: () => mocks.cloudProjects(),
 	useCloudSessionsQuery: () => mocks.cloudSessions(),
+	workspaceQueryOptions: { queryKey: ["workspaces"] },
+	cloudProjectsQueryKey: ["cloud-projects"],
+	sharedCloudWorkspacesQueryKey: ["cloud-shared-workspaces"],
 	toCloudWorkspace: (project: { id: string; displayName?: string }, sessions: Array<{ id: string; projectId: string }>) => ({
 		id: project.id,
 		name: project.displayName ?? project.id,
@@ -22,7 +25,14 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	}),
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 }));
-vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ ready: true, org: { id: "org-1" } }) }));
+// Place links (app-links) route through these; session links never do.
+type To = { to: string; params?: Record<string, string> };
+const pathOf = ({ to, params = {} }: To) => to.replace(/\$(\w+)/g, (_, name: string) => params[name] ?? "");
+vi.mock("@tanstack/react-router", () => ({
+	useNavigate: () => mocks.routerNavigate,
+	useRouter: () => ({ state: { location: mocks.location }, buildLocation: (to: To) => ({ pathname: pathOf(to) }) }),
+}));
+vi.mock("../hooks/useCloudOrg",() => ({ useCloudOrg: () => ({ ready: true, org: { id: "org-1" } }) }));
 
 describe("useSessionLinkNavigation", () => {
 	let queryClient: QueryClient;

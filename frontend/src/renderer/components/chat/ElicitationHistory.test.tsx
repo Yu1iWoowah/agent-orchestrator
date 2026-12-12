@@ -30,6 +30,7 @@ function question(overrides: Partial<ConversationActivity> = {}): ConversationAc
 }
 
 describe("ElicitationHistory", () => {
+
 	it("retains the full prompt, selected option labels, and verbatim feedback", () => {
 		render(<ElicitationHistory activity={question()} />);
 		expect(screen.getByText("Which worktrees should I delete?")).toBeVisible();
@@ -65,8 +66,8 @@ describe("ElicitationHistory", () => {
 			} } },
 			inputResponse: { action: "accept", content: { question_0: "fix/login", question_1: "fix/settings" } },
 		})} />);
-		expect(screen.getByText("Which worktrees should I delete?").parentElement).toHaveTextContent("fix/login");
-		expect(screen.getByText("Which worktrees should I keep?").parentElement).toHaveTextContent("fix/settings");
+		expect(screen.getByText("Which worktrees should I delete?").closest("[data-history-question]")).toHaveTextContent("fix/login");
+		expect(screen.getByText("Which worktrees should I keep?").closest("[data-history-question]")).toHaveTextContent("fix/settings");
 	});
 
 	it.each([

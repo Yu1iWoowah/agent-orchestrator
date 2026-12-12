@@ -13,6 +13,8 @@ import { ReadOnlyFileView } from "../ReadOnlyFileView";
 import { MarkdownFileView } from "../markdown/MarkdownFileView";
 import { MarkdownEditor } from "../MarkdownEditor";
 import { Button } from "../ui/button";
+import { CloudErrorDetails } from "../CloudErrorDetails";
+import { describeCloudError, type CloudErrorCopy } from "../../lib/cloud-error-copy";
 import { CloudDiffFile } from "./CloudDiffFile";
 
 export type CloudFileViewMode = "diff" | "file" | "rendered";
@@ -37,6 +39,7 @@ export function CloudFileContentPane({
 	initialMode?: CloudFileViewMode;
 	initialRequestKey?: number;
 	onDirtyChange?: (dirty: boolean) => void;
+	onSaveReady?: (save: (() => Promise<true | CloudErrorCopy>) | null) => void;
 	orgId: string;
 	path: string | null;
 	scope?: CloudCpWorkspaceReviewScope;
@@ -76,7 +79,10 @@ export function CloudFileContentPane({
 
 	if (!path) return <PanelMessage>{t("files.explorer.selectFile")}</PanelMessage>;
 	if (query.isPending) return <PanelMessage>{t("files.loading")}</PanelMessage>;
-	if (query.error || !detail) return <PanelMessage action={<RetryButton onClick={() => void query.refetch()} />}>{query.error?.message ?? t("files.error.loadFile")}</PanelMessage>;
+	if (query.error || !detail) {
+		const loadError = describeCloudError(query.error, t, t("files.error.loadFile"));
+		return <PanelMessage action={<><RetryButton onClick={() => void query.refetch()} /><CloudErrorDetails detail={loadError.detail} /></>}>{loadError.summary}</PanelMessage>;
+	}
 	const renderedAvailable = !detail.deleted && !detail.binary && !detail.contentTruncated && /\.(md|markdown)$/i.test(path);
 	const effectiveMode = detail.status === "unmodified" && mode === "diff" ? "file" : mode === "rendered" && !renderedAvailable ? "file" : mode;
 	const wholeFileAnnotationTarget = annotation.targets.find((target) => target.surface !== "review" && target.path === path && target.side === "file" && target.line == null);
