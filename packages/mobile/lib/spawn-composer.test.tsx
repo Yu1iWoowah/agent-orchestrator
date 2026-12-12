@@ -7,8 +7,10 @@ const fixtures = vi.hoisted(() => ({
 	platform: "ios",
 	fontScale: 1,
 	listeners: new Map<string, (event: { data: { closing: boolean } }) => void>(),
-	pasteLayout: () => {},
+	pasteLayout: vi.fn(),
 	useImagePaste: vi.fn(),
+	focused: true,
+	tap: vi.fn(),
 }));
 
 vi.mock("react-native", () => ({
@@ -22,6 +24,7 @@ vi.mock("react-native-reanimated", () => ({
 	interpolate: () => 0, useAnimatedStyle: () => ({}), useSharedValue: (value: unknown) => ({ value }), withSpring: (value: unknown) => value, withTiming: (value: unknown) => value,
 }));
 vi.mock("expo-router", () => ({
+	useIsFocused: () => fixtures.focused,
 	useNavigation: () => ({
 		addListener: (name: string, listener: (event: { data: { closing: boolean } }) => void) => {
 			fixtures.listeners.set(name, listener);
@@ -33,11 +36,15 @@ vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (make: (theme: object) => unknown) => make(fixtures.theme) }));
 vi.mock("./pressFeedback", () => ({ usePressFeedback: () => ({ android_ripple: undefined, pressed: {} }) }));
 vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
-vi.mock("./chat/ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu" }));
+vi.mock("./chat/ChatAttachmentMenu", () => ({ ChatAttachmentMenu: "ChatAttachmentMenu", ComposerMenuAnchor: ({ children }: { children?: unknown }) => children }));
 vi.mock("./voice/DictationField", () => ({ DictationField: "DictationField" }));
 vi.mock("./chat/useImagePaste", () => ({ useImagePaste: fixtures.useImagePaste }));
 vi.mock("./chat/composer-glass", () => ({ ComposerGlass: "ComposerGlass", composerGlassSupported: false }));
 vi.mock("./chat/ComposerSuggestionPanel", () => ({ ComposerSuggestionPanel: "ComposerSuggestionPanel" }));
+vi.mock("./chat/ComposerEditor", () => ({ ComposerEditorHost: "ComposerEditorHost" }));
+vi.mock("./WindowOverlay", () => ({ WindowOverlay: ({ children }: { children?: unknown }) => children }));
+vi.mock("./haptics", () => ({ haptics: { tap: fixtures.tap } }));
+vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { isVisible: () => true } }));
 
 import { SpawnComposer,  type SpawnComposerProps } from "./spawn-composer";
 
@@ -53,7 +60,9 @@ beforeEach(() => {
 	fixtures.dismiss.mockClear();
 	fixtures.platform = "ios";
 	fixtures.listeners.clear();
+	fixtures.pasteLayout.mockReset();
 	fixtures.useImagePaste.mockReset().mockReturnValue(fixtures.pasteLayout);
+	fixtures.focused = true;
 });
 
 afterEach(async () => {
@@ -84,6 +93,7 @@ async function render(props: SpawnComposerProps) {
 	return renderer!.root;
 }
 
+const flat = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(Infinity).filter(Boolean));
 const hostType = (node: ReactTestInstance): string => (typeof node.type === "string" ? node.type : "");
 const primary = (root: ReactTestInstance) => root.findAll((node) => hostType(node) === "Pressable" && ["spawn-submit", "spawn-dictate"].includes(node.props.testID))[0];
 
@@ -106,7 +116,9 @@ describe("SpawnComposer", () => {
 		const onPasteImages = vi.fn();
 		const root = await render(baseProps({ onPasteImages }));
 		expect(fixtures.useImagePaste).toHaveBeenLastCalledWith(onPasteImages);
-		expect(root.findByType("TextInput" as never).props.onLayout).toBe(fixtures.pasteLayout);
+		const layout = { nativeEvent: { layout: { height: 20 } } };
+		root.findByType("TextInput" as never).props.onLayout(layout);
+		expect(fixtures.pasteLayout).toHaveBeenCalledWith(layout);
 		await render(baseProps({ onPasteImages: null }));
 		expect(fixtures.useImagePaste).toHaveBeenLastCalledWith(null);
 		await render(baseProps());

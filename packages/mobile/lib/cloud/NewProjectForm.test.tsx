@@ -8,7 +8,7 @@ import type { NewCloudProject } from "./useNewCloudProject";
 // host elements (see nativeFormTestDoubles), from a hand-made model, so each
 // state's rows can be read and pressed without a native runtime.
 
-const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: () => "#000000" }) }));
+const fixtures = vi.hoisted(() => ({ theme: new Proxy<Record<string, string>>({}, { get: () => "#000000" }) }));
 
 function host(name: string) {
 	return function NativeView({ children, ...props }: { children?: ReactNode }) {

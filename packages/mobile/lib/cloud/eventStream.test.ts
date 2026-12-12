@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeCloudEvents } from "./conversation";
 import { CloudError } from "./errors";
-import { STREAM_FLUSH_MS, followCloudSessionEvents, parseCloudSseFrame, reconnectDelay } from "./eventStream";
+import { STREAM_FLUSH_MS, followCloudSessionEvents, parseCloudLiveFrame, parseCloudSseFrame, reconnectDelay } from "./eventStream";
 import type { CloudClientEvent } from "./types";
 
 const event = (sequence: number, sessionId = "s1"): CloudClientEvent => ({ sessionId, sequence, type: "chat.assistant_delta", payload: { turnId: "t1" }, createdAt: "2026-11-05T00:00:00Z" });

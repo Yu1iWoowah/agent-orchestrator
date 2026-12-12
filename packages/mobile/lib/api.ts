@@ -149,6 +149,12 @@ export type DashboardSession = {
 	autoInjectCI?: boolean;
 	/** Files in the session's artifact directory, newest first. */
 	artifacts?: SessionArtifact[];
+	/**
+	 * Set on an Orchestrator Cloud session someone in another organization
+	 * shared with this person: the organization it lives in, and what they may
+	 * do in it (once read) and the team it reached them through.
+	 */
+	cloudShare?: { orgId: string; role?: "viewer" | "editor"; via?: string };
 };
 
 export type OrchestratorLink = {
@@ -174,9 +180,15 @@ export type ProjectInfo = {
 	name: string;
 	kind?: "single_repo" | "workspace" | "scratch";
 	sessionPrefix?: string;
+	/** The checkout's git origin URL (https or ssh). Cloud projects carry it in the list; a machine's only in the detail. */
+	repo?: string;
 };
 
 export type ProjectDetail = ProjectInfo & {
+	/** GitHub's current owner/name for a github.com repo, after any rename or transfer. */
+	canonicalRepo?: string;
+	/** GitHub's id-based picture for the canonical repo's owner. */
+	canonicalOwnerAvatarUrl?: string;
 	agent?: string;
 	config?: {
 		agentConfig?: { model?: string; mode?: string; effort?: string; permissions?: string };
@@ -981,6 +993,66 @@ export async function deleteArtifact(cfg: ServerConfig, sessionId: string, path:
 	return mapSession(data?.session ?? data);
 }
 
+/**
+ * A machine's artifact prepared for publishing (daemon: artifact-snapshots).
+ * The daemon copied and hashed it, and for an HTML page the files it uses;
+ * it uploads the parts the phone presigns. It never publishes: the phone
+ * starts, presigns and finalizes the link with the person's Cloud sign-in.
+ */
+export type ArtifactSnapshot = {
+	id: string;
+	path: string;
+	name: string;
+	size: number;
+	sha256: string;
+	fingerprint: string;
+	/** For an HTML page: the files it uses, by the path its link serves them at. */
+	files: Array<{ path: string; artifactPath: string; size: number; sha256: string }>;
+	skipped: Array<{ reference: string; reason: string }>;
+	sentBytes: number;
+	totalBytes: number;
+	uploads: Array<{ file: string; partSize: number; parts: Array<{ partNumber: number; state: "pending" | "sending" | "done" | "failed"; etag?: string; error?: string }> }>;
+};
+
+/**
+ * Copying and hashing a large file can take a while, but only a machine that
+ * still answers is waited for: an unreachable one fails in seconds, as a
+ * Setup's long request does.
+ */
+const SNAPSHOT_TIMEOUT_MS = 5 * 60_000;
+const SNAPSHOT_LANE: RequestLaneOptions = { whileHostAnswers: true, priority: "long" };
+
+function artifactSnapshotsPath(sessionId: string, id?: string): string {
+	const base = `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-snapshots`;
+	return id ? `${base}/${encodeURIComponent(id)}` : base;
+}
+
+export async function prepareArtifactSnapshot(cfg: ServerConfig, sessionId: string, path: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, artifactSnapshotsPath(sessionId), { ...init, method: "POST", body: JSON.stringify({ path }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+export async function getArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, artifactSnapshotsPath(sessionId, id), init);
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+/** One file's part hashes, for the part size its upload was started with; `file` is "" for the published file. */
+export async function artifactSnapshotPartHashes(cfg: ServerConfig, sessionId: string, id: string, file: string, partSize: number, init?: Pick<RequestInit, "signal">): Promise<Array<{ partNumber: number; sha256: string }>> {
+	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/part-hashes`, { ...init, method: "POST", body: JSON.stringify({ file, partSize }) }, SNAPSHOT_TIMEOUT_MS, SNAPSHOT_LANE);
+	return (await res.json()).parts ?? [];
+}
+
+/** Hands the daemon presigned part URLs to send one file's parts to; it answers at once. */
+export async function uploadArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string, file: string, parts: Array<{ partNumber: number; method: string; url: string; headers: Record<string, string>; size: number }>, init?: Pick<RequestInit, "signal">): Promise<ArtifactSnapshot> {
+	const res = await req(cfg, `${artifactSnapshotsPath(sessionId, id)}/uploads`, { ...init, method: "POST", body: JSON.stringify({ file, parts }) });
+	return (await res.json()).snapshot as ArtifactSnapshot;
+}
+
+export async function discardArtifactSnapshot(cfg: ServerConfig, sessionId: string, id: string): Promise<void> {
+	await req(cfg, artifactSnapshotsPath(sessionId, id), { method: "DELETE" });
+}
+
 function artifactVersionsPath(sessionId: string): string {
 	return `${API}/sessions/${encodeURIComponent(sessionId)}/artifact-versions`;
 }
@@ -1747,7 +1819,7 @@ export async function spawnSession(
 			// the phone depend on a desktop preference it cannot see.
 			mode: opts.mode ?? "chat",
 			kind: "worker",
-			attachments: opts.attachments?.length ? opts.attachments : undefined,
+			attachments: daemonAttachments(opts.attachments),
 			clientRequestId: opts.clientRequestId,
 		}),
 	});
@@ -1758,7 +1830,14 @@ export async function spawnSession(
 export type SpawnAttachmentInput = {
 	mimeType: string;
 	data: string;
+	/** The picked file's name. Orchestrator Cloud keeps it; a machine names the file from its type, so it is not sent there. */
+	name?: string;
 };
+
+/** A task's files as a machine takes them: type and bytes only. */
+function daemonAttachments(attachments: readonly SpawnAttachmentInput[] | undefined): { mimeType: string; data: string }[] | undefined {
+	return attachments?.length ? attachments.map(({ mimeType, data }) => ({ mimeType, data })) : undefined;
+}
 
 export async function getSession(cfg: ServerConfig, id: string): Promise<DashboardSession> {
 	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(id)}`);
@@ -1782,7 +1861,7 @@ export async function delegateTask(
 			accountId: opts.accountId || undefined,
 			approvalMode: opts.approvalMode || undefined,
 			mode: opts.mode,
-			attachments: opts.attachments?.length ? opts.attachments : undefined,
+			attachments: daemonAttachments(opts.attachments),
 			clientRequestId: opts.clientRequestId,
 		}),
 	});

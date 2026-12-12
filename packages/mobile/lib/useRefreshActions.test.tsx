@@ -1,12 +1,12 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useRefreshActions } from "./useRefreshActions";
+import { PULL_HOLD_MS, useRefreshActions, type RefreshActionsOptions } from "./useRefreshActions";
 
 let actions: ReturnType<typeof useRefreshActions>;
 let renderer: ReactTestRenderer | undefined;
 
-function Probe({ refresh }: { refresh: () => Promise<unknown> }) {
-	actions = useRefreshActions(refresh);
+function Probe({ refresh, options }: { refresh: () => Promise<unknown>; options?: RefreshActionsOptions }) {
+	actions = useRefreshActions(refresh, options);
 	return null;
 }
 
@@ -18,7 +18,7 @@ function deferredRefreshes() {
 }
 
 beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); });
-afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); });
+afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 // The stale banner's Retry stays tappable while a retry runs, so two can overlap.
 it("keeps retrying until every overlapping retry has answered", async () => {

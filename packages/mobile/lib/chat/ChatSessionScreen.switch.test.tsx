@@ -50,6 +50,8 @@ const fixtures = vi.hoisted(() => {
 		conversation: conversation(),
 		freshConversation: conversation,
 		refreshBoard: vi.fn(async () => {}),
+		refreshHost: vi.fn(async (_hostId: string) => {}),
+		link: { unreachable: false, health: "ok" },
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
 		navigation: { setOptions: vi.fn(), addListener: vi.fn(() => () => {}) },
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
@@ -75,23 +77,26 @@ vi.mock("expo-router", async () => {
 	return { Stack: { Toolbar }, useIsFocused: () => true, useNavigation: () => fixtures.navigation, useRouter: () => fixtures.router };
 });
 vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 0 }));
-vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({ value }), runOnJS: <F,>(fn: F) => fn }));
+vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({ value }), useAnimatedReaction: () => {}, runOnJS: <F,>(fn: F) => fn }));
+vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
 vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn() }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
+vi.mock("../FreshnessLine", async () => ({ FreshnessLine: await host("FreshnessLine") }));
 vi.mock("../store", () => ({
 	useApp: () => ({
 		config: { host: "dev.local" },
 		machine: "machine-1",
 		currentHostId: "host-1",
 		connection: "open",
-		unreachable: false,
-		linkHealth: "ok",
+		unreachable: fixtures.link.unreachable,
+		linkHealth: fixtures.link.health,
 		projects: [],
 		sessions: [],
 		refresh: fixtures.refreshBoard,
+		refreshHost: fixtures.refreshHost,
 		setWorkerPinned: vi.fn(),
 		kill: vi.fn(),
 	}),
@@ -111,7 +116,7 @@ vi.mock("../ThemeProvider", () => {
 vi.mock("./api", () => ({
 	getWorkspacePaths: vi.fn(),
 	openSessionShell: vi.fn(),
-	prewarmChatAgent: vi.fn(),
+	prewarmChatAgent: vi.fn(async () => {}),
 	// The screen asks whether its turns can be forked.
 	getForkOptions: () => Promise.resolve({ allowed: false }),
 	forkSession: () => Promise.resolve(undefined),
@@ -142,12 +147,16 @@ vi.mock("./conversationBanners", () => ({
 	threadBanner: () => undefined,
 }));
 vi.mock("./conversationErrors", () => ({ conversationActionError: () => undefined, conversationActionUnsupported: () => false }));
-// The real busy test: the agent menu's disabled state reads it.
-vi.mock("./types", async (importOriginal) => ({
-	brokenMcpServers: () => [],
-	can: () => false,
-	sendWaitsInQueue: (await importOriginal<typeof import("./types")>()).sendWaitsInQueue,
-}));
+// The real busy tests: the agent menu's disabled state reads them.
+vi.mock("./types", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("./types")>();
+	return {
+		brokenMcpServers: () => [],
+		can: () => false,
+		queueHeldByFailure: actual.queueHeldByFailure,
+		sendWaitsInQueue: actual.sendWaitsInQueue,
+	};
+});
 vi.mock("./useConversation", () => ({ useMobileConversation: () => fixtures.conversation, clientMessageId: () => "send-1" }));
 vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitchMenu }));
 // Whether the chat says its content is on screen, for session-open timing.
@@ -176,14 +185,12 @@ vi.mock("./TurnArtifacts", async () => {
 	const React = await import("react");
 	return { TurnArtifactsContext: React.createContext(null), useTurnArtifactSourceFor: () => null };
 });
-vi.mock("./UsageLimitNotice", async () => {
-	const React = await import("react");
-	return { TurnRecoveryContext: React.createContext(null) };
-});
+// A named host for the recovery context, so tests read the Resume the notice calls.
+vi.mock("./UsageLimitNotice", async () => ({ TurnRecoveryContext: { Provider: await host("TurnRecoveryProvider") } }));
 vi.mock("./automationMessages", () => ({ sessionLink: () => undefined }));
 vi.mock("./sessionLookup", () => ({ readSession: vi.fn(async () => undefined) }));
 
-import { ChatSessionScreen } from "./ChatSessionScreen";
+import { ChatSessionScreen, UNANSWERED_LOAD_RETRY_MS } from "./ChatSessionScreen";
 import { INTERFACE_HANDOFF_WAIT_MS } from "../session/useInterfaceHandoff";
 
 const session = { id: "worker-1", projectId: "project-1", displayName: "Fix the bug", status: "working", activity: "idle", mode: "chat" } as never;
@@ -193,7 +200,9 @@ beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.interfaceSwitch = fixtures.freshInterfaceSwitch();
 	fixtures.conversation = fixtures.freshConversation();
+	fixtures.link = { unreachable: false, health: "ok" };
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
+	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
 	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
 	const error = console.error;
 	vi.spyOn(console, "error").mockImplementation((...args) => {
