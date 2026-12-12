@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
 	findActiveTrigger,
@@ -250,10 +251,12 @@ describe("rankFiles", () => {
 		);
 	});
 
-	it("narrows on a directory fragment", () => {
+	it("narrows on a directory fragment, with the folder itself first", () => {
 		expect(rankFiles(paths, "ports/").map((item) => item.value)).toEqual([
+			"backend/internal/ports/",
 			"backend/internal/ports/chat.go",
 		]);
+		expect(rankFiles(paths, "ports/")[0]).toMatchObject({ label: "ports/", detail: "backend/internal" });
 	});
 
 	it("shows the basename as the label and the parent as the detail", () => {

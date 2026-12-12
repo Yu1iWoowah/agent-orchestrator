@@ -26,6 +26,7 @@ describe("appendSpawnAttachments", () => {
 });
 
 describe("readSpawnAttachments", () => {
+
 	it("retains encoded data for a file reported at 11 MiB", async () => {
 		const readData = vi.fn(async () => "YQ==");
 		const result = await readSpawnAttachments([], [

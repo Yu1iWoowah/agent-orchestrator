@@ -669,7 +669,7 @@ describe("AutomationsView", () => {
 		renderView();
 		await openBlankCreate(userEvent);
 		const dialog = screen.getByRole("dialog", { name: "Create automation" });
-		expect(dialog).toHaveClass("border-(--color-border-overlay)", "bg-popover", "rounded-lg");
+		expect(dialog).toHaveClass("border-(--color-border-settings-dialog)", "bg-popover", "rounded-(--radius-settings-dialog-lg)");
 		expect(dialog.querySelector(".border-b")).toBeNull();
 		expect(dialog.querySelector(".border-t")).toBeNull();
 		expect(within(dialog).getByRole("heading", { name: "Create automation" })).toHaveClass(
@@ -677,7 +677,7 @@ describe("AutomationsView", () => {
 			"px-4",
 			"pt-3",
 		);
-		expect(dialog).toHaveClass("left-1/2", "top-1/2");
+		expect(dialog).toHaveClass("left-[50%]", "top-[50%]");
 		expect(dialog).not.toHaveClass("right-0", "h-dvh");
 		expect(within(dialog).queryByText(/purpose|more options/i)).not.toBeInTheDocument();
 	});

@@ -110,7 +110,7 @@ describe("jump to latest", () => {
 	});
 	// iOS ends the list's own scrolls with onMomentumScrollEnd; that must not stop the follow.
 	it("lets only a drag stop following the newest message", () => {
-		expect(source).toContain("if (followsTail.current && (owed || !atTail(event.nativeEvent, keyboardInset.current))) requestAnimationFrame(followTail);");
+		expect(source).toContain("if (followsTail.current && (owed || !atTail(event.nativeEvent, scrollInset.current))) requestAnimationFrame(followTail);");
 	});
 	// The keyboard shrinks the list while the composer rides up by a transform.
 	it("keeps the newest message in view when the list shrinks at its end", () => {

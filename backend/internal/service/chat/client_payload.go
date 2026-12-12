@@ -5,9 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -34,7 +35,7 @@ func clientPayloadHash(msg ports.ChatUserMessage) (string, error) {
 		Settings        ports.ChatTurnSettings
 	}{msg.Excerpts, msg.Text, content, normalizeOrigin(msg.Origin), msg.SenderSessionID, msg.AuthoredByUser, msg.Continuation, msg.Settings})
 	if err != nil {
-		return "", fmt.Errorf("encode client message payload: %w", err)
+		return "", errors.Errorf("encode client message payload: %w", err)
 	}
 	return fmt.Sprintf("%x", sha256.Sum256(payload)), nil
 }
@@ -86,7 +87,7 @@ func sentMessageReceipt(ctx context.Context, st Store, conversationID string, ms
 	if existing, found, err := st.ConversationMessageByClientID(
 		ctx, conversationID, msg.ClientMessageID,
 	); err != nil {
-		return domain.ConversationTurn{}, false, fmt.Errorf("recover sent message: %w", err)
+		return domain.ConversationTurn{}, false, errors.Errorf("recover sent message: %w", err)
 	} else if found {
 		if !recoverOnly && len(msg.Excerpts) > 0 {
 			if !fileReferenceContentsMatch(existing.DeliveryContentJSON, msg.Content) {
@@ -110,7 +111,7 @@ func sentMessageReceipt(ctx context.Context, st Store, conversationID string, ms
 		}
 		turn, err := st.TurnByID(ctx, existing.TurnID)
 		if err != nil {
-			return domain.ConversationTurn{}, false, fmt.Errorf("recover sent turn: %w", err)
+			return domain.ConversationTurn{}, false, errors.Errorf("recover sent turn: %w", err)
 		}
 		return turn, true, nil
 	}

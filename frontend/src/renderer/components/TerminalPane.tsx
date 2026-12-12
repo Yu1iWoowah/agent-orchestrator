@@ -45,7 +45,6 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { MAX_CLOUD_CP_BINARY_BYTES } from "../../shared/cloud-binary";
 import { terminalResetNonce, useTerminalResetStore } from "../stores/terminal-reset-store";
 import { createCloudTerminalMux } from "../lib/cloud-terminal-mux";
-import { takeCloudShellInput } from "../lib/cloud-shell-input";
 import { LazyChunkBoundary } from "./LazyChunkBoundary";
 
 // xterm and its WebGL addon (~700 KB) load on first terminal render instead of
@@ -63,6 +62,7 @@ import { rememberPaneTerminalGrid } from "../lib/terminal-grid-hint";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { captureRendererException } from "../lib/telemetry";
+import { CloudErrorDetails } from "./CloudErrorDetails";
 
 type TerminalPaneProps = {
 	session?: WorkspaceSession;
@@ -292,6 +292,9 @@ function CachedTerminalPortal({
 	onFatal: (cacheKey: string, message: string) => void;
 	onTerminalReady: (cacheKey: string, terminal: AttachableTerminal) => void;
 }) {
+	// CachedTerminalEntry fields (activationPhase, activationId, terminal) are mutated in
+	// place on a stable entry object; keep React Compiler from collapsing effect deps to `entry`.
+	"use no memo";
 	const handleFatal = useCallback(
 		(message: string) => onFatal(entry.cacheKey, message),
 		[entry.cacheKey, onFatal],
@@ -408,18 +411,12 @@ export function TerminalCacheProvider({
 			// terminal settles instead of flickering. A different pane gets a
 			// different factory and therefore its own cursor starting at 0.
 			const cursor = { value: 0 };
-			const shellHandle = terminalTarget?.kind === "shell" ? terminalTarget.handleId : undefined;
-			const factory = () => {
-				// A shell a command cue opened types the cue's command once it is
-				// up. It is taken when the connection is made, not when this
-				// factory is, so a command queued after the tab rendered still goes.
-				const input = shellHandle ? takeCloudShellInput(shellHandle) : undefined;
-				return createCloudTerminalMux({
+			const factory = () =>
+				createCloudTerminalMux({
 					wsBaseUrl: `${cloudCpRef.current.baseUrl.replace(/^http/i, "ws").replace(/\/+$/, "")}/api/cloud/v1`,
 					kind,
 					terminalId: reviewerTerminalID,
 					cursor,
-					initialInput: input,
 					// Both kinds open their socket directly; the CP's find-or-create
 					// OpenTerminal + starting/ready messages drive readiness. There is
 					// no agent-ready SSE wait (#4960 flashed the workspace shell only
@@ -434,7 +431,6 @@ export function TerminalCacheProvider({
 						return response.ticket;
 					},
 				});
-			};
 			cloudMuxFactoriesRef.current.set(factoryKey, factory);
 			return factory;
 		},
@@ -1165,7 +1161,7 @@ function AttachedTerminal({
 	const lastInputRequestIdRef = useRef<number | null>(null);
 	const [initFailed, setInitFailed] = useState(false);
 	const [isRestoring, setIsRestoring] = useState(false);
-	const [restoreError, setRestoreError] = useState<string | undefined>();
+	const [restoreError, setRestoreError] = useState<{ message: string; detail?: string } | undefined>();
 	const [restoreUnavailable, setRestoreUnavailable] = useState(false);
 	const queryClient = useQueryClient();
 	const restoreSessionById = useRestoreSession();
@@ -1322,10 +1318,10 @@ function AttachedTerminal({
 				return;
 			}
 			if (result.status === "error") {
-				setRestoreError(result.message);
+				setRestoreError({ message: result.message, detail: result.detail });
 			}
 		} catch (err) {
-			setRestoreError(err instanceof Error ? err.message : t("terminal.unableRestore"));
+			setRestoreError({ message: err instanceof Error ? err.message : t("terminal.unableRestore") });
 		} finally {
 			setIsRestoring(false);
 		}
@@ -1452,7 +1448,8 @@ function AttachedTerminal({
 			{showEndedState && (
 				<TerminalEndedStrip
 					canRestore={canRestoreSession}
-					error={restoreError}
+					error={restoreError?.message}
+					errorDetail={restoreError?.detail}
 					isRestoring={isRestoring}
 					onRestore={restoreSession}
 					session={session}
@@ -1558,7 +1555,7 @@ function CloudConnectError({ onRetry }: { onRetry: () => void }) {
 					size="sm"
 					variant="secondary"
 				>
-					<RotateCcw className="size-3" aria-hidden="true" />
+					<RotateCcw className="size-icon-xs" aria-hidden="true" />
 					{t("terminal.cloudConnectRetry")}
 				</Button>
 			</div>
@@ -1582,6 +1579,7 @@ function ReplayCover({ message }: { message?: string }) {
 }
 
 type TerminalEndedStripProps = {
+	errorDetail?: string;
 	canRestore: boolean;
 	error?: string;
 	isRestoring: boolean;
@@ -1591,7 +1589,7 @@ type TerminalEndedStripProps = {
 	variant: "reviewer" | "session" | "shell";
 };
 
-function TerminalEndedStrip({ canRestore, error, isRestoring, onRestore, reviewStatus, session, variant }: TerminalEndedStripProps) {
+function TerminalEndedStrip({ canRestore, error, errorDetail, isRestoring, onRestore, reviewStatus, session, variant }: TerminalEndedStripProps) {
 	const { t } = useTranslation();
 	const reviewDelivered = variant === "reviewer" && reviewStatus === "delivered";
 	const terminated = variant === "session" && session && !sessionIsActive(session);
@@ -1632,7 +1630,7 @@ function TerminalEndedStrip({ canRestore, error, isRestoring, onRestore, reviewS
 						{startupFailed && session?.provisionError ? session.provisionError : agentExited ? t("terminal.agentExitedHelp") : message}
 					</div>
 				</div>
-				{error && <div className="max-w-content-max truncate text-xs text-destructive">{error}</div>}
+				{error && <div className="max-w-content-max text-xs text-destructive"><div>{error}</div><CloudErrorDetails detail={errorDetail} /></div>}
 				{variant === "session" && session ? <ResumeAgentControl session={session} /> : null}
 				{canRestore && (
 					<Tooltip>
@@ -1645,7 +1643,7 @@ function TerminalEndedStrip({ canRestore, error, isRestoring, onRestore, reviewS
 									onClick={onRestore}
 									variant="secondary"
 								>
-									<RotateCcw className={cn("size-icon-base", isRestoring && "animate-spin")} aria-hidden="true" />
+									<RotateCcw className={cn("size-icon-md", isRestoring && "animate-spin")} aria-hidden="true" />
 									{t("terminal.restoreSession")}
 								</Button>
 							</span>

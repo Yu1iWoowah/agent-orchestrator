@@ -52,6 +52,8 @@ func (e daemonRequestError) Unwrap() error { return e.cause }
 
 var errDaemonUnavailable = errors.New("the Orchestrator daemon is unavailable")
 
+const startDaemonHint = "start it with `ao start`"
+
 // errDaemonNotRunning distinguishes a missing/stale run file from transport
 // failures so hooks can keep expected restart noise out of the agent's stderr.
 var errDaemonNotRunning = errors.New("the Orchestrator daemon is not running")
@@ -62,9 +64,11 @@ var errDaemonNotRunning = errors.New("the Orchestrator daemon is not running")
 type daemonUnavailableError struct {
 	message string
 	cause   error
+	hint    string
 }
 
-func (e daemonUnavailableError) Error() string { return e.message }
+func (e daemonUnavailableError) Error() string     { return e.message }
+func (e daemonUnavailableError) errorHint() string { return e.hint }
 
 func (e daemonUnavailableError) Unwrap() error { return e.cause }
 
@@ -83,6 +87,14 @@ func (b daemonResponseBody) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+var apiErrorHints = map[string]string{ // #nosec G101 -- daemon error codes, not credentials
+	"SESSION_NOT_FOUND":    "list session ids with `ao session ls`",
+	"PROJECT_NOT_FOUND":    "list project ids with `ao project ls`",
+	"AUTOMATION_NOT_FOUND": "list automation ids with `ao automation ls`",
+}
+
+func (e apiResponseError) errorHint() string { return apiErrorHints[e.ErrorBody.Code] }
 
 func (e apiResponseError) Error() string {
 	if e.ErrorBody.Message == "" {
@@ -123,6 +135,61 @@ func (c *commandContext) getJSON(ctx context.Context, path string, out any) erro
 // POST /api/v1/<path>. A non-2xx response preserves the API error envelope.
 func (c *commandContext) postJSON(ctx context.Context, path string, body, out any) error {
 	return c.doJSON(ctx, http.MethodPost, path, body, out)
+}
+
+// postStream streams body to POST /api/v1/<path> on the running daemon without
+// buffering it in memory and decodes a 2xx JSON response into out.
+func (c *commandContext) postStream(ctx context.Context, path string, body io.Reader, contentType string, out any) error {
+	st, err := c.inspectDaemonConnection(ctx)
+	if err != nil {
+		return err
+	}
+	if st.State == stateStopped {
+		return daemonUnavailableError{message: "AO daemon is not running: no run-file", cause: errDaemonNotRunning, hint: startDaemonHint}
+	}
+	if st.State != stateReady {
+		return daemonUnavailableError{message: fmt.Sprintf("AO daemon endpoint is %s: %s", st.State, st.Error), cause: st.probeErr}
+	}
+	fullPath := "/api/v1/" + strings.TrimPrefix(path, "/")
+	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, st.Port, fullPath)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
+	if err != nil {
+		return err
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	if callerID := callerSession(); callerID != "" {
+		req.Header.Set(caller.Header, callerID)
+	}
+	if sideID := os.Getenv("AO_SIDE_CONVERSATION_ID"); sideID != "" {
+		req.Header.Set("X-AO-Side-Conversation", sideID)
+	}
+	// No total timeout, which would cut off a large upload; a stalled daemon
+	// is still bounded once the body is sent.
+	client := c.daemonHTTPClient(0)
+	if transport, ok := client.Transport.(*http.Transport); ok {
+		transport.ResponseHeaderTimeout = 2 * time.Minute
+		defer transport.CloseIdleConnections()
+	}
+	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
+	if err != nil {
+		return daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var e apiError
+		_ = json.NewDecoder(resp.Body).Decode(&e)
+		return apiResponseError{StatusCode: resp.StatusCode, ErrorBody: e}
+	}
+	if out == nil || resp.StatusCode == http.StatusNoContent {
+		_, _ = io.CopyN(io.Discard, resp.Body, maxDrainedBodyBytes)
+		return nil
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+	return nil
 }
 
 // postSetupJSON is postJSON for a call that runs the project's Setup (a spawn,

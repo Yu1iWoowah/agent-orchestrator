@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/mastracode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/harnessendpoint"
@@ -421,10 +423,10 @@ func (s *Service) prepareAuthWorkspace(ctx context.Context, plan Plan) (string, 
 	}
 	dir := filepath.Join(s.dataDir, authWorkspaceRootName, plan.AgentID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("create authentication workspace: %w", err)
+		return "", errors.Errorf("create authentication workspace: %w", err)
 	}
 	if err := plan.prepareWorkspace(ctx, dir); err != nil {
-		return "", fmt.Errorf("prepare %s authentication workspace: %w", plan.AgentID, err)
+		return "", errors.Errorf("prepare %s authentication workspace: %w", plan.AgentID, err)
 	}
 	return dir, nil
 }

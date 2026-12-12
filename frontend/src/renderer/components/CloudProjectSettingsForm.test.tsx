@@ -9,11 +9,11 @@ import { useUiStore } from "../stores/ui-store";
 import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({
-	get: vi.fn(), patch: vi.fn(), localGet: vi.fn(), connections: vi.fn(), me: vi.fn(), templateParameters: vi.fn(), cues: vi.fn(), models: vi.fn(), ready: true,
+	get: vi.fn(), patch: vi.fn(), localGet: vi.fn(), connections: vi.fn(), me: vi.fn(), templateParameters: vi.fn(), models: vi.fn(), ready: true,
 	templates: [] as Array<{ id: string; name: string; displayName: string }>,
 	orgCoderConfig: null as { baseUrl: string; templateId?: string } | null,
 }));
-vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch, listUserProviderConnections: mocks.connections, me: mocks.me, getCoderTemplateParameters: mocks.templateParameters, listProjectCues: mocks.cues, listUserAgentModels: mocks.models, evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) => mocks.templateParameters(orgId, templateId, options) }, ready: mocks.ready, baseUrl: "https://cloud.test" }) }));
+vi.mock("../hooks/useCloudCp", () => ({ useCloudCp: () => ({ client: { getProject: mocks.get, updateProjectSettings: mocks.patch, listUserProviderConnections: mocks.connections, me: mocks.me, getCoderTemplateParameters: mocks.templateParameters, listUserAgentModels: mocks.models, evaluateCoderTemplateParameters: (orgId: string, templateId: string, _values: unknown, options: unknown) => mocks.templateParameters(orgId, templateId, options) }, ready: mocks.ready, baseUrl: "https://cloud.test" }) }));
 vi.mock("../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true }) }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	workspaceQueryKey: ["workspaces"], cloudProjectsQueryKey: ["cloud-projects"], useWorkspaceQuery: () => ({ data: [] }),
@@ -54,8 +54,6 @@ beforeEach(() => {
 	mocks.connections.mockResolvedValue({ providerConnections: [] });
 	mocks.templateParameters.mockReset();
 	mocks.templateParameters.mockResolvedValue({ parameters: [] });
-	mocks.cues.mockReset();
-	mocks.cues.mockResolvedValue({ cues: [] });
 	mocks.me.mockReset();
 	// A B2B org by default: its projects run on Coder.
 	mocks.me.mockResolvedValue({ organizations: [], offering: { providers: ["coder"], defaultProvider: "coder", billingMode: "contract", kind: "b2b", features: [] } });
@@ -206,7 +204,7 @@ describe("Cloud project settings", () => {
 		mocks.models.mockResolvedValue({ source: "worker", cliVersion: "2.1.287", models: [{ id: "opus", displayName: "Opus", default: true }] });
 		mount();
 		// The worker's role, and the reviewer's, which runs the worker's model.
-		const warnings = await screen.findAllByText("claude-opus-5-5 isn't available to your Claude Code account on Cloud, so tasks use the default. Pick another model.");
+		const warnings = await screen.findAllByText("claude-opus-5-5 isn't available to your Claude Code account in the cloud, so tasks use the default. Pick another model.");
 		expect(warnings.length).toBeGreaterThan(0);
 		// It takes its own line under the agent and model pickers, which stay side by side.
 		for (const warning of warnings) expect(warning).toHaveClass("basis-full");
@@ -423,16 +421,6 @@ describe("Cloud project settings", () => {
 		expect(mocks.localGet).not.toHaveBeenCalled();
 	});
 
-	it("opens a Cloud project's cues from a deep link, read from the control plane", async () => {
-		useUiStore.getState().openProjectSettings("project", { cloudOrgId: "org", section: "cues" });
-		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-		render(<QueryClientProvider client={client}><TooltipProvider><SettingsDialog /></TooltipProvider></QueryClientProvider>);
-		expect(await screen.findByText("No cues set up yet")).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Cues" })).toBeInTheDocument();
-		expect(mocks.cues).toHaveBeenCalledWith("org", "project");
-		expect(mocks.localGet).not.toHaveBeenCalled();
-	});
-
 	it("turns on workers requesting review through the settings patch", async () => {
 		mount("general");
 		await userEvent.click(await screen.findByRole("switch", { name: "Workers request a built-in review" }));
@@ -460,7 +448,7 @@ describe("Cloud project settings", () => {
 		await userEvent.click(toggle);
 		fireEvent.submit(document.getElementById("project-settings-form")!);
 		await waitFor(() => expect(useUiStore.getState().globalToast).toMatchObject({
-			title: "This Cloud control plane does not support the co-author setting yet, so it stays on.", tone: "error",
+			title: "This Orchestrator Cloud server does not support the co-author setting yet, so it stays on.", tone: "error",
 		}));
 		await waitFor(() => expect(toggle).toBeChecked());
 		// Nothing else changed, so nothing else is sent, and the next edit does not resend the setting.
@@ -759,7 +747,7 @@ describe("Cloud orchestrator placement", () => {
 	it("saves placement with the rest of the draft in one explicit write", async () => {
 		mocks.me.mockResolvedValue({ organizations: [], offering });
 		mount("general");
-		expect(await screen.findByRole("button", { name: label })).toHaveTextContent("Instant VM (default)");
+		expect(await screen.findByRole("button", { name: label })).toHaveTextContent("Orchestrator VM (default)");
 		await choose(label, "Coder");
 		await rename();
 		expect(mocks.patch).not.toHaveBeenCalled();

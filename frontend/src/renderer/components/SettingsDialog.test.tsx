@@ -82,7 +82,7 @@ vi.mock("./GlobalSettingsForm", () => ({
 		<>
 			<div data-focus-agent={focusAgentId} data-host={hostId} data-harness-view={harnessView} data-testid="global-settings-section">{section}</div>
 			{section === "harness" ? <button onClick={() => onHarnessViewChange?.("local")} type="button">Pick local agents</button> : null}
-			{section === "general" ? <div className="settings-row-bar" data-testid="copy-on-select-row"><span>Copy on select</span></div> : null}
+			{section === "general" ? <div className="settings-row-bar" data-testid="copy-on-select-row"><span>Copy on select</span><button type="button">Toggle copy on select</button></div> : null}
 		</>
 	),
 }));
@@ -97,12 +97,6 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	},
 }));
 
-vi.mock("./CuesDialog", () => ({
-	CuesSettings: ({ projectId, onBusyChange }: { projectId: string; onBusyChange?: (busy: boolean) => void }) => (
-		<div data-testid="project-cues-settings">{projectId}<button onClick={() => onBusyChange?.(true)} type="button">Make cues busy</button></div>
-	),
-}));
-
 // Project settings › Sharing shows the whole project's sharing panel on the
 // page; the panel has its own suites.
 vi.mock("./ShareSessionDialog", () => ({
@@ -115,6 +109,16 @@ vi.mock("./ShareSessionDialog", () => ({
 vi.mock("./ProjectScriptsSettings", () => ({
 	ProjectScriptsSettings: ({ projectId }: { projectId: string }) => <div data-testid="project-scripts-settings">{projectId}</div>,
 	CloudProjectScriptsSettings: ({ projectId, cloudOrgId }: { projectId: string; cloudOrgId: string }) => <div data-testid="cloud-project-scripts-settings">{cloudOrgId}/{projectId}</div>,
+}));
+
+vi.mock("./ProjectInstructionsSettings", () => ({
+	ProjectInstructionsSettings: ({ projectId, onSaveState }: { projectId: string; onSaveState?: (state: { phase: string; dirty?: boolean }) => void }) => (
+		<div data-testid="project-instructions-settings">
+			{projectId}
+			<button type="button" onClick={() => onSaveState?.({ phase: "idle", dirty: true })}>Mark instructions dirty</button>
+			<button type="button" onClick={() => onSaveState?.({ phase: "saved", dirty: false })}>Mark instructions clean</button>
+		</div>
+	),
 }));
 
 // The dialog reads the cloud gate to decide whether the Cloud nav page exists;
@@ -326,27 +330,6 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByRole("alert")).toHaveTextContent("Display name must be 100 characters or fewer");
 	});
 
-	it("keeps cue management in project settings without the project save action", async () => {
-		useUiStore.getState().openProjectSettings("proj-1");
-		renderSettingsDialog();
-
-		const cuesSection = await screen.findByRole("button", { name: "Cues" });
-		expect(cuesSection.querySelector(".icon-play")).not.toBeNull();
-		await userEvent.click(cuesSection);
-
-		expect(screen.getByTestId("project-cues-settings")).toHaveTextContent("proj-1");
-		expect(cuesSection).toHaveAttribute("data-active", "true");
-		expect(screen.queryByRole("button", { name: "Save changes" })).not.toBeInTheDocument();
-	});
-
-	it("opens project settings on the cues page when the caller asks for it", async () => {
-		useUiStore.getState().openProjectSettings("proj-1", { section: "cues" });
-		renderSettingsDialog();
-
-		expect(await screen.findByTestId("project-cues-settings")).toHaveTextContent("proj-1");
-		expect(screen.getByRole("button", { name: "Cues" })).toHaveAttribute("data-active", "true");
-	});
-
 	it("loads a cloud project's settings from the control plane, not the local daemon", async () => {
 		cloudProjectsState.data = [{ id: "cloud-1", orgId: "org-1", displayName: "ao-landing" }];
 		useUiStore.getState().openProjectSettings("cloud-1");
@@ -356,8 +339,8 @@ describe("SettingsDialog", () => {
 		expect(await screen.findByTestId("cloud-project-settings")).toHaveTextContent("org-1");
 		expect(screen.getByRole("button", { name: "General" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Agents" })).toBeInTheDocument();
-		// Scripts, environment and cues are project settings on Cloud projects too.
-		for (const section of ["Scripts", "Environment", "Cues"]) {
+		// Scripts and environment are project settings on Cloud projects too.
+		for (const section of ["Scripts", "Environment"]) {
 			expect(screen.getByRole("button", { name: section })).toBeInTheDocument();
 		}
 		expect(screen.queryByTestId("project-scripts-settings")).not.toBeInTheDocument();
@@ -445,12 +428,15 @@ describe("SettingsDialog", () => {
 	});
 
 	it("does not offer local environment or workspace scripts for a remote project", async () => {
+		useUiStore.setState({ developerMode: true });
 		useUiStore.getState().openProjectSettings("proj-1", "box-a");
 		renderSettingsDialog();
 
 		expect(await screen.findByRole("button", { name: "Agents" })).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Instructions" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Scripts" })).not.toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Environment" })).not.toBeInTheDocument();
+		useUiStore.setState({ developerMode: false });
 	});
 
 	it("opens the requested global settings page", async () => {

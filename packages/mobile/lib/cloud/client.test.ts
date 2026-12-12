@@ -109,11 +109,11 @@ describe("cloud client", () => {
 		const plan = harness(() => ok({ code: "PLAN_REQUIRED", message: "Choose a plan to use AO Cloud." }, 402));
 		const error = await plan.client.createSession("o", { projectId: "p", kind: "worker", harness: "codex", displayName: "x", prompt: "x" }).catch((cause: unknown) => cause);
 		expect(error).toMatchObject({ status: 402, code: "PLAN_REQUIRED" });
-		expect(plan.onPlanRefused).toHaveBeenCalledExactlyOnceWith(error);
+		expect(plan.onPlanRefused).toHaveBeenCalledExactlyOnceWith(error, "https://api.example.test/api/cloud/v1/orgs/o/sessions");
 
 		const slots = harness(() => ok({ code: "WORKER_SLOTS_FULL", message: "All your plan's running sessions are in use." }, 409));
 		const stream = await slots.client.openEventStream("o", "s", { after: 0, signal: new AbortController().signal }).catch((cause: unknown) => cause);
-		expect(slots.onPlanRefused).toHaveBeenCalledExactlyOnceWith(stream);
+		expect(slots.onPlanRefused).toHaveBeenCalledExactlyOnceWith(stream, expect.stringContaining("/orgs/o/sessions/s/events?"));
 
 		const conflict = harness(() => ok({ code: "conflict", message: "Already archived." }, 409));
 		await conflict.client.resumeSession("o", "s").catch(() => undefined);

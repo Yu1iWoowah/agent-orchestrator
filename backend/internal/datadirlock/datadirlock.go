@@ -17,13 +17,13 @@ package datadirlock
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // lockFileName is the advisory-lock file created inside the data directory. It
@@ -61,10 +61,10 @@ func Acquire(ctx context.Context, dataDir string, wait time.Duration) (*Lock, er
 // (which holds daemon.lock for as long as it runs).
 func AcquireNamed(ctx context.Context, dataDir, name string, wait time.Duration) (*Lock, error) {
 	if strings.TrimSpace(dataDir) == "" {
-		return nil, fmt.Errorf("data dir lock: data dir is required")
+		return nil, errors.Errorf("data dir lock: data dir is required")
 	}
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
-		return nil, fmt.Errorf("data dir lock: create %s: %w", dataDir, err)
+		return nil, errors.Errorf("data dir lock: create %s: %w", dataDir, err)
 	}
 	return AcquireFile(ctx, filepath.Join(dataDir, name), wait)
 }
@@ -77,7 +77,7 @@ func AcquireFile(ctx context.Context, path string, wait time.Duration) (*Lock, e
 	// held, so a failed acquire leaves the current owner's PID readable.
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("data dir lock: open %s: %w", path, err)
+		return nil, errors.Errorf("data dir lock: open %s: %w", path, err)
 	}
 	deadline := time.Now().Add(wait)
 	err = tryLock(file)
@@ -94,19 +94,19 @@ func AcquireFile(ctx context.Context, path string, wait time.Duration) (*Lock, e
 		holder := readHolderPID(file)
 		_ = file.Close()
 		if !errors.Is(err, ErrLocked) {
-			return nil, fmt.Errorf("data dir lock: %s: %w", path, err)
+			return nil, errors.Errorf("data dir lock: %s: %w", path, err)
 		}
 		dataDir := filepath.Dir(path)
 		if holder > 0 {
-			return nil, fmt.Errorf("%w: %s (pid %d)", ErrLocked, dataDir, holder)
+			return nil, errors.Errorf("%w: %s (pid %d)", ErrLocked, dataDir, holder)
 		}
-		return nil, fmt.Errorf("%w: %s", ErrLocked, dataDir)
+		return nil, errors.Errorf("%w: %s", ErrLocked, dataDir)
 	}
 	// The lock is ours: record our PID for anyone who later inspects the file.
 	if err := writeHolderPID(file, os.Getpid()); err != nil {
 		_ = unlock(file)
 		_ = file.Close()
-		return nil, fmt.Errorf("data dir lock: record owner: %w", err)
+		return nil, errors.Errorf("data dir lock: record owner: %w", err)
 	}
 	return &Lock{file: file}, nil
 }
@@ -121,10 +121,10 @@ func (l *Lock) Release() error {
 	closeErr := l.file.Close()
 	l.file = nil
 	if unlockErr != nil {
-		return fmt.Errorf("data dir lock: release: %w", unlockErr)
+		return errors.Errorf("data dir lock: release: %w", unlockErr)
 	}
 	if closeErr != nil {
-		return fmt.Errorf("data dir lock: close: %w", closeErr)
+		return errors.Errorf("data dir lock: close: %w", closeErr)
 	}
 	return nil
 }

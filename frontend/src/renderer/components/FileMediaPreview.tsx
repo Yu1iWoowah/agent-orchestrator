@@ -9,11 +9,14 @@ import { mediaCrossOrigin, type FileMediaKind } from "../lib/file-media";
 import { PdfPreview } from "./PdfPreview";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { ZoomableImage } from "./ZoomableImage";
+import { cn } from "../lib/utils";
 
-export function FileMediaPreview({ hostId, kind, path, sessionId, source, version, side = "after" }: {
+export function FileMediaPreview({ hostId, kind, mediaUrl, path, sessionId, source, version, side = "after" }: {
 	side?: "before" | "after";
  hostId?: string;
 	kind: FileMediaKind;
+	/** Main-process token URL when source.kind === "local". */
+	mediaUrl?: string;
 	path: string;
 	sessionId: string;
 	source: FilesSource;
@@ -29,7 +32,7 @@ export function FileMediaPreview({ hostId, kind, path, sessionId, source, versio
 	const base = hostId ? remoteBaseUrl : getApiBaseUrl();
 	// Use the streamed preview route: the image-diff blob route buffers whole
 	// revisions and caps them at 16 MiB, which is too small for recordings.
-	const rawUrl = source.kind === "snapshot" ? base === undefined ? undefined : snapshotBlobUrl(base,sessionId,path,source,side) : source.kind === "artifact" ? artifactContentUrl(sessionId, path, source.rawUrl, source.savedVersion) : base === undefined ? undefined
+	const rawUrl = source.kind === "local" ? mediaUrl : source.kind === "snapshot" ? base === undefined ? undefined : snapshotBlobUrl(base,sessionId,path,source,side) : source.kind === "artifact" ? artifactContentUrl(sessionId, path, source.rawUrl, source.savedVersion) : base === undefined ? undefined
 		: `${base}/api/v1/sessions/${encodeURIComponent(sessionId)}/preview/files/${path.split("/").map(encodeURIComponent).join("/")}?raw=true&v=${encodeURIComponent(version)}`;
 	// A cloud file's URL already carries its version.
 	const src = source.kind === "artifact" && rawUrl && !source.cloud ? `${rawUrl}${rawUrl.includes("?") ? "&" : "?"}v=${encodeURIComponent(version)}` : rawUrl;
@@ -56,7 +59,7 @@ export function FileMediaPreview({ hostId, kind, path, sessionId, source, versio
 	// Only the daemon needs the renderer Origin; the control plane sends no CORS headers, so a cross-origin request to it would fail on a localhost control plane.
 	const crossOrigin = source.kind === "artifact" && source.cloud ? undefined : mediaCrossOrigin(src);
 	return (
-		<div className="grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden p-3">
+		<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden", !(kind === "video" && source.kind === "artifact") && "p-3")}>
 			{kind === "image" && imageZoom.controller ? (
 				<ZoomableImage controller={imageZoom.controller} crossOrigin={crossOrigin} alt={path} aria-label={path} key={src} onError={onError} src={src} />
 			) : kind === "image" ? (

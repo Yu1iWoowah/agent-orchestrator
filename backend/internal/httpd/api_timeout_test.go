@@ -64,8 +64,15 @@ func (s *timeoutProbeSessionService) Spawn(ctx context.Context, _ ports.SpawnCon
 }
 
 func (s *timeoutProbeSessionService) GetRecord(ctx context.Context, _ domain.SessionID) (domain.SessionRecord, error) {
-	s.previewBudget <- remainingRequestBudget(ctx)
+	if s.previewBudget != nil {
+		s.previewBudget <- remainingRequestBudget(ctx)
+	}
 	return domain.SessionRecord{}, errors.New("probe only")
+}
+
+func (s *timeoutProbeSessionService) ArtifactRecord(ctx context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+	rec, err := s.GetRecord(ctx, id)
+	return rec, false, err
 }
 
 // recordBudget is the deadline GetRecord saw. The route has run by the time it

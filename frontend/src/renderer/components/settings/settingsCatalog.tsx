@@ -23,6 +23,7 @@ import { RemoteHostsSettings } from "./RemoteHostsSettings";
 import { SettingsSection } from "./SettingsSection";
 import { teamsUnavailable } from "../../hooks/useTeams";
 import { TeamsSection } from "./TeamsSection";
+import { UseTailscaleSection } from "./UseTailscaleSection";
 
 /** The memory window's own blocks, loaded only when the page is opened: it
  * samples the machine every two seconds while it is on screen. */
@@ -202,6 +203,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 				</SettingsSection>
 				{/* Its own section (and card) when devices are paired; renders nothing otherwise. */}
 				<MobileDevicesSection />
+				<UseTailscaleSection />
 			</>
 		),
 	},

@@ -15,6 +15,8 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
@@ -428,7 +430,7 @@ func (g *Guard) sendAdmitted(ctx context.Context, id domain.SessionID, msg strin
 func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, msg string, refuse func(domain.SessionRecord) (Outcome, bool), preWrite func(context.Context, domain.SessionRecord) error, composerBusy func(context.Context, domain.SessionRecord) (bool, func())) (Outcome, error) {
 	rec, ok, err := g.store.GetSession(ctx, id)
 	if err != nil {
-		return SuppressedUnknown, fmt.Errorf("guard %s: read session: %w", id, err)
+		return SuppressedUnknown, errors.Errorf("guard %s: read session: %w", id, err)
 	}
 	if !ok {
 		g.logger.Info("sessionguard: write suppressed", "sessionID", id, "reason", "not_found")
@@ -469,10 +471,10 @@ func (g *Guard) sendAdmittedChecked(ctx context.Context, id domain.SessionID, ms
 	// A cancelled probe reports "no draft" so it fails open, but its caller is
 	// gone: never let that turn into a write.
 	if err := ctx.Err(); err != nil {
-		return SuppressedUnknown, fmt.Errorf("guard %s: %w", id, err)
+		return SuppressedUnknown, errors.Errorf("guard %s: %w", id, err)
 	}
 	if err := g.messenger.Send(ctx, id, msg); err != nil {
-		return Sent, fmt.Errorf("guard %s: send: %w", id, err)
+		return Sent, errors.Errorf("guard %s: send: %w", id, err)
 	}
 	return Sent, nil
 }

@@ -39,3 +39,4 @@ describe("useTabScrollEdges", () => {
 		expect(scrolledBy).toBe(40);
 	});
 });
+

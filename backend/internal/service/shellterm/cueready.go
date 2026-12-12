@@ -1,16 +1,12 @@
 package shellterm
 
 import (
-	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 // cueShellReadiness installs a one-shot startup signal. It never sends input
@@ -57,11 +53,11 @@ func prepareCueShellReadiness(dataDir string, argv []string, env map[string]stri
 	}
 	dir := filepath.Join(dataDir, "cue-readiness")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return result, fmt.Errorf("prepare cue shell readiness: %w", err)
+		return result, errors.Errorf("prepare cue shell readiness: %w", err)
 	}
 	f, err := os.CreateTemp(dir, "ready-*")
 	if err != nil {
-		return result, fmt.Errorf("prepare cue shell readiness: %w", err)
+		return result, errors.Errorf("prepare cue shell readiness: %w", err)
 	}
 	result.file = f.Name()
 	result.env["AO_CUE_READY_FILE"] = result.file
@@ -150,36 +146,4 @@ func prepareCueShellReadiness(dataDir string, argv []string, env map[string]stri
 		result.cleanup = func() { _ = os.Remove(result.file); _ = os.Remove(script) }
 	}
 	return result, nil
-}
-
-var cueShellReadyTimeout = 10 * time.Second
-
-func (s *Service) waitForCueShellReady(ctx context.Context, handle ports.RuntimeHandle, file string) error {
-	if file == "" {
-		return apierr.Conflict("CUE_SHELL_NOT_READY", "Orchestrator cannot verify that this shell is ready; the terminal remains open for manual use", nil)
-	}
-	waitCtx, cancel := context.WithTimeout(ctx, cueShellReadyTimeout)
-	defer cancel()
-	ticker := time.NewTicker(initialInputPollInterval)
-	defer ticker.Stop()
-	for {
-		if data, err := os.ReadFile(file); err == nil && strings.TrimSpace(string(data)) == "ready" {
-			return nil
-		}
-		alive, err := s.runtime.IsChildAlive(waitCtx, handle)
-		if err == nil && !alive {
-			return apierr.Conflict("CUE_SHELL_NOT_READY", "The shell exited before it was ready; the terminal remains open for inspection", nil)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-waitCtx.Done():
-			// Parent cancellation also closes waitCtx; preserve the caller's error.
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			return apierr.Conflict("CUE_SHELL_NOT_READY", "The shell did not become ready; the terminal remains open for manual use", nil)
-		case <-ticker.C:
-		}
-	}
 }

@@ -19,6 +19,7 @@ const fake = vi.hoisted(() => ({
 	status: {
 		enabled: false,
 		noPublicTunnel: false,
+		useTailscale: false,
 		host: "192.168.1.42",
 		tailscaleHost: "",
 		port: 3011,

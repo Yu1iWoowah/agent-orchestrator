@@ -1,12 +1,13 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserLiveState } from "../browserLive";
+import type { BrowserCapabilities, BrowserTransport } from "../browserTransport";
 
 type Handlers = {
 	onStatus(status: "connecting" | "open" | "closed" | "error", message?: string): void;
 	onState(state: BrowserLiveState): void;
 	onFrame(frame: { sequence: bigint; capturedAtMs: bigint; width: number; height: number; jpeg: ArrayBuffer }): void;
-	onDisabled?(): void;
+	onDisabled?(reason?: string): void;
 };
 
 const fixtures = vi.hoisted(() => ({
@@ -19,14 +20,21 @@ const fixtures = vi.hoisted(() => ({
 	errorStatus: null as number | null,
 	platform: { OS: "android" },
 	clients: [] as Array<{ handlers: Handlers; sent: unknown[]; closed: boolean }>,
+	appState: null as ((state: string) => void) | null,
+	appStateNow: "active",
+	cancelAnimation: vi.fn(),
+	keyboard: {} as Record<string, (e: { endCoordinates: { height: number } }) => void>,
+	network: null as ((state: { isConnected: boolean }) => void) | null,
 }));
 
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
-		Image: host("Image"), View: host("View"),
+		Image: host("Image"), View: host("View"), Text: host("Text"),
+		AppState: { get currentState() { return fixtures.appStateNow; }, addEventListener: (_event: string, listener: (state: string) => void) => { fixtures.appState = listener; return { remove: () => { fixtures.appState = null; } }; } },
 		Platform: fixtures.platform,
+		Keyboard: { addListener: (event: string, listener: (e: { endCoordinates: { height: number } }) => void) => { fixtures.keyboard[event] = listener; return { remove: () => { delete fixtures.keyboard[event]; } }; } },
 		StyleSheet: { create: (styles: unknown) => styles, absoluteFill: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 } },
 	};
 });
@@ -42,7 +50,7 @@ vi.mock("react-native-gesture-handler", async () => {
 		return gesture;
 	};
 	return {
-		Gesture: { Tap: () => builder("tap"), Pan: () => builder("pan"), Pinch: () => builder("pinch"), Race: (...gestures: unknown[]) => ({ race: gestures }) },
+		Gesture: { Tap: () => builder("tap"), Pan: () => builder("pan"), Pinch: () => builder("pinch"), Race: (...gestures: unknown[]) => ({ race: gestures }), Exclusive: (...gestures: unknown[]) => ({ exclusive: gestures }) },
 		GestureDetector: ({ gesture, children }: { gesture: unknown; children: React.ReactNode }) => React.createElement("GestureDetector", { gesture }, children),
 	};
 });
@@ -53,8 +61,12 @@ vi.mock("react-native-reanimated", async () => {
 		useSharedValue: (initial: unknown) => React.useRef({ value: initial }).current,
 		useAnimatedStyle: (style: () => unknown) => style(),
 		withTiming: (value: unknown) => value,
+		cancelAnimation: fixtures.cancelAnimation,
 	};
 });
+vi.mock("expo-network", () => ({
+	addNetworkStateListener: (listener: (state: { isConnected: boolean }) => void) => { fixtures.network = listener; return { remove: () => { fixtures.network = null; } }; },
+}));
 vi.mock("react-native-worklets", () => ({ scheduleOnRN: (run: (...args: unknown[]) => void, ...args: unknown[]) => run(...args) }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 34, left: 0 }) }));
 vi.mock("expo-router", async () => {
@@ -72,15 +84,16 @@ vi.mock("expo-router", async () => {
 	};
 });
 vi.mock("../browserLive", () => ({
-	BrowserLiveClient: class {
-		readonly record: { handlers: Handlers; sent: unknown[]; closed: boolean };
-		constructor(_config: unknown, _sessionID: string, handlers: Handlers) {
+	LocalBrowserTransport: class {
+		readonly capabilities = { text: true, keys: true, viewport: false, quality: false, control: false, dialogs: false };
+		record: { handlers: Handlers; sent: unknown[]; closed: boolean } | null = null;
+		connect(handlers: Handlers) {
 			this.record = { handlers, sent: [], closed: false };
 			fixtures.clients.push(this.record);
+			handlers.onStatus("connecting");
 		}
-		connect() { this.record.handlers.onStatus("connecting"); }
-		send(command: unknown) { this.record.sent.push(command); }
-		close() { this.record.closed = true; }
+		send(command: unknown) { this.record?.sent.push(command); }
+		close() { if (this.record) this.record.closed = true; }
 	},
 }));
 vi.mock("../store", () => ({ useApp: () => ({ config: fixtures.config, paired: fixtures.paired, unreachable: fixtures.unreachable, connection: fixtures.connection, error: fixtures.error, errorStatus: fixtures.errorStatus }) }));
@@ -128,8 +141,12 @@ const page: BrowserLiveState = {
 
 let screen: ReactTestRenderer;
 const onTitle = vi.fn();
+const onAddress = vi.fn();
 const headerItem = <span key="mode">view menu</span>;
 const nodes = (name: string) => screen.root.findAll((node) => (node.type as unknown) === name);
+// The two frame layers keep their order; the one on screen is raised with zIndex.
+const flatStyle = (image: ReactTestInstance) => Object.assign({}, ...[image.props.style].flat(Infinity)) as Record<string, unknown>;
+const frontImage = () => nodes("Image").find((image) => flatStyle(image).zIndex === 1) ?? nodes("Image")[0];
 const client = () => fixtures.clients.at(-1)!;
 const sent = () => client().sent;
 
@@ -151,13 +168,18 @@ function tabsMenu() {
 }
 
 type GestureConfig = Record<string, ((...args: never[]) => void) | unknown>;
-function gesture(kind: "tap" | "pan" | "pinch"): Record<string, (...args: unknown[]) => void> & GestureConfig {
-	const race = nodes("GestureDetector")[0].props.gesture.race as GestureConfig[];
-	return race.find((entry) => entry.kind === kind) as never;
+function gesture(kind: "tap" | "doubleTap" | "pan" | "pinch"): Record<string, (...args: unknown[]) => void> & GestureConfig {
+	const race = nodes("GestureDetector")[0].props.gesture.race as Array<GestureConfig & { exclusive?: GestureConfig[] }>;
+	const all = race.flatMap((entry) => ("exclusive" in entry ? entry.exclusive as GestureConfig[] : [entry]));
+	// The builders answer any property with a setter, so ask what was set.
+	const taps = (entry: GestureConfig) => ("numberOfTaps" in entry ? entry.numberOfTaps : 1);
+	if (kind === "doubleTap") return all.find((entry) => entry.kind === "tap" && taps(entry) === 2) as never;
+	if (kind === "tap") return all.find((entry) => entry.kind === "tap" && taps(entry) === 1) as never;
+	return all.find((entry) => entry.kind === kind) as never;
 }
 
 async function render() {
-	await act(async () => { screen = create(<BrowserLivePane sessionID="session-1" onTitle={onTitle} headerItem={headerItem} />); });
+	await act(async () => { screen = create(<BrowserLivePane sessionID="session-1" onTitle={onTitle} onAddress={onAddress} headerItem={headerItem} />); });
 }
 
 async function open(state: BrowserLiveState = page) {
@@ -168,6 +190,11 @@ async function open(state: BrowserLiveState = page) {
 }
 
 /** A 1280×800 frame in a 390×600 viewport: fitted 390×243.75 at the top of 178.125. */
+/** Pages open at the reading zoom; a double-tap goes to fit, the whole page. */
+async function toFit() {
+	await act(async () => gesture("doubleTap").onEnd({ x: 195, y: 300 }, true));
+}
+
 async function showFrame() {
 	await act(async () => {
 		nodes("View").find((node) => typeof node.props.onLayout === "function")!.props.onLayout({ nativeEvent: { layout: { width: 390, height: 600 } } });
@@ -184,7 +211,9 @@ beforeEach(() => {
 	fixtures.error = null;
 	fixtures.errorStatus = null;
 	fixtures.clients.length = 0;
+	fixtures.appStateNow = "active";
 	onTitle.mockClear();
+	onAddress.mockClear();
 });
 
 afterEach(() => {
@@ -308,7 +337,10 @@ describe("live browser states", () => {
 		expect(alert.findByType("EmptyState" as never).props).toMatchObject({ title: "Couldn't connect to the browser", message: "Another phone is controlling this browser." });
 		await act(async () => alert.findByType("Button" as never).props.onPress());
 		expect(fixtures.clients).toHaveLength(2);
-		expect(fixtures.clients[0].closed).toBe(true);
+		// The failed stream is kept a moment for its probe; leaving the pane closes both.
+		act(() => { screen.unmount(); });
+		expect(fixtures.clients.every((record) => record.closed)).toBe(true);
+		screen = create(<></>);
 	});
 
 	it("offers Open URL when nothing is open on the desktop", async () => {
@@ -322,6 +354,7 @@ describe("live browser states", () => {
 });
 
 describe("live browser gestures", () => {
+
 	it("stays still until there is a frame to touch, and ignores a screen reader's activation", async () => {
 		await render();
 		await open();
@@ -329,7 +362,12 @@ describe("live browser gestures", () => {
 		await showFrame();
 		expect(gesture("tap").enabled).toBe(true);
 		const frame = nodes("GestureDetector")[0].findByType("View" as never);
-		expect(frame.props).toMatchObject({ accessible: true, accessibilityRole: "image", accessibilityLabel: "Desktop browser, Todo app" });
+		// Android: TalkBack reaches it by its label, but it is never focusable.
+		// \`accessible\` makes an Android view focusable (it wins over
+		// \`focusable={false}\`), and once it took focus Android drew its grey
+		// highlight over the page and served the keyboard to it (267's run:
+		// mServedView was this ReactViewGroup, inputType 0).
+		expect(frame.props).toMatchObject({ accessible: false, focusable: false, importantForAccessibility: "yes", accessibilityRole: "image", accessibilityLabel: "Desktop browser, Todo app" });
 		// VoiceOver's double-tap is taken, so it isn't sent on as a click in the page's middle.
 		await act(async () => frame.props.onAccessibilityTap());
 		expect(sent()).toEqual([]);
@@ -339,6 +377,7 @@ describe("live browser gestures", () => {
 		await render();
 		await open();
 		await showFrame();
+		await toFit();
 		await act(async () => gesture("tap").onEnd({ x: 195, y: 300 }, true));
 		await act(async () => gesture("tap").onEnd({ x: 195, y: 20 }, true));
 		await act(async () => gesture("tap").onEnd({ x: 195, y: 300 }, false));
@@ -352,6 +391,7 @@ describe("live browser gestures", () => {
 		await render();
 		await open();
 		await showFrame();
+		await toFit();
 		const fitted = 390 / 1280;
 		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -30 }));
 		expect(sent()).toEqual([{ type: "input", payload: { kind: "wheel", deltaX: 0, deltaY: -30 / fitted } }]);
@@ -363,9 +403,12 @@ describe("live browser gestures", () => {
 			gesture("pinch").onUpdate({ focalX: 195, focalY: 300, scale: 2 });
 			gesture("pinch").onEnd();
 		});
+		// At 2x this page is still shorter than the pane, so it stays centred: an
+		// up-drag scrolls the page instead of moving the image into the letterbox.
 		await act(async () => gesture("pan").onChange({ changeX: 0, changeY: -30 }));
-		await act(async () => gesture("tap").onEnd({ x: 195 + 97.5, y: 300 }, true));
 		expect(sent()[0]).toEqual({ type: "input", payload: { kind: "wheel", deltaX: 0, deltaY: -30 / (fitted * 2) } });
-		expect(sent()[1]).toEqual({ type: "input", payload: { kind: "pointer", phase: "down", x: 0.625, y: 0.5, button: "left" } });
+		client().sent.length = 0;
+		await act(async () => gesture("tap").onEnd({ x: 195 + 97.5, y: 300 }, true));
+		expect(sent()[0]).toEqual({ type: "input", payload: { kind: "pointer", phase: "down", x: 0.625, y: 0.5, button: "left" } });
 	});
 });

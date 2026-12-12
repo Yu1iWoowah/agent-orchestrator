@@ -115,11 +115,18 @@ export type SessionProvisionStep = {
 
 /** The daemon's observed branch facts. `unpushed` equals `commits` until the branch reaches its remote. */
 export type SessionBranchState = {
+	branch?: string;
 	commits: number;
 	remoteBranch?: string;
 	/** The commit the remote branch points at, as last read. */
 	remoteHead?: string;
 	unpushed: number;
+	/**
+	 * Commits the remote branch has that the branch lacks, as of the last fetch
+	 * (someone else pushed, or it was force-moved). A plain push would be
+	 * refused while above zero. Absent from daemons that predate it.
+	 */
+	remoteAhead?: number;
 	/** Short name of the branch commits and behind are counted against, such as "main". Absent when the daemon only knows the base as a commit. */
 	base?: string;
 	/** The exact ref that was read for base, such as "origin/main". */
@@ -140,6 +147,7 @@ export type WorkspaceSession = {
 	/** The cleanup was started by a sweep, not an archive: its state raises no app feedback. */
 	workspaceCleanupReportOnly?: boolean;
 	id: string;
+	url?: string;
 	/** Installation ID of the daemon that owns this session; absent for local and Cloud. */
 	hostId?: string;
 	terminalHandleId?: string;
@@ -257,6 +265,8 @@ export type WorkspaceSession = {
 	lastUserMessageAt?: string;
 	/** ISO timestamp of human direction or deliberate same-project orchestrator direction. */
 	lastInteractionAt?: string;
+	/** One plain line of the newest transcript text: the agent's latest reply, or the prompt before one. */
+	latestMessage?: string;
 	isPinned?: boolean;
 	pinnedAt?: string;
 	/** Raw agent lifecycle activity from the daemon. */
@@ -285,7 +295,7 @@ export type WorkspaceSession = {
 	/** What kind of durable output this session has produced, when known. */
 	outputType?: SessionOutputType;
 	/** The deliverable requested at spawn; "artifact" for sessions started from Create artifact. */
-	requestedOutput?: "artifact";
+	requestedOutput?: "artifact" | "onboarding";
 	/**
 	 * Files present in this session's artifact directory, when {@link outputType}
 	 * is `"artifact"`. Empty/absent for sessions whose output is a PR or nothing.
@@ -589,12 +599,6 @@ export function canArchiveWorkerSession(session: WorkspaceSession): boolean {
  */
 export function sessionAgentExited(session: WorkspaceSession | undefined): boolean {
 	return Boolean(session && !session.needsResume && session.activity?.state === "exited" && sessionIsActive(session));
-}
-
-/** Whether a session can accept a Cue from its topbar. The daemon makes the
- * final decision, including whether a command Cue's worktree still exists. */
-export function sessionCueTargetAvailable(session: WorkspaceSession | undefined): boolean {
-	return Boolean(session && sessionIsActive(session) && !session.needsResume && session.activity?.state !== "exited" && session.activity?.state !== "blocked");
 }
 
 export function sessionNeedsAttention(session: WorkspaceSession): boolean {

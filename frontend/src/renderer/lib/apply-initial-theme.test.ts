@@ -6,6 +6,7 @@ describe("apply-initial-theme", () => {
 	afterEach(() => {
 		window.localStorage.clear();
 		delete document.documentElement.dataset.theme;
+		delete document.documentElement.dataset.newDesktopUi;
 		vi.restoreAllMocks();
 		vi.resetModules();
 	});

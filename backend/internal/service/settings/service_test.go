@@ -31,6 +31,10 @@ func (*hibernationSettingsStore) SetCommitAttribution(context.Context, bool, tim
 func (*hibernationSettingsStore) SetSkillSharing(context.Context, bool, time.Time) error {
 	return nil
 }
+
+func (*hibernationSettingsStore) SetCanvas(context.Context, bool, time.Time) error {
+	return nil
+}
 func (*hibernationSettingsStore) SetComputerUse(context.Context, bool, time.Time) error {
 	return nil
 }

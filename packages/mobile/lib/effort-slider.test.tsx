@@ -10,17 +10,20 @@ const fixtures = vi.hoisted(() => ({
 	midGlide: false,
 	glides: [] as number[],
 	setOptions: vi.fn(),
+	os: "ios",
 }));
 
 vi.mock("expo-router", () => ({ useNavigation: () => ({ setOptions: fixtures.setOptions }) }));
 
 vi.mock("./ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (make: (theme: object) => object) => make(fixtures.theme) }));
 vi.mock("./haptics", () => ({ haptics: { detent: fixtures.detent } }));
+vi.mock("./AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
+vi.mock("./effort-slider-veil", () => ({ EffortSliderVeil: "EffortSliderVeil" }));
 vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => fixtures.reduceMotion }));
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return { BackHandler: { addEventListener: () => ({ remove: () => {} }) }, StyleSheet: { create: (styles: object) => styles }, Text: host("Text"), View: host("View") };
+	return { BackHandler: { addEventListener: () => ({ remove: () => {} }) }, Platform: { get OS() { return fixtures.os; } }, StyleSheet: { create: (styles: object) => styles }, Text: host("Text"), View: host("View") };
 });
 // The pan's builder keeps its callbacks, so a test can play a drag through them.
 vi.mock("react-native-gesture-handler", async () => {
@@ -70,7 +73,7 @@ import { markTouchInside } from "./touchOutside";
 const levels = (selected?: string) => ["low", "medium", "high", "xhigh", "max"].map((value) => ({ value, label: value[0].toUpperCase() + value.slice(1), selected: value === selected }));
 
 let renderer: ReactTestRenderer | undefined;
-beforeEach(() => { fixtures.detent.mockClear(); fixtures.setOptions.mockClear(); fixtures.midGlide = false; fixtures.glides = []; });
+beforeEach(() => { fixtures.detent.mockClear(); fixtures.setOptions.mockClear(); fixtures.midGlide = false; fixtures.glides = []; fixtures.os = "ios"; });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; });
 
 const hostType = (node: ReactTestInstance): string => (typeof node.type === "string" ? node.type : "");
@@ -99,7 +102,7 @@ async function render(selected?: string) {
 		track,
 		pan,
 		drag,
-		label: () => root.findAll((node) => hostType(node) === "Text")[0].props.children,
+		label: () => root.findAll((node) => hostType(node) === "Text" && node.props.testID === "effort-slider-value")[0].props.children,
 		blobCentre,
 		onChoose,
 		onRelease,
@@ -159,7 +162,11 @@ describe("effort slider", () => {
 
 	it("keeps its own touches from counting as a tap outside it", async () => {
 		await act(async () => { renderer = create(<EffortSliderOverlay choices={levels("high")} onChoose={() => {}} bottom="100%" />); });
-		expect(renderer!.root.findAll((node) => hostType(node) === "AnimatedView")[0].props.onTouchStart).toBe(markTouchInside);
+		const overlay = renderer!.root.findAll((node) => hostType(node) === "AnimatedView")[0];
+		expect(overlay.props.onTouchStart).toBe(markTouchInside);
+		// A touch on the chat beside the card, or through the veil, is outside it.
+		expect(overlay.props.pointerEvents).toBe("box-none");
+		expect(overlay.findAll((node) => hostType(node) === "EffortSliderVeil")).toHaveLength(1);
 	});
 
 	it("holds the screen's back swipe while it is up, so a drag to the right stays on the slider", async () => {

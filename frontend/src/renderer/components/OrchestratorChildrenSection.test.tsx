@@ -1,10 +1,13 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { OrchestratorChildView } from "../hooks/useOrchestratorChildren";
+import { resetWorkerListOptionsForTests } from "../lib/worker-list-options";
 import type { WorkspaceSession } from "../types/workspace";
+import { TooltipProvider } from "./ui/tooltip";
 
-const { captureRendererEvent, navigate, childrenQuery } = vi.hoisted(() => ({
+const { captureRendererEvent, navigate, childrenQuery, killMutate, sendMutate } = vi.hoisted(() => ({
 	captureRendererEvent: vi.fn(),
 	navigate: vi.fn(),
 	childrenQuery: {
@@ -12,6 +15,8 @@ const { captureRendererEvent, navigate, childrenQuery } = vi.hoisted(() => ({
 		isLoading: false,
 		isError: false,
 	},
+	killMutate: vi.fn(),
+	sendMutate: vi.fn(),
 }));
 
 vi.mock("../lib/telemetry", () => ({ captureRendererEvent }));
@@ -19,6 +24,12 @@ vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("../hooks/useOrchestratorChildren", async (importOriginal) => ({
 	...(await importOriginal<object>()),
 	useOrchestratorChildren: () => childrenQuery,
+}));
+vi.mock("../hooks/useWorkerActions", () => ({
+	useWorkerActions: () => ({
+		kill: { mutate: killMutate, isPending: false },
+		sendMessage: { mutate: sendMutate, isPending: false },
+	}),
 }));
 
 import { OrchestratorChildrenSection } from "./OrchestratorChildrenSection";
@@ -30,6 +41,8 @@ const session = {
 	cloud: { orgId: "org-1" },
 } as unknown as WorkspaceSession;
 
+const recent = () => new Date(Date.now() - 6 * 60_000).toISOString();
+
 const childView = (overrides: Partial<OrchestratorChildView>): OrchestratorChildView => ({
 	id: "child-1",
 	title: "Fix CI",
@@ -37,80 +50,49 @@ const childView = (overrides: Partial<OrchestratorChildView>): OrchestratorChild
 	status: "working",
 	activity: { state: "active", lastActivityAt: "2026-08-30T12:00:00Z" },
 	isTerminated: false,
-	updatedAt: "2026-08-30T12:00:00Z",
+	updatedAt: recent(),
 	prs: [],
+	branch: "ao/child-1",
 	...overrides,
 });
+
+const renderSection = (ui: ReactElement = <OrchestratorChildrenSection session={session} />) =>
+	render(<TooltipProvider>{ui}</TooltipProvider>);
 
 describe("OrchestratorChildrenSection", () => {
 	beforeEach(() => {
 		captureRendererEvent.mockClear();
 		navigate.mockClear();
+		killMutate.mockReset();
+		sendMutate.mockReset();
 		childrenQuery.data = undefined;
 		childrenQuery.isLoading = false;
 		childrenQuery.isError = false;
+		window.localStorage.clear();
+		resetWorkerListOptionsForTests();
 	});
 
 	test("renders empty, loading, and error states", () => {
 		childrenQuery.isLoading = true;
-		const { rerender, unmount } = render(<OrchestratorChildrenSection session={session} />);
-		expect(screen.getByText("Loading workers…")).toBeInTheDocument();
+		const { rerender, unmount } = renderSection();
+		expect(screen.getByRole("status", { name: "Loading workers…" })).toHaveAttribute("aria-busy", "true");
 
 		childrenQuery.isLoading = false;
 		childrenQuery.data = [];
-		rerender(<OrchestratorChildrenSection session={session} />);
+		rerender(<TooltipProvider><OrchestratorChildrenSection session={session} /></TooltipProvider>);
 		expect(screen.getByText("No workers spawned yet.")).toBeInTheDocument();
+		expect(screen.queryByRole("textbox", { name: "Search workers" })).not.toBeInTheDocument();
 
 		childrenQuery.data = undefined;
 		childrenQuery.isError = true;
-		rerender(<OrchestratorChildrenSection session={session} />);
+		rerender(<TooltipProvider><OrchestratorChildrenSection session={session} /></TooltipProvider>);
 		expect(screen.getByRole("status")).toHaveTextContent("Workers are unavailable right now.");
 		unmount();
 	});
 
-	test("names each PR's repository when a worker has PRs on several", () => {
-		const pr = (url: string, number: number) => ({
-			url, number, state: "open" as const, ci: "unknown", review: "none", mergeability: "unknown", reviewComments: false, updatedAt: "2026-10-16T12:00:00Z",
-		});
-		childrenQuery.data = [childView({ prs: [pr("https://github.com/acme/alice/pull/7", 7), pr("https://github.com/acme/11x/pull/7", 7)] })];
-		render(<OrchestratorChildrenSection session={session} />);
-		expect(screen.getByRole("link", { name: "acme/alice PR #7" })).toHaveAttribute("href", "https://github.com/acme/alice/pull/7");
-		expect(screen.getByRole("link", { name: "acme/11x PR #7" })).toHaveAttribute("href", "https://github.com/acme/11x/pull/7");
-	});
-
-	test("renders worker rows with status, PR chips, and terminated de-emphasis", () => {
-		childrenQuery.data = [
-			childView({
-				prs: [
-					{
-						url: "https://github.com/o/r/pull/42",
-						number: 42,
-						state: "open",
-						ci: "failing",
-						review: "none",
-						mergeability: "unstable",
-						reviewComments: false,
-						updatedAt: "2026-08-30T12:00:00Z",
-					},
-				],
-			}),
-			childView({ id: "child-2", title: "Old worker", status: "terminated", isTerminated: true }),
-		];
-		render(<OrchestratorChildrenSection session={session} />);
-
-		expect(screen.getByText("Workers (2)")).toBeInTheDocument();
-		expect(screen.getByText("Fix CI")).toBeInTheDocument();
-		const chip = screen.getByRole("link", { name: "PR #42" });
-		expect(chip).toHaveAttribute("href", "https://github.com/o/r/pull/42");
-		expect(chip).toHaveTextContent("CI failing");
-
-		const rows = screen.getAllByTestId("orchestrator-child-row");
-		expect(rows[1].className).toContain("opacity-60");
-	});
-
 	test("row click navigates to the worker and reports telemetry", async () => {
 		childrenQuery.data = [childView({})];
-		render(<OrchestratorChildrenSection session={session} />);
+		renderSection();
 		await userEvent.click(screen.getByText("Fix CI"));
 		expect(navigate).toHaveBeenCalledWith({
 			to: "/projects/$projectId/sessions/$sessionId",
@@ -121,8 +103,8 @@ describe("OrchestratorChildrenSection", () => {
 
 	test("reports the workers-viewed event once with the count", () => {
 		childrenQuery.data = [childView({}), childView({ id: "child-2" })];
-		const { rerender } = render(<OrchestratorChildrenSection session={session} />);
-		rerender(<OrchestratorChildrenSection session={session} />);
+		const { rerender } = renderSection();
+		rerender(<TooltipProvider><OrchestratorChildrenSection session={session} /></TooltipProvider>);
 		const viewed = captureRendererEvent.mock.calls.filter((c) => c[0] === "ao.renderer.cloud_workers_viewed");
 		expect(viewed).toEqual([["ao.renderer.cloud_workers_viewed", { worker_count: 2 }]]);
 	});

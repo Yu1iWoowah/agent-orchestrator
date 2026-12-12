@@ -12,6 +12,7 @@ const cloud = vi.hoisted(() => ({
 	makeAgentAccountDefault: vi.fn(),
 	removeAgentAccount: vi.fn(),
 	listUserProviderConnections: vi.fn(),
+	listAgentAccountLimits: vi.fn(),
 }));
 
 vi.mock("../../../lib/bridge", () => ({
@@ -42,6 +43,10 @@ describe("CloudAgentAccountsPanel", () => {
 		await appI18n.changeLanguage("en");
 		for (const mock of Object.values(cloud)) mock.mockReset();
 		cloud.listUserProviderConnections.mockResolvedValue({ providerConnections: [] });
+		cloud.listAgentAccountLimits.mockResolvedValue({ agentAccountLimits: [{
+			accountId: "a-1", agent: "codex", status: "allowed", source: "usage_endpoint", observedAt: "2026-11-30T11:55:00Z",
+			windows: [{ id: "codex:Weekly", label: "Weekly", usedPercent: 21, durationMinutes: 10080, resetsAt: "2099-12-03T09:00:00Z" }],
+		}] });
 		cloud.listAgentAccounts.mockResolvedValue({ agentAccounts: [
 			account({ id: "a-1", email: "work@example.com", plan: "pro", isDefault: true }),
 			account({ id: "a-2", name: "Personal", email: "me@example.com" }),

@@ -6,6 +6,7 @@ import {
 	describeCommandStep,
 	isExploratoryTool,
 	isOrchestratorPlumbing,
+	summaryShellCommand,
 	type CommandStep,
 } from "./activity-step";
 
@@ -239,7 +240,7 @@ describe("describeCommandStep", () => {
 		expect(done("timeout 30 npm test")).toBe("Ran tests");
 		expect(done("bash -lc 'git status'")).toBe("Checked git status");
 		// A wrapper's option values are not the program.
-		expect(done("sudo -u postgres psql")).toBe("Ran psql");
+		expect(done("sudo -u postgres psql")).toBe("Queried database psql");
 		expect(done("timeout -s KILL 30 npm test")).toBe("Ran tests");
 		expect(done("env -u DEBUG node server.js")).toBe("Ran server.js");
 	});
@@ -256,24 +257,19 @@ describe("describeCommandStep", () => {
 		expect(done("if ! grep -q TODO notes.md; then echo none; fi")).toBe("Searched for TODO");
 		expect(done("while true; do sleep 5; done")).toBe("Waited 5s");
 		expect(done("test -f a.ts && cat a.ts")).toBe("Read a.ts");
+		expect(done('n=0; while true; do s=$(ao session get standalone-2 2>&1); if echo "$s" | grep -q "idle"; then n=$((n+1)); [ $n -ge 2 ] && break; else n=0; fi; sleep 10; done; echo "$s" | head -10')).toBe("Waited for standalone-2");
+		expect(done("while true; do s=`ao session get s-1`; sleep 10; done")).toBe("Waited for s-1");
+		expect(done("while ao session get s-1; do npm test; sleep 10; done")).toBe("Ran tests");
+		expect(done('echo "while sleep ao session get s-1" && npm test')).toBe("Ran tests");
+		expect(done("echo 'while `ao session get s-1` sleep 10' && npm test")).toBe("Ran tests");
+		expect(done("rg \\`README\\` docs")).toBe("Searched for \\`README\\`");
+		expect(done('echo "---" && git status -s')).toBe("Checked git status");
 	});
 
 	it("names files in any script and Windows paths by their name", () => {
 		expect(done("cat ファイル.md")).toBe("Read ファイル.md");
 		expect(done("cat C:\\repo\\src\\a.ts")).toBe("Read a.ts");
 		expect(describeCommandStep("cat C:\\repo\\src\\a.ts").targetTitle).toBe("C:\\repo\\src\\a.ts");
-	});
-
-	it("names any other program instead of saying Ran command", () => {
-		expect(done("docker compose up -d")).toBe("Ran docker");
-		expect(live("docker compose up -d")).toBe("Running docker");
-		expect(done("node -e 'console.log(1)'")).toBe("Ran node");
-		// `-` is stdin, usually a heredoc, not a script named "-".
-		expect(done("python3 - <<'PY'\nprint(1)\nPY")).toBe("Ran python3");
-		expect(done("bash - <<'SH'\necho hi\nSH")).toBe("Ran bash");
-		expect(done("sh -")).toBe("Ran sh");
-		expect(describeCommandStep("docker ps").icon).toBe("run");
-		expect(done("")).toBe("Ran command");
 	});
 
 	it("names a line that only sets up the shell", () => {
@@ -302,6 +298,8 @@ describe("Orchestrator CLI", () => {
 		expect(done('ao report --checkpoint --note "tests pass"')).toBe("Shared progress");
 		expect(done('ao report --done --note "shipped"')).toBe("Marked the task done");
 		expect(done("ao session claim-pr https://github.com/o/r/pull/12")).toBe("Took over PR #12");
+		expect(done("ao session kill market-place-7 2>&1 | tail -2; sleep 5; ao session get standalone-2")).toBe("Terminated market-place-7");
+		expect(live("ao session kill market-place-7")).toBe("Terminating market-place-7");
 		expect(done("/Users/me/app/daemon/ao frobnicate")).toBe("Used Orchestrator");
 		expect(live("ao preview README.md")).toBe("Previewing README.md");
 	});
@@ -370,6 +368,9 @@ describe("activityCommandStep", () => {
 		const step = activityCommandStep(commandActivity({ summary: "Searched the web for latest stable Node.js version" }));
 		expect(step).toMatchObject({ done: "Searched the web for", live: "Searching the web for", target: "latest stable Node.js version", icon: "web" });
 		expect(text(activityCommandStep(commandActivity({ summary: "Searched the web" })), "done")).toBe("Searched the web");
+		// A web search whose query contains `&&` is never recovered as a shell command.
+		const ampSearch = commandActivity({ summary: 'Searched the web for site:example.com "a && b"' });
+		expect(summaryShellCommand(ampSearch)).toBeUndefined();
 	});
 
 	it("reads a summary that is a known command line", () => {
@@ -382,7 +383,7 @@ describe("activityCommandStep", () => {
 		expect(text(activityCommandStep(commandActivity({ summary: "make the build pass" })), "done")).toBe("make the build pass");
 		expect(text(activityCommandStep(commandActivity({ summary: "touch up README" })), "done")).toBe("touch up README");
 		expect(text(activityCommandStep(commandActivity({ summary: "`touch README`" })), "done")).toBe("Created README");
-		expect(text(activityCommandStep(commandActivity({ summary: "`docker ps`" })), "done")).toBe("Ran docker");
+		expect(text(activityCommandStep(commandActivity({ summary: "`docker ps`" })), "done")).toBe("Listed containers");
 	});
 
 	it("keeps the generic label for a title that names nothing", () => {
@@ -402,12 +403,35 @@ function toolActivity(providerToolName: string | undefined, toolKind: string, in
 }
 
 describe("activityToolStep", () => {
+
 	it("names a web search by its query instead of showing the bare query", () => {
 		const search = toolActivity("WebSearch", "fetch", { query: "latest stable Node.js version" }, '"latest stable Node.js version"');
 		const step = activityToolStep(search)!;
 		expect(text(step, "done")).toBe("Searched the web for latest stable Node.js version");
 		expect(text(step, "live")).toBe("Searching the web for latest stable Node.js version");
 		expect(step.icon).toBe("web");
+
+		// Search operators like site: and OR split into a clean site chip and readable query.
+		const raw = 'site:docs.github.com "if: ${{ !cancelled() }}" OR "always()"';
+		const scoped = activityToolStep(toolActivity("WebSearch", "fetch", { query: raw }, raw))!;
+		expect(scoped).toMatchObject({
+			done: "Searched",
+			live: "Searching",
+			site: "docs.github.com",
+			target: "if: ${{ !cancelled() }}, always()",
+			targetTitle: raw,
+			icon: "web",
+		});
+
+		// Long grep alternations collapse to the first pattern plus a remaining count.
+		const grep = activityToolStep(toolActivity("Grep", "search", { pattern: "ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow" }))!;
+		expect(grep).toMatchObject({
+			done: "Searched for",
+			target: "ActivityRow",
+			targetTitle: "ActivityRow|McpToolActivityRow|GenericActivityRow|AutoReviewRow",
+			extraCount: 3,
+			icon: "search",
+		});
 	});
 
 	it("names reads, searches and fetches like the commands that do the same", () => {

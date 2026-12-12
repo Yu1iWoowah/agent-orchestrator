@@ -26,7 +26,7 @@ const FILE_LIMIT = 3000;
 export function pickLanes({ event, draft = false, base = 'main', fork = false, labels = [], files = [] }) {
   const integration = base === 'ao/upsync-design/upsync-integration'
     || (base === 'ao/upsync2-design/upsync2-integration' && !fork)
-    || (base === 'ao/upsync-review/upsync3-integration' && !fork);
+    || (base === 'ao/upsync-review/upsync4-integration' && !fork);
   const validatedBase = base === 'main' || integration;
   if (event === 'pull_request' && !draft && !validatedBase && fork) {
     throw new Error(`This fork PR targets ${base}. CI cannot re-run it when it moves to main, so ci-ok stays red: target main and push again.`);

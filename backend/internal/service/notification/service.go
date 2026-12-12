@@ -3,12 +3,13 @@ package notification
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 

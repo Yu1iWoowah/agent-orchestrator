@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }),
 	select: vi.fn(),
+	tap: vi.fn(),
 }));
 
 vi.mock("./ThemeProvider", () => ({
@@ -11,7 +12,7 @@ vi.mock("./ThemeProvider", () => ({
 	useThemeState: () => ({ scheme: "dark" }),
 	useThemedStyles: (make: (theme: object) => object) => make(fixtures.theme),
 }));
-vi.mock("./haptics", () => ({ haptics: { select: fixtures.select } }));
+vi.mock("./haptics", () => ({ haptics: { select: fixtures.select, tap: fixtures.tap } }));
 vi.mock("./harnessLogoAssets", () => ({ logoFor: (harness?: string) => (harness === "codex" || harness === "opencode" ? `logo:${harness}` : null) }));
 vi.mock("./effort-gauge", async () => {
 	const React = await import("react");
@@ -132,6 +133,9 @@ const baseProps = (overrides: Partial<Props> = {}): Props => ({
 
 async function render(props: Props) {
 	await act(async () => { renderer = create(<SpawnComposerControls {...props} />); });
+	// The composer lays out as on a phone: the effort slider floats that high.
+	const composer = renderer!.root.findAll((node) => typeof node.type === "string" && typeof node.props.onLayout === "function")[0];
+	await act(async () => composer.props.onLayout({ nativeEvent: { layout: { x: 0, y: 0, width: 360, height: 120 } } }));
 	return renderer!.root;
 }
 

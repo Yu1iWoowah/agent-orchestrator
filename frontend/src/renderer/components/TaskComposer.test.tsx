@@ -29,6 +29,7 @@ const h = vi.hoisted(() => ({
 	cloudGetSession: vi.fn(),
 	cloudOfferingLoaded: false,
 	cloudDefaultProvider: "",
+	cloudFeatures: [] as string[],
 	cloudListUserAgentModels: vi.fn(),
 	cloudListProviderConnections: vi.fn(),
 	cloudChatHarnesses: ["claude-code", "codex", "cursor"],
@@ -36,10 +37,15 @@ const h = vi.hoisted(() => ({
 	cloudBaseUrl: "https://cloud-a.example.test",
 	cloudUserId: "user-1",
 	cloudMaxAttachmentBytes: undefined as number | undefined,
+	cloudCanManageBilling: true,
+	cloudCreateBillingCheckout: vi.fn(),
 	cloudUpload: vi.fn(),
 	// Projects the host's already-loaded project list has.
 	listedProjects: [] as string[],
+	// The person's role in the Cloud org; unknown (undefined) unless a test says so.
+	cloudOrgRole: undefined as string | undefined,
 }));
+
 
 vi.mock("../hooks/useChatPermissionModes", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../hooks/useChatPermissionModes")>();
@@ -47,7 +53,7 @@ vi.mock("../hooks/useChatPermissionModes", async (importOriginal) => {
 		...actual,
 		useChatPermissionModesQuery: (host: string | undefined, harness: string | undefined) => h.realPermissionDiscovery
 			? actual.useChatPermissionModesQuery(host, harness)
-			: { data: harness ? new Map([[harness, harness === "kimi" ? ["default"] : ["default", "accept-edits", "auto", "bypass-permissions"]]]) : undefined, isPending: false },
+			: { data: harness ? { modes: new Map([[harness, harness === "kimi" ? ["default"] : ["default", "accept-edits", "auto", "bypass-permissions"]]]), unavailable: new Map() } : undefined, isPending: false },
 	};
 });
 
@@ -132,12 +138,17 @@ vi.mock("../hooks/useCloudCp", () => ({
 			createSession: h.cloudCreateSession, createStandaloneAgent: h.cloudCreateStandaloneAgent,
 			listUserAgentModels: h.cloudListUserAgentModels, listUserProviderConnections: h.cloudListProviderConnections,
 			deleteSession: h.cloudDeleteSession, renameSession: h.cloudRenameSession, sendSessionMessage: h.cloudSendSessionMessage, getSession: h.cloudGetSession,
+			createBillingCheckout: h.cloudCreateBillingCheckout,
 		},
 	}),
 }));
 
 vi.mock("../hooks/useCloudOffering", () => ({
-	useCloudOffering: () => ({ chatHarnesses: h.cloudChatHarnesses, loaded: h.cloudOfferingLoaded, defaultProvider: h.cloudDefaultProvider, maxAttachmentBytes: h.cloudMaxAttachmentBytes }),
+	useCloudOffering: () => ({
+		chatHarnesses: h.cloudChatHarnesses, loaded: h.cloudOfferingLoaded, defaultProvider: h.cloudDefaultProvider, maxAttachmentBytes: h.cloudMaxAttachmentBytes, features: h.cloudFeatures,
+		canManageBilling: h.cloudCanManageBilling,
+		...(h.cloudOrgRole ? { org: { id: h.cloudOrgId, role: h.cloudOrgRole }, canManageBilling: h.cloudOrgRole === "owner" || h.cloudOrgRole === "admin" } : {}),
+	}),
 }));
 
 // A Cloud task's files upload to its session through the main process's binary channel.
@@ -283,6 +294,7 @@ afterEach(() => {
 	h.cloudGetSession.mockReset();
 	h.cloudOfferingLoaded = false;
 	h.cloudDefaultProvider = "";
+	h.cloudFeatures = [];
 	window.localStorage.removeItem("ao.cloudPreparedSessions.v1");
 	h.cloudListUserAgentModels.mockReset();
 	h.cloudListProviderConnections.mockReset();
@@ -293,6 +305,7 @@ afterEach(() => {
 	h.cloudMaxAttachmentBytes = undefined;
 	h.cloudUpload.mockReset();
 	h.listedProjects.length = 0;
+	h.cloudOrgRole = undefined;
 	resetKeptTaskPreparationsForTests();
 	vi.unstubAllGlobals();
 	h.agentValues.length = 0;
@@ -1527,7 +1540,7 @@ describe("TaskComposer", () => {
 			{ id: "gpt-other", label: "Other" },
 		], allowCustom: true } }));
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await screen.findByText(/This Cloud server can't list its models/);
+		await screen.findByText(/This Orchestrator Cloud server can't list its models/);
 		fireEvent.change(task(), { target: { value: "Do the work" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledOnce());
@@ -3040,7 +3053,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		await userEvent.click(screen.getByRole("button", { name: "Model" }));
 		expect(screen.getByText("From your connected provider's model list")).toBeInTheDocument();
 		await userEvent.keyboard("{Escape}");
-		expect(screen.queryByText(/Cloud has no model list/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/Orchestrator Cloud has no model list/)).not.toBeInTheDocument();
 		fireEvent.change(task(), { target: { value: "Use the connected provider" } });
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledWith("org-1", expect.objectContaining({ model: "anthropic/sonnet" }), { idempotencyKey: expect.any(String) }));
@@ -3053,7 +3066,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		const queryClient = cloudFixture(agent, {}, [{ id: "c", provider: agent, label: "default", validationState: "valid", updatedAt: "2026-10-24T00:00:00Z", config }]);
 		h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("No catalog", { status: 409, code: "MODEL_CATALOG_UNAVAILABLE" }));
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await screen.findByText(/Cloud has no model list for/);
+		await screen.findByText(/Orchestrator Cloud has no model list for/);
 		const picker = screen.getByRole("button", { name: "Model" });
 		expect(picker).toBeEnabled();
 		expect(picker).toHaveTextContent("Project or agent default");
@@ -3069,7 +3082,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("Old server", { status }));
 		h.get.mockResolvedValue({ data: { agent: "codex", selectionMode: "catalog", models: [{ id: "legacy-model", label: "Legacy model", isDefault: true }], allowCustom: true } });
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await screen.findByText(/This Cloud server can't list its models/);
+		await screen.findByText(/This Orchestrator Cloud server can't list its models/);
 		await chooseCloudModel("Legacy model");
 	});
 
@@ -3078,7 +3091,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("404 page not found", { status: 404 }));
 		h.get.mockResolvedValue({ data: { agent, selectionMode: "catalog", models: [{ id: "desktop-opus", label: "Desktop Opus", isDefault: true }], allowCustom: true } });
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await screen.findByText(/This Cloud server can't list its models/);
+		await screen.findByText(/This Orchestrator Cloud server can't list its models/);
 		await userEvent.click(screen.getByRole("button", { name: "Model" }));
 		expect(await screen.findByRole("menuitem", { name: "Desktop Opus" })).toBeInTheDocument();
 		await userEvent.keyboard("{Escape}");
@@ -3093,7 +3106,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		const queryClient = cloudFixture("codex");
 		h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("Handler error", { status, code }));
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await screen.findByText(/Couldn't load Cloud's models for Codex/);
+		await screen.findByText(/Couldn't load Orchestrator Cloud's models for Codex/);
 		expect(localModelReads()).toEqual([]);
 	});
 
@@ -3105,7 +3118,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		const queryClient = cloudFixture("codex");
 		h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("Unavailable", { status, code }));
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await screen.findByText(/Couldn't load Cloud's models for Codex/);
+		await screen.findByText(/Couldn't load Orchestrator Cloud's models for Codex/);
 		const picker = screen.getByRole("button", { name: "Model" });
 		expect(picker).toBeEnabled();
 		expect(picker).toHaveTextContent("Project or agent default");
@@ -3168,7 +3181,7 @@ describe("TaskComposer Cloud model catalog", () => {
 			{ id: "gpt-5.6-sol", displayName: "GPT-5.6 Sol", default: true, efforts: ["low", "high"] },
 		], "0.130.0"));
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await screen.findByText("This project's model, configured-model, isn't available to your Codex account on Cloud, so its tasks use the default. Change it in Project settings.");
+		await screen.findByText("This project's model, configured-model, isn't available to your Codex account in the cloud, so its tasks use the default. Change it in Project settings.");
 		const picker = screen.getByRole("button", { name: "Model" });
 		expect(picker).not.toHaveTextContent("configured-model");
 		await userEvent.click(picker);
@@ -3191,7 +3204,7 @@ describe("TaskComposer Cloud model catalog", () => {
 			{ id: "gpt-5.6-sol", displayName: "GPT-5.6 Sol", default: true, efforts: ["low", "high"] },
 		], "0.130.0"));
 		const view = render(<Wrap queryClient={queryClient}><Notice /></Wrap>);
-		await waitFor(() => expect(screen.getByTestId("notice")).toHaveTextContent("isn't available to your Codex account on Cloud"));
+		await waitFor(() => expect(screen.getByTestId("notice")).toHaveTextContent("isn't available to your Codex account in the cloud"));
 		// Reading the list again cannot make the model available.
 		expect(screen.getByTestId("notice")).toHaveAttribute("data-retries", "false");
 		view.unmount();
@@ -3199,7 +3212,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		const failing = cloudFixture("codex");
 		h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("Unavailable", { status: 502, code: "BAD_GATEWAY" }));
 		render(<Wrap queryClient={failing}><Notice /></Wrap>);
-		await waitFor(() => expect(screen.getByTestId("notice")).toHaveTextContent(/Couldn't load Cloud's models for Codex/));
+		await waitFor(() => expect(screen.getByTestId("notice")).toHaveTextContent(/Couldn't load Orchestrator Cloud's models for Codex/));
 		expect(screen.getByTestId("notice")).toHaveAttribute("data-retries", "true");
 	});
 
@@ -3212,7 +3225,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Chosen" }));
 		// The account's own list arrives and lacks it: an explicit pick stays, with a clear warning.
 		await act(() => queryClient.invalidateQueries({ queryKey: ["cloud-agent-models"] }));
-		expect(await screen.findByText("chosen isn't available to your Codex account on Cloud, so it won't run. Pick another model.")).toBeInTheDocument();
+		expect(await screen.findByText("chosen isn't available to your Codex account in the cloud, so it won't run. Pick another model.")).toBeInTheDocument();
 		// Cloud refuses it, so the task cannot be sent on it; another model can.
 		fireEvent.change(task(), { target: { value: "Run on the chosen model" } });
 		expect(startTask()).toBeDisabled();
@@ -3225,7 +3238,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		const queryClient = cloudFixture("codex", { model: "configured-model", effort: "high" });
 		h.cloudListUserAgentModels.mockRejectedValue(new CloudCpError("No catalog", { status: 409, code: "MODEL_CATALOG_UNAVAILABLE" }));
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await screen.findByText(/Cloud has no model list for Codex/);
+		await screen.findByText(/Orchestrator Cloud has no model list for Codex/);
 		expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("configured-model");
 		expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High");
 		fireEvent.change(task(), { target: { value: "Use configured choices" } });
@@ -3643,7 +3656,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		await userEvent.click(await screen.findByRole("menuitem", { name: "Manual choice" }));
 		h.cloudProjects.push(project);
 		rerender(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await screen.findByText(/Cloud has no model list for Codex/);
+		await screen.findByText(/Orchestrator Cloud has no model list for Codex/);
 		expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("manual-choice");
 	});
 
@@ -3687,7 +3700,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		await chooseCloudModel("Org A model");
 		h.cloudOrgId = "org-2";
 		rerender(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
-		await screen.findByText(/Couldn't load Cloud's models/);
+		await screen.findByText(/Couldn't load Orchestrator Cloud's models/);
 		expect(h.cloudListUserAgentModels).toHaveBeenLastCalledWith("org-2", "codex", { signal: expect.any(AbortSignal) });
 		expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Project or agent default");
 	});
@@ -3743,7 +3756,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
 		await chooseCloudModel("Old model");
 		act(() => queryClient.setQueryData(providerConnectionsQueryKey, [{ ...connection, updatedAt: "2026-10-21T00:00:00Z" }]));
-		await screen.findByText(/Cloud has no model list for Codex/);
+		await screen.findByText(/Orchestrator Cloud has no model list for Codex/);
 		expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Project or agent default");
 		fireEvent.change(task(), { target: { value: "Start after credential resave" } });
 		fireEvent.click(startTask());

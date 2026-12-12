@@ -137,7 +137,7 @@ describe("SessionLinkPreviewCard", () => {
 
 		const { container } = render(<SessionLinkPreviewCard href="ao://sessions/project-a/worker-367" onOpen={onOpen} />);
 		const card = container.firstElementChild as HTMLElement;
-		expect(card).toHaveClass("cursor-pointer");
+		expect(card).toHaveClass("hover:bg-accent");
 
 		await userEvent.click(card);
 		expect(onOpen).toHaveBeenCalledTimes(1);

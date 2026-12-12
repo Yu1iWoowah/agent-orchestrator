@@ -7,13 +7,13 @@ package agentaccount
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -27,14 +27,14 @@ import (
 func linkShared(home, shared, name string, file, replaceable bool) (err error) {
 	defer func() {
 		if err != nil {
-			err = fmt.Errorf("%w: %w", ports.ErrAgentAccountUnshared, err)
+			err = errors.Errorf("%w: %w", ports.ErrAgentAccountUnshared, err)
 		}
 	}()
 	target := filepath.Join(shared, name)
 	link := filepath.Join(home, name)
 	if _, err := os.Lstat(target); errors.Is(err, fs.ErrNotExist) {
 		if err := createShared(target, link, file); err != nil {
-			return fmt.Errorf("create shared %s: %w", name, err)
+			return errors.Errorf("create shared %s: %w", name, err)
 		}
 	} else if err != nil {
 		return err
@@ -48,7 +48,7 @@ func linkShared(home, shared, name string, file, replaceable bool) (err error) {
 		return nil
 	case info.IsDir() && emptyDir(link), replaceable:
 		if err := os.RemoveAll(link); err != nil {
-			return fmt.Errorf("replace %s: %w", name, err)
+			return errors.Errorf("replace %s: %w", name, err)
 		}
 	default:
 		return nil // the account's own copy; leave it rather than lose it
@@ -268,7 +268,7 @@ func readObject(path string) (map[string]json.RawMessage, error) {
 	}
 	m := map[string]json.RawMessage{}
 	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, fmt.Errorf("read %s: %w", path, err)
+		return nil, errors.Errorf("read %s: %w", path, err)
 	}
 	if m == nil {
 		m = map[string]json.RawMessage{}

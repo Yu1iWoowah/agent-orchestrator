@@ -26,8 +26,10 @@ const sdk = vi.hoisted(() => ({
 	onUnhandledRejectionIntegration: vi.fn(() => ({ name: "OnUnhandledRejection" })),
 	childProcessIntegration: vi.fn(() => ({ name: "ChildProcess" })),
 }));
-vi.mock("@sentry/electron/main", () => ({
+vi.mock("@sentry/electron/main", async () => ({
 	...sdk,
+	// The real Node stack parser, so captured main errors carry real frames.
+	defaultStackParser: await import("@sentry/core").then((core) => core.createStackParser(core.nodeStackLineParser())),
 	getCurrentScope: () => ({ clear: sdk.clearCurrent }),
 	getIsolationScope: () => ({ clear: sdk.clearIsolation }),
 }));
@@ -498,7 +500,7 @@ describe("sanitizeRendererCapture", () => {
 	it("rejects unknown fields, tags, kinds, and levels", () => {
 		const base = { consentGeneration: "generation-1", kind: "message", message: "safe" };
 		expect(sanitizeRendererCapture({ ...base, rawError: "secret" })).toBeNull();
-		expect(sanitizeRendererCapture({ ...base, tags: { request_id: "identifier" } })).toBeNull();
+		expect(sanitizeRendererCapture({ ...base, tags: { session_id: "identifier" } })).toBeNull();
 		expect(sanitizeRendererCapture({ ...base, kind: "trace" })).toBeNull();
 		expect(sanitizeRendererCapture({ ...base, level: "debug" })).toBeNull();
 		expect(sanitizeRendererCapture({ ...base, kind: "exception", exception: { type: "ProjectError", frames: [] } })).toBeNull();

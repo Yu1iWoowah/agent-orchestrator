@@ -62,6 +62,7 @@ export type ProjectSettingsDraft = {
 	intakeEnabled: boolean;
 	intakeRepo: string;
 	intakeAssignee: string;
+	intakeLabel?: string;
 };
 
 const roles = ["worker", "orchestrator", "reviewer"] as const;

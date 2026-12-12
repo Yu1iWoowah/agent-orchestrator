@@ -60,7 +60,7 @@ it("stops missing workspace requests by session and allows explicit recovery", a
 	}
 });
 
-it.each(["image.png", "video.webm", "audio.mp3"])("loads %s metadata from a GET-only artifact route and cancels the body", async (path) => {
+it.each(["image.png", "video.webm", "audio.mp3"])("loads %s metadata from an older daemon's GET-only artifact route and cancels the body", async (path) => {
 	const requests: { method: string | undefined; url: string | undefined }[] = [];
 	let cancelled = false;
 	const modified = "Wed, 14 Oct 2026 12:00:00 GMT";
@@ -87,7 +87,8 @@ it.each(["image.png", "video.webm", "audio.mp3"])("loads %s metadata from a GET-
 		const detail = await client.fetchQuery(sessionArtifactFileQueryOptions("session-1", path, rawUrl));
 
 		expect(detail).toMatchObject({ binary: true, content: "", editable: false, size: 104857600, mediaVersion: modified });
-		expect(requests).toEqual([{ method: "GET", url: `/api/v1/sessions/session-1/preview/files/${path}?source=artifact&raw=true` }]);
+		const url = `/api/v1/sessions/session-1/preview/files/${path}?source=artifact&raw=true`;
+		expect(requests).toEqual([{ method: "HEAD", url }, { method: "GET", url }]);
 		await vi.waitFor(() => expect(cancelled).toBe(true));
 	} finally {
 		client.clear();

@@ -13,6 +13,7 @@ const { mobileStatus } = vi.hoisted(() => ({
 	mobileStatus: {
 		enabled: true,
 		noPublicTunnel: false,
+		useTailscale: false,
 		host: "192.168.1.42",
 		tailscaleHost: "100.72.46.7",
 		port: 3011,
@@ -132,6 +133,7 @@ beforeEach(() => {
 	mobileStatus.password = "fake-password-for-testing";
 	mobileStatus.requireDeviceCredentials = false;
 	mobileStatus.noPublicTunnel = false;
+	mobileStatus.useTailscale = false;
 	mobileStatus.host = "192.168.1.42";
 	mobileStatus.hostId = "h_fixture";
 	mobileStatus.tunnel = undefined;
@@ -562,7 +564,8 @@ test("turns secure pairing on wherever a tailnet address exists", async () => {
 });
 
 // A tailnet with no certificates rejects every attempt. Retrying on each status
-// poll would hammer the daemon; the reason text is what tells the user.
+// poll would hammer the daemon, and the panel stays quiet: Tailscale problems
+// are reported by Advanced → Use Tailscale, which the user turns on.
 test("does not retry enabling secure pairing when it is unavailable", async () => {
 	mobileStatus.securePairing = {
 		enabled: false, available: false, active: false,
@@ -574,8 +577,9 @@ test("does not retry enabling secure pairing when it is unavailable", async () =
 	vi.mocked(apiClient.POST).mockClear();
 	renderMobileSettings();
 
-	await waitFor(() => expect(screen.getByTestId("secure-pairing-reason")).toBeInTheDocument());
+	await screen.findByTestId("mobile-pairing");
 	expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/mobile/secure-pairing", { body: { enabled: true } });
+	expect(screen.queryByTestId("secure-pairing-reason")).not.toBeInTheDocument();
 });
 
 

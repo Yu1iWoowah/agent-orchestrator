@@ -234,7 +234,7 @@ export function AttachmentFilePreview({ kind, url, name, onError: onLoadError }:
 			: kind === "pdf"
 				? <PdfPreview cover onError={onError} path={name} src={src} />
 				: text
-					? <pre className="m-0 size-full overflow-hidden whitespace-pre-wrap break-words bg-background p-2 font-mono text-micro leading-tight text-foreground">{text}</pre>
+					? <pre className="m-0 size-full overflow-hidden whitespace-pre-wrap break-words bg-background p-2 font-mono text-caption leading-tight text-foreground">{text}</pre>
 					: null;
 
 	return (

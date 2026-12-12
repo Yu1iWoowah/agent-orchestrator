@@ -9,6 +9,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/persistenthost"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 type persistentChatSessionStore interface {
@@ -23,11 +24,11 @@ type persistentChatSessionStore interface {
 func reconcilePersistentChatHosts(ctx context.Context, dataDir string, store persistentChatSessionStore, appRunIDs ...string) error {
 	records, err := store.ListAllSessions(ctx)
 	if err != nil {
-		return fmt.Errorf("list sessions for persistent chat hosts: %w", err)
+		return errors.Errorf("list sessions for persistent chat hosts: %w", err)
 	}
 	reviews, err := store.ListRecoverableChatReviews(ctx)
 	if err != nil {
-		return fmt.Errorf("list reviews for persistent chat hosts: %w", err)
+		return errors.Errorf("list reviews for persistent chat hosts: %w", err)
 	}
 	keep := persistentChatHostKeepSet(records, reviews)
 	receipts, err := store.ListReviewerStopReceipts(ctx)

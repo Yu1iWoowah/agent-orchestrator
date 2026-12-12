@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -20,6 +19,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/commanddetail"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -566,7 +566,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 		} `json:"turn"`
 	}
 	if err := c.conn.request(ctx, "turn/start", params, &resp); err != nil {
-		return ports.ChatTurnRef{}, fmt.Errorf("turn/start: %w", err)
+		return ports.ChatTurnRef{}, errors.Errorf("turn/start: %w", err)
 	}
 	c.fastTier = msg.Settings.Fast
 	c.planMode = planMode
@@ -693,7 +693,7 @@ func listModels(ctx context.Context, connection *conn) ([]ports.ChatModel, error
 		}
 		var resp modelListResponse
 		if err := connection.request(ctx, "model/list", params, &resp); err != nil {
-			return nil, fmt.Errorf("model/list: %w", err)
+			return nil, errors.Errorf("model/list: %w", err)
 		}
 		for _, entry := range resp.Data {
 			if entry.Hidden {
@@ -750,7 +750,7 @@ func listModels(ctx context.Context, connection *conn) ([]ports.ChatModel, error
 func (c *conversation) ReadRateLimits(ctx context.Context) (ports.ChatRateLimits, error) {
 	var resp capacityReadEnvelope
 	if err := c.conn.request(ctx, "account/rateLimits/read", map[string]any{}, &resp); err != nil {
-		return ports.ChatRateLimits{}, fmt.Errorf("account/rateLimits/read: %w", err)
+		return ports.ChatRateLimits{}, errors.Errorf("account/rateLimits/read: %w", err)
 	}
 	observedAt := time.Now().UTC()
 	return chatRateLimitsFromCapacity(capacityObservationFromEnvelope(resp, observedAt, false), observedAt), nil
@@ -943,7 +943,7 @@ func (c *conversation) Interrupt(ctx context.Context, providerTurnID string) err
 		if isNoActiveTurn(err) {
 			return ports.ErrChatNoActiveTurn
 		}
-		return fmt.Errorf("turn/interrupt: %w", err)
+		return errors.Errorf("turn/interrupt: %w", err)
 	}
 	return nil
 }
@@ -988,7 +988,7 @@ func (c *conversation) ResolveRequest(ctx context.Context, requestID string, dec
 		}
 		// Already resolved, superseded, or from a previous controller. Refusing is
 		// required: a stale card must never resolve a newer request.
-		return fmt.Errorf("%w: %q", ports.ErrChatRequestNotPending, requestID)
+		return errors.Errorf("%w: %q", ports.ErrChatRequestNotPending, requestID)
 	}
 	reply, err := parked.reply(decision)
 	if err != nil {
@@ -1022,7 +1022,7 @@ type parkedRequest struct {
 func (p *parkedRequest) reply(decision ports.ChatDecision) (ports.ChatDecision, error) {
 	raw, ok := p.offered[decision.ID]
 	if !ok {
-		return ports.ChatDecision{}, fmt.Errorf("%w: %q (offered: %s)",
+		return ports.ChatDecision{}, errors.Errorf("%w: %q (offered: %s)",
 			ports.ErrChatDecisionNotOffered, decision.ID, strings.Join(p.offeredIDs(), ", "))
 	}
 	// The provider's own encoding of the decision wins over whatever the client
@@ -1063,7 +1063,7 @@ func (c *conversation) handleServerRequest(ctx context.Context, req serverReques
 	}
 	if !known {
 		c.log.Warn("refusing unmodelled app-server request", "method", req.Method)
-		return nil, fmt.Errorf("unsupported request %s", req.Method)
+		return nil, errors.Errorf("unsupported request %s", req.Method)
 	}
 	if c.disableNetwork {
 		return nil, errors.New("background task does not permit approval or input requests")
@@ -1156,7 +1156,7 @@ func (c *conversation) reportAuthRefreshRequest(params json.RawMessage) error {
 			ReauthReason:   reason,
 		},
 	})
-	return fmt.Errorf("%w: this client does not supply ChatGPT auth tokens (reason: %s)",
+	return errors.Errorf("%w: this client does not supply ChatGPT auth tokens (reason: %s)",
 		ports.ErrChatAuthRequired, reason)
 }
 
@@ -1171,7 +1171,7 @@ func (c *conversation) refuseDynamicToolCall(params json.RawMessage) error {
 	_ = json.Unmarshal(params, &p)
 	c.log.Warn("refusing dynamic tool call: AO declares no client-side tools",
 		"tool", p.Tool, "callId", p.CallID)
-	return fmt.Errorf("client declares no tools; %q is not available", p.Tool)
+	return errors.Errorf("client declares no tools; %q is not available", p.Tool)
 }
 
 // ReloadMCPServers restarts the provider's tool servers and reports their state.
@@ -1185,7 +1185,7 @@ func (c *conversation) refuseDynamicToolCall(params json.RawMessage) error {
 func (c *conversation) ReloadMCPServers(ctx context.Context) (ports.ChatMCPReloadResult, error) {
 	// config/mcpServer/reload takes no params, verified against a live app-server.
 	if err := c.conn.request(ctx, codexproto.MethodConfigMcpServerReload, map[string]any{}, nil); err != nil {
-		return ports.ChatMCPReloadResult{}, fmt.Errorf("%s: %w", codexproto.MethodConfigMcpServerReload, err)
+		return ports.ChatMCPReloadResult{}, errors.Errorf("%s: %w", codexproto.MethodConfigMcpServerReload, err)
 	}
 
 	// toolsAndAuthOnly avoids the resource schemas from the full response while

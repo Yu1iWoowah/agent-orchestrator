@@ -379,3 +379,9 @@ merge 匯入，B 至 F 在整合分支上 squash，最終由整合分支以保�
   `dpkg-deb -f`、檔案 SHA-256 與 `ao`、`ao-chat-host`、`ao-mcp` 的
   `go version -m`。升級與回復依同一份正式包另案放行；回復對象為 u7 包與換版前停寫的
   DB、WAL、search DB。
+
+## UPSYNC4（u10）Cues 移除
+
+依 `upsync4-plan-1` Q1＝b_remove，u10 接入上游 #9741：`ao cue`、Cues API 與畫面不再存在，
+`20261204164523378_remove_cues.sql` 會 DROP `cues`。上方 UPSYNC3 E 段「Cues 保留 F」只適用 u8／u9；
+回復到 u9 時以換版前停寫的 DB 備份還原。

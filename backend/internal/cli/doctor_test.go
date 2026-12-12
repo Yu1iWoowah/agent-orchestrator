@@ -407,8 +407,8 @@ func gitlabDoctorServer(t *testing.T, status int, body string) *httptest.Server 
 		if r.Method != http.MethodGet || r.URL.Path != "/user" {
 			t.Fatalf("unexpected gitlab probe: %s %s", r.Method, r.URL.Path)
 		}
-		if got := r.Header.Get("PRIVATE-TOKEN"); got == "" {
-			t.Fatalf("missing PRIVATE-TOKEN auth header: %q", got)
+		if got := r.Header.Get("Authorization"); !strings.HasPrefix(got, "Bearer ") {
+			t.Fatalf("missing bearer auth header: %q", got)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)

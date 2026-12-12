@@ -19,6 +19,9 @@ export function useConversationFrameSafeRect(
 			const header = surface.querySelector<HTMLElement>("header");
 			const box = surface.getBoundingClientRect();
 			const headerBottom = header?.getBoundingClientRect().bottom ?? box.top;
+			// The composer's queue and question cards float above the dock, out of its box.
+			const composerBox = composer?.getBoundingClientRect();
+			const floatingTop = composer?.querySelector<HTMLElement>(".chat-composer-floating-stack")?.getBoundingClientRect().top;
 			const rect = conversationFrameSafeRect({
 				surface: box,
 				viewport: viewport?.getBoundingClientRect() ?? {
@@ -27,7 +30,9 @@ export function useConversationFrameSafeRect(
 					width: box.width,
 					height: box.bottom - headerBottom,
 				},
-				composer: composer?.getBoundingClientRect() ?? { left: box.left, top: box.bottom, width: box.width, height: 0 },
+				composer: composerBox
+					? { left: composerBox.left, top: Math.min(composerBox.top, floatingTop ?? composerBox.top), width: composerBox.width, height: composerBox.height }
+					: { left: box.left, top: box.bottom, width: box.width, height: 0 },
 				visible: {
 					left: window.visualViewport?.offsetLeft ?? 0,
 					top: window.visualViewport?.offsetTop ?? 0,

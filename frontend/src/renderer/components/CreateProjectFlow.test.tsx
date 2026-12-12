@@ -1261,7 +1261,7 @@ describe("CreateProjectFlow project import validation", () => {
 		expect(screen.getByText("Importing a workspace requires at least one direct child Git repository that already has a commit and an origin remote. You can import this folder as a project instead.")).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Continue" })).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Import as project" })).toBeInTheDocument();
-		expect(screen.getByRole("button", { name: "Go Back" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Back" })).toBeInTheDocument();
 		expect(useUiStore.getState().globalToast).toBeNull();
 		expect(screen.getByRole("dialog", { name: "Import workspace" })).not.toHaveClass("modal-shake");
 	});
@@ -1579,9 +1579,13 @@ describe("CreateProjectFlow project import validation", () => {
 	});
 
 	it.each([
-		"/repo/AO Desktop App",
-		"C:\\repo\\AO Desktop App",
-	])("normalizes spaces in a repository name from %s", async (repoPath) => {
+		["/repo/AO Desktop App", "AO Desktop App", "AO-Desktop-App"],
+		["C:\\repo\\AO Desktop App", "AO Desktop App", "AO-Desktop-App"],
+		["/repo/notes, ideas, drafts", "notes, ideas, drafts", "notes-ideas-drafts"],
+		["/repo/Q3 plan (v2)", "Q3 plan (v2)", "Q3-plan-v2"],
+		["/repo/notes.git, v2.git", "notes.git, v2", "notes.git-v2"],
+		["/repo/--release--", "--release--", "release"],
+	])("normalizes a repository name from %s", async (repoPath, folderName, repoName) => {
 		const user = userEvent.setup();
 		bridgeMocks.chooseDirectory.mockResolvedValue(repoPath);
 		apiMocks.POST
@@ -1601,11 +1605,11 @@ describe("CreateProjectFlow project import validation", () => {
 		renderChooseFlow();
 		await openSource(user, "Open a local folder");
 
-		expect(await screen.findByLabelText("Repository name")).toHaveValue("AO Desktop App");
-		expect(screen.getByText("Will create `AO-Desktop-App`")).toBeInTheDocument();
+		expect(await screen.findByLabelText("Repository name")).toHaveValue(folderName);
+		expect(screen.getByText(`Will create \`${repoName}\``)).toBeInTheDocument();
 		await waitFor(() => expect(bridgeMocks.checkGitHubRepositoryAvailability).toHaveBeenCalledWith({
 			owner: "username",
-			name: "AO-Desktop-App",
+			name: repoName,
 		}));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 		await user.click(screen.getByRole("button", { name: "Create repository and continue" }));
@@ -1615,8 +1619,8 @@ describe("CreateProjectFlow project import validation", () => {
 				importKind: "project",
 				path: repoPath,
 				approvedActions: ["create_remote_repository"],
-				remoteUrl: "https://github.com/username/AO-Desktop-App.git",
-				githubRepository: { owner: "username", name: "AO-Desktop-App", private: true },
+				remoteUrl: `https://github.com/username/${repoName}.git`,
+				githubRepository: { owner: "username", name: repoName, private: true },
 				stepwise: true,
 			},
 		}));
@@ -2083,7 +2087,9 @@ describe("CreateProjectFlow project import validation", () => {
 			await waitFor(() => expect(screen.getByRole("button", { name: "Create repository and continue" })).toBeEnabled());
 			await user.click(screen.getByRole("button", { name: "Create repository and continue" }));
 
-		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toMatch(/failed while running Initial commit/i));
+		await waitFor(() => expect(useUiStore.getState().globalToast?.body).toBe("Orchestrator could not create the first commit in this folder."));
+		expect(screen.getAllByText("Orchestrator could not create the first commit in this folder.").length).toBeGreaterThan(0);
+		expect(screen.getByText("commit hook failed")).toBeInTheDocument();
 		await waitFor(() => expect(screen.getByRole("dialog", { name: "Prepare project" })).toHaveClass("modal-shake"));
 		expect(screen.getAllByText("Done")).toHaveLength(1);
 		expect(screen.getAllByText("Needs attention")).toHaveLength(1);
@@ -2114,8 +2120,8 @@ describe("CreateProjectFlow project import validation", () => {
 		render(<CreateProjectFlow embedded mode="choose" {...noop} />, { wrapper: CloudTestProviders });
 
 		await user.click(screen.getByRole("button", { name: "Cloud" }));
-		expect(screen.getByText(/sign in to Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
-		await user.click(screen.getByRole("button", { name: "Sign in to cloud" }));
+		expect(screen.getByText(/sign in to Orchestrator Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Sign in to Orchestrator Cloud" }));
 		expect(cloudMocks.signIn).toHaveBeenCalledOnce();
 	});
 
@@ -2125,7 +2131,7 @@ describe("CreateProjectFlow project import validation", () => {
 
 		view.rerender(<CreateProjectFlow mode="choose" sourceSignal={{ source: "cloud", nonce: 1 }} {...noop} />);
 
-		expect(await screen.findByText(/sign in to Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
+		expect(await screen.findByText(/sign in to Orchestrator Cloud to give each agent its own hosted sandbox/i)).toBeInTheDocument();
 	});
 
 	it("asks Local or Cloud before showing any project sources", async () => {
@@ -2435,11 +2441,15 @@ describe("CreateProjectFlow project import validation", () => {
 		await user.click(await screen.findByRole("button", { name: "Create" }));
 
 		// Rather than surface the conflict as an error, the flow opens the project
-		// that already backs this repository.
+		// that already backs this repository, and says that is what happened.
 		await waitFor(() =>
 			expect(cloudMocks.listProjects).toHaveBeenCalledWith("org-1", expect.objectContaining({ limit: 100 })),
 		);
 		await waitFor(() => expect(openProject).toHaveBeenCalledWith("cp-existing"));
+		expect(useUiStore.getState().globalToast).toMatchObject({
+			title: "Project already added",
+			body: "This repository already has a cloud project, so it was opened instead.",
+		});
 		expect(screen.queryByText(/already exists/i)).not.toBeInTheDocument();
 		expect(screen.queryByText(/conflicts with an existing record/i)).not.toBeInTheDocument();
 	});

@@ -11,8 +11,9 @@ vi.mock("./hosts", () => ({
 	touchHost: vi.fn(),
 }));
 
-import { ENDPOINT_REFRESH_TIMEOUT_MS, probeEndpoint, probeIdentity, rejectedEndpointNeedsRace, runtimeConnectDeps } from "./connectRuntime";
+import { ENDPOINT_REFRESH_TIMEOUT_MS, PROBE_TIMEOUT_MS, probeEndpoint, probeIdentity, rejectedEndpointNeedsRace, runtimeConnectDeps } from "./connectRuntime";
 import { IncompatibleHostVersionError } from "./race";
+import { PULL_HOLD_MS } from "./useRefreshActions";
 
 const config = { host: "192.168.1.5", httpPort: "3011", password: "stale", secure: false } as Parameters<ReturnType<typeof runtimeConnectDeps>["refreshEndpoints"]>[0];
 

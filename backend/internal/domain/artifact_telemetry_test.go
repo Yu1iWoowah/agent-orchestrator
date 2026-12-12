@@ -7,7 +7,7 @@ func TestArtifactContentCategory(t *testing.T) {
 		"report.html":     "html",
 		"docs/Plan.MD":    "markdown",
 		"shots/a.png":     "image",
-		"rows.csv":        "text",
+		"rows.csv":        "csv",
 		"deck.pdf":        "pdf",
 		"clip.mov":        "video",
 		"notes.weird-ext": "other",

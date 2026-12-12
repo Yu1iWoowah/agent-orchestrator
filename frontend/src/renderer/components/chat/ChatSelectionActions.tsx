@@ -211,7 +211,7 @@ export function ChatSelectionActions({
 								disabled={pending || checkingSide}
 								onClick={() => void activate(true)}
 							>
-								<MessageSquarePlus aria-hidden="true" className="size-3.5" />
+								<MessageSquarePlus aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="top">{t("sideChat.addToSideChat")}</TooltipContent>
@@ -228,7 +228,7 @@ export function ChatSelectionActions({
 								disabled={pending}
 								onClick={() => void run(onRemove, true)}
 							>
-								<Trash2 aria-hidden="true" className="size-3.5" />
+								<Trash2 aria-hidden="true" className="size-icon-sm" />
 							</Button>
 						</TooltipTrigger>
 						<TooltipContent side="top">{t("chat.annotation.remove")}</TooltipContent>
@@ -245,7 +245,7 @@ export function ChatSelectionActions({
 							disabled={pending}
 							onClick={() => void activate(false)}
 						>
-							<Check aria-hidden="true" className="size-3.5" />
+							<Check aria-hidden="true" className="size-icon-sm" />
 						</Button>
 					</TooltipTrigger>
 					<TooltipContent side="top">{editing ? addLabel : `${addLabel}${shortcutHint ? ` (${shortcutHint})` : ""}`}</TooltipContent>

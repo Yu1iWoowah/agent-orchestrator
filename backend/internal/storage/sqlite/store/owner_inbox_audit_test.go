@@ -73,7 +73,7 @@ func TestHOwnerInboxAudit169LegacyClaimAfterCoreAccept(t *testing.T) {
 	}
 	pending, err := f.s.ListPendingReportSchedule(t.Context(), 10)
 	t.Logf("X2 legacy schedule sees %d pending (err=%v)", len(pending), err)
-	claimed, err := f.s.ClaimPendingReportBatch(t.Context(), f.worker.ProjectID, "legacy-token", testNow.Add(time.Second))
+	claimed, err := f.s.ClaimPendingReportBatch(t.Context(), legacy.Lane(), "legacy-token", testNow.Add(time.Second))
 	t.Logf("X2 legacy ClaimPendingReportBatch: claimed=%d err=%v", len(claimed), err)
 	if err != nil {
 		t.Errorf("X2 legacy project delivery blocked by H source: %v", err)

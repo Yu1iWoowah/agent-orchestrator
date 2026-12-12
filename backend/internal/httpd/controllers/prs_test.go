@@ -43,6 +43,10 @@ type fakePRService struct {
 	detailsCalls  []string
 }
 
+func (f *fakePRService) MergeAccess(context.Context, string, string) (prsvc.MergeAccessResult, error) {
+	return prsvc.MergeAccessResult{}, nil
+}
+
 func (f *fakePRService) AttachmentAccess(_ context.Context, prID, prURL string) (prsvc.AttachmentAccessResult, error) {
 	f.accessCalls = append(f.accessCalls, prID+" "+prURL)
 	return f.accessResult, f.accessErr

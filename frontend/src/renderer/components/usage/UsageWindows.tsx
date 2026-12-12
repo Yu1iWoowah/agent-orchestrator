@@ -71,7 +71,7 @@ function LoginName({ login }: { login: UsageLimitLogin }) {
 			<AgentAvatar provider={PROVIDER_HARNESS[login.provider]} decorative className="size-4 shrink-0" />
 			<span className="flex min-w-0 flex-col">
 				<span className="truncate text-xs text-foreground">{login.email || agentAccountProviderNames[login.provider]}</span>
-				{detail ? <span className="truncate text-2xs text-muted-foreground">{detail}</span> : null}
+				{detail ? <span className="truncate text-caption text-muted-foreground">{detail}</span> : null}
 			</span>
 		</span>
 	);
@@ -195,11 +195,11 @@ function SessionTimeline({ sessions, since, until, now, dateTime }: { sessions: 
 														style={{ bottom: `${used}%`, height: `${pace.atReset - used}%`, borderColor: tone, backgroundColor: `color-mix(in oklab, ${tone} 30%, transparent)` }}
 													/>
 												) : null}
-												<span aria-hidden="true" className="absolute inset-x-0 top-0.5 truncate text-center text-2xs font-medium tabular-nums text-foreground">
+												<span aria-hidden="true" className="absolute inset-x-0 top-0.5 truncate text-center text-caption font-medium tabular-nums text-foreground">
 													{Math.round(window.peakUsedPercent)}%
 												</span>
 												{pace && pace.atReset > used ? (
-													<span aria-hidden="true" className="absolute inset-x-0 top-4 truncate text-center text-2xs tabular-nums text-foreground/70">
+													<span aria-hidden="true" className="absolute inset-x-0 top-4 truncate text-center text-caption tabular-nums text-foreground/70">
 														→ {Math.round(pace.atReset)}%
 													</span>
 												) : null}
@@ -213,7 +213,7 @@ function SessionTimeline({ sessions, since, until, now, dateTime }: { sessions: 
 					</div>
 				))}
 				<div />
-				<div aria-hidden="true" className="relative h-4 text-2xs tabular-nums text-muted-foreground">
+				<div aria-hidden="true" className="relative h-4 text-caption tabular-nums text-muted-foreground">
 					{labels.map((ms) => (
 						<span key={ms} className="absolute whitespace-nowrap ps-1" style={{ insetInlineStart: at(ms) }}>{dayLabel.format(ms)}</span>
 					))}

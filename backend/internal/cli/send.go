@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -21,6 +23,18 @@ type sendOptions struct {
 	recoverOnly     bool
 	wait            bool
 	timeout         time.Duration
+	// result is set for --json: it is filled in and nothing else is printed.
+	result *sendResult
+}
+
+// sendResult is what `ao send --json` prints.
+type sendResult struct {
+	SessionID       string                  `json:"sessionId"`
+	URL             string                  `json:"url,omitempty"`
+	ClientMessageID string                  `json:"clientMessageId,omitempty"`
+	Delivery        *steerOrSendAPIResponse `json:"delivery,omitempty"`
+	Wait            *sessionWaitResult      `json:"wait,omitempty"`
+	Reply           string                  `json:"reply,omitempty"`
 }
 
 // sendAPIRequest mirrors the daemon's SendSessionMessageRequest body for
@@ -29,6 +43,7 @@ type sendOptions struct {
 type sendAPIRequest struct {
 	UserAuthored    bool   `json:"userAuthored,omitempty"`
 	SenderSessionID string `json:"senderSessionId,omitempty"`
+	SenderName      string `json:"senderName,omitempty"`
 	Message         string `json:"message"`
 }
 
@@ -38,6 +53,7 @@ type conversationMessageAPIRequest struct {
 	Text            string `json:"text"`
 	ClientMessageID string `json:"clientMessageId"`
 	SenderSessionID string `json:"senderSessionId,omitempty"`
+	SenderName      string `json:"senderName,omitempty"`
 	RecoverOnly     bool   `json:"recoverOnly,omitempty"`
 }
 
@@ -52,6 +68,7 @@ type steerOrSendAPIResponse struct {
 
 func newSendCommand(ctx *commandContext) *cobra.Command {
 	var opts sendOptions
+	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "send",
 		Short: "Send a message to a running agent session",
@@ -61,16 +78,26 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 			"`ao pane send <tab> <text>`; `ao pane` lists the terminal tab keys.\n\n" +
 			"With --wait, block until the session next finishes a turn or asks for an\n" +
 			"answer, with the exit codes of `ao session wait`. A state the session was\n" +
-			"already in before the message does not count.",
+			"already in before the message does not count. With --json as well, the\n" +
+			"result includes the agent's reply.",
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if asJSON {
+				opts.result = &sendResult{}
+			}
 			if opts.wait {
 				return ctx.sendAndWait(cmd, opts)
 			}
 			if cmd.Flags().Changed("timeout") {
 				return usageError{errors.New("usage: --timeout needs --wait")}
 			}
-			return ctx.sendMessage(cmd.Context(), opts)
+			if err := ctx.sendMessage(cmd.Context(), opts); err != nil || opts.result == nil {
+				return err
+			}
+			if opts.result.URL == "" {
+				opts.result.URL = ctx.sessionURL(cmd.Context(), opts.result.SessionID)
+			}
+			return writeJSON(cmd.OutOrStdout(), opts.result)
 		},
 	}
 	cmd.Flags().StringVar(&opts.session, "session", "", "Session id (required)")
@@ -80,6 +107,7 @@ func newSendCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.recoverOnly, "recover-only", false, "Recover a steering result without contacting the provider")
 	cmd.Flags().BoolVar(&opts.wait, "wait", false, "After sending, wait until the session finishes a turn or asks for an answer")
 	cmd.Flags().DurationVar(&opts.timeout, "timeout", 10*time.Minute, "With --wait, give up after this long and exit 4")
+	ctx.bindJSON(cmd, &asJSON)
 	return cmd
 }
 
@@ -108,15 +136,41 @@ func (c *commandContext) sendAndWait(cmd *cobra.Command, opts sendOptions) error
 	if err := c.sendMessage(cmd.Context(), opts); err != nil {
 		return err
 	}
-	err := c.waitForSessions(cmd, []string{session}, sessionWaitOptions{
+	var wait sessionWaitResult
+	waitOpts := sessionWaitOptions{
 		timeout: opts.timeout, interval: 2 * time.Second,
 		after: map[string]time.Time{session: before.Session.Activity.LastActivityAt},
-	})
+	}
+	if opts.result != nil {
+		waitOpts.result = &wait
+	}
+	err := c.waitForSessions(cmd, []string{session}, waitOpts)
 	var outcome exitError
-	if err == nil || errors.As(err, &outcome) {
+	if err != nil && !errors.As(err, &outcome) {
+		err = fmt.Errorf("the message was sent, but waiting for the session failed; do not send it again: %w", err)
+	}
+	if opts.result == nil {
 		return err
 	}
-	return fmt.Errorf("the message was sent, but waiting for the session failed; do not send it again: %w", err)
+	if opts.result.URL == "" {
+		opts.result.URL = before.Session.URL
+	}
+	if wait.SessionID != "" {
+		opts.result.Wait = &wait
+	}
+	if err == nil {
+		var history sessionHistoryResponse
+		if readErr := c.getJSON(cmd.Context(), "sessions/"+url.PathEscape(session)+"/history?limit=1", &history); readErr != nil {
+			err = fmt.Errorf("the message was sent and answered, but reading the reply failed; read it with %s: %w",
+				fmt.Sprintf("`ao session history %s --limit 1`", session), readErr)
+		} else if len(history.Turns) > 0 {
+			opts.result.Reply = history.Turns[0].AgentResponse
+		}
+	}
+	if writeErr := writeJSON(cmd.OutOrStdout(), opts.result); writeErr != nil {
+		return writeErr
+	}
+	return err
 }
 
 func (opts sendOptions) usage() error {
@@ -147,22 +201,45 @@ func (c *commandContext) sendMessage(ctx context.Context, opts sendOptions) erro
 	if session == "" {
 		return usageError{errors.New("usage: --session is required")}
 	}
+	if opts.result != nil {
+		opts.result.SessionID = session
+	}
 
 	// PathEscape: session ids are already "-"/digit safe, but may later come
 	// from sanitized issue refs; keep the URL well-formed regardless.
 	path := "sessions/" + url.PathEscape(session)
 	if !opts.steer {
-		return c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
-			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")), UserAuthored: strings.TrimSpace(os.Getenv("AO_SESSION_ID")) == ""}, nil)
+		// The fork's client streams a successful body into an io.Writer.
+		var raw *bytes.Buffer
+		var out any
+		if opts.result != nil {
+			raw = &bytes.Buffer{}
+			out = raw
+		}
+		err := c.retryWhileCode(ctx, []string{"CHAT_INTERFACE_TRANSITION"}, func() error {
+			if raw != nil {
+				raw.Reset()
+			}
+			return c.postJSON(ctx, path+"/send", sendAPIRequest{Message: message, SenderSessionID: strings.TrimSpace(os.Getenv("AO_SESSION_ID")), UserAuthored: strings.TrimSpace(os.Getenv("AO_SESSION_ID")) == ""}, out)
 		})
+		if err != nil || raw == nil {
+			return err
+		}
+		var receipt struct {
+			URL string `json:"url"`
+		}
+		_ = json.Unmarshal(raw.Bytes(), &receipt)
+		opts.result.URL = receipt.URL
+		return nil
 	}
-	return c.steerMessage(ctx, path, message, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly)
+	return c.steerMessage(ctx, path, message, strings.TrimSpace(opts.clientMessageID), opts.recoverOnly, opts.result)
 }
 
 func (c *commandContext) steerMessage(
 	ctx context.Context,
 	sessionPath, message, clientMessageID string,
 	recoverOnly bool,
+	into *sendResult,
 ) error {
 	if clientMessageID == "" {
 		clientMessageID = uuid.NewString()
@@ -174,6 +251,10 @@ func (c *commandContext) steerMessage(
 	if err != nil {
 		var responseErr apiResponseError
 		hasResponseErr := errors.As(err, &responseErr)
+		if recoverOnly && hasResponseErr && responseErr.ErrorBody.Code == "CHAT_MESSAGE_NOT_RECEIVED" {
+			return fmt.Errorf("%w; nothing was delivered under handle %s, so it is safe to send again with --client-message-id %s",
+				err, clientMessageID, clientMessageID)
+		}
 		if hasResponseErr && responseErr.ErrorBody.Code == "CHAT_STEER_UNCERTAIN" {
 			if recoverOnly {
 				return fmt.Errorf("%w; delivery handle %s remains unresolved and was not resent", err, clientMessageID)
@@ -188,6 +269,11 @@ func (c *commandContext) steerMessage(
 				err, clientMessageID, clientMessageID)
 		}
 		return err
+	}
+	if into != nil {
+		into.ClientMessageID = clientMessageID
+		into.Delivery = &result
+		return nil
 	}
 
 	if result.Outcome == "steered" {

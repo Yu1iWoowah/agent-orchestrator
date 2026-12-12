@@ -25,9 +25,12 @@ const autoSpawnCooldown = 30 * time.Minute
 
 // automaticSpawn reports a start no person asked for just now: tracker intake
 // (CreatedBy automation) or a schedule occurrence (AutomationRunID). Manual
-// starts from the desktop, CLI or mobile, and agents running `ao spawn`, are
-// never paused.
+// starts from the desktop, CLI or mobile, an automation's Run now
+// (ManualStart), and agents running `ao spawn`, are never paused.
 func automaticSpawn(cfg ports.SpawnConfig) bool {
+	if cfg.ManualStart {
+		return false
+	}
 	return cfg.AutomationRunID != nil || cfg.CreatedBy == domain.SessionCreatedByAutomation
 }
 

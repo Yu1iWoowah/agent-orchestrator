@@ -23,6 +23,7 @@ const plan: ConversationPlan = {
 };
 
 describe("TurnPlan", () => {
+
 	it("renders the steps as a list with the plan's own explanation", () => {
 		render(<TurnPlan plan={plan} />);
 		expect(screen.getByRole("list")).toBeInTheDocument();

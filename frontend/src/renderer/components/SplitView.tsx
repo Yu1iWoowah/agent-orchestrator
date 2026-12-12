@@ -368,8 +368,8 @@ export function SplitPaneHeader({
 				className="pointer-events-none inline-flex min-w-0 items-center gap-1.5 rounded-md px-1 text-control leading-4"
 				data-pane-drag-chip
 			>
-				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 opacity-50" />
-				<span className="grid size-icon-base shrink-0 place-items-center">{shown.icon}</span>
+				<GripVertical aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground" />
+				<span className="grid size-icon-md shrink-0 place-items-center">{shown.icon}</span>
 				<span className="truncate">{shown.label}</span>
 			</span>
 			<span className="min-w-1 flex-1" />
@@ -466,7 +466,7 @@ export function SplitGroupTab({
 					>
 						<span
 							className={cn(
-								"pointer-events-none grid size-icon-base shrink-0 place-items-center",
+								"pointer-events-none grid size-icon-md shrink-0 place-items-center",
 								focused && "group-hover:opacity-0 focus-visible-in-group:opacity-0",
 							)}
 						>
@@ -485,7 +485,7 @@ export function SplitGroupTab({
 								{segment}
 								{/* Takes the icon's slot on hover, like the close button on other tabs. */}
 								<span
-									className="pointer-events-none absolute left-2 top-1/2 grid size-icon-base -translate-y-1/2 place-items-center opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible-in-group:pointer-events-auto focus-visible-in-group:opacity-100"
+									className="pointer-events-none absolute left-2 top-1/2 grid size-icon-md -translate-y-1/2 place-items-center opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible-in-group:pointer-events-auto focus-visible-in-group:opacity-100"
 									data-terminal-tab-action
 								>
 									<Pressable

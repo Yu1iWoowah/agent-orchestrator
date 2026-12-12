@@ -932,7 +932,7 @@ describe("useReconciledShareLinks", () => {
 		expect(invalidate).toHaveBeenCalledWith({ queryKey: ["host-share-links"] });
 	});
 
-	it("asks for nothing while signed out", async () => {
+		it("asks for nothing while signed out", async () => {
 		mocks.baseUrl = "https://reconcile-signed-out.test";
 		mocks.status = "unauthenticated";
 		const available = vi.spyOn(aoBridge.cloudShare, "available").mockResolvedValue(true);

@@ -6,7 +6,6 @@ package agentaccounts
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -21,6 +20,8 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
@@ -1059,13 +1060,13 @@ func (s *Service) SessionLimits(ctx context.Context, id domain.SessionID, harnes
 		return account.ID, domain.AgentAccountLimits{}, errors.New("account limits are unavailable")
 	}
 	if r.identityErr != "" {
-		return account.ID, domain.AgentAccountLimits{}, fmt.Errorf("read account identity: %s", r.identityErr)
+		return account.ID, domain.AgentAccountLimits{}, errors.Errorf("read account identity: %s", r.identityErr)
 	}
 	if !r.identity.SignedIn {
 		return account.ID, domain.AgentAccountLimits{}, ports.ErrAgentAccountSignedOut
 	}
 	if r.limitsErr != "" {
-		return account.ID, domain.AgentAccountLimits{}, fmt.Errorf("read account limits: %s", r.limitsErr)
+		return account.ID, domain.AgentAccountLimits{}, errors.Errorf("read account limits: %s", r.limitsErr)
 	}
 	if r.limits == nil {
 		return account.ID, domain.AgentAccountLimits{}, errors.New("account limits are unavailable")

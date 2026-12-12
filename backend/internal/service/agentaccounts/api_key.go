@@ -2,13 +2,14 @@ package agentaccounts
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"unicode"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -61,7 +62,7 @@ func (s *Service) checkKey(ctx context.Context, p domain.AgentAccountProvider, k
 	case err == nil, errors.Is(err, ports.ErrAgentAccountKeyRejected):
 		return err
 	default:
-		return fmt.Errorf("%w: %w", ports.ErrAgentAccountKeyUnchecked, err)
+		return errors.Errorf("%w: %w", ports.ErrAgentAccountKeyUnchecked, err)
 	}
 }
 
@@ -308,19 +309,19 @@ func (s *Service) writeAPIKey(home, key string) error {
 	// CreateTemp makes the file readable by the user only (0600).
 	tmp, err := os.CreateTemp(home, apiKeyFile+".*")
 	if err != nil {
-		return fmt.Errorf("save api key: %w", err)
+		return errors.Errorf("save api key: %w", err)
 	}
 	// Gone after the rename; removed here only when saving failed.
 	defer func() { _ = os.Remove(tmp.Name()) }()
 	if _, err := tmp.WriteString(key); err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("save api key: %w", err)
+		return errors.Errorf("save api key: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("save api key: %w", err)
+		return errors.Errorf("save api key: %w", err)
 	}
 	if err := os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("save api key: %w", err)
+		return errors.Errorf("save api key: %w", err)
 	}
 	return nil
 }
@@ -334,7 +335,7 @@ func (s *Service) readAPIKey(home string) (string, error) {
 	}
 	data, err := os.ReadFile(filepath.Join(home, apiKeyFile))
 	if err != nil {
-		return "", fmt.Errorf("read api key: %w", err)
+		return "", errors.Errorf("read api key: %w", err)
 	}
 	key, err := cleanAPIKey(string(data))
 	if err != nil {

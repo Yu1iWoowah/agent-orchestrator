@@ -1,3 +1,4 @@
+import { CLOUD_SIGN_IN_FAILURE_REASONS as SHARED_CLOUD_SIGN_IN_FAILURE_REASONS, CLOUD_SIGN_IN_LINK_RESULTS as SHARED_CLOUD_SIGN_IN_LINK_RESULTS } from "../../shared/cloud-sign-in";
 import type posthogModule from "posthog-js/dist/module.full.no-external";
 import { aoBridge } from "./bridge";
 import { isLoopbackHostname } from "./loopback";
@@ -277,12 +278,12 @@ export function releaseChannelFrom(settings: { channel?: unknown; feature?: unkn
  * choose". The two disagree exactly when someone switched channels but has not
  * updated yet, and that gap is the adoption-lag signal.
  */
-export type VersionChannel = "stable" | "nightly" | "unknown";
+export type VersionChannel = "stable" | "nightly" | "rc" | "unknown";
 
 export function versionChannelFrom(appVersion: string): VersionChannel {
 	const v = appVersion.trim();
 	if (!v || v === "unknown") return "unknown";
-	return /-nightly\./i.test(v) ? "nightly" : "stable";
+	return /-rc\./i.test(v) ? "rc" : /-nightly\./i.test(v) ? "nightly" : "stable";
 }
 
 export function buildTelemetryContext(
@@ -324,6 +325,7 @@ export function buildTelemetryContext(
 		// What they are actually running.
 		version_channel: versionChannelFrom(version),
 		build_mode: import.meta.env.DEV ? "dev" : "packaged",
+		...(import.meta.env.VITE_AO_OFFICIAL_BUILD === "true" ? { official_build: true } : {}),
 		telemetry_schema_version: TELEMETRY_SCHEMA_VERSION,
 	};
 }
@@ -366,6 +368,8 @@ let identifiedId: string | null = null;
 let identifyCalledFor: string | null = null;
 let posthogReady = false;
 let analyticsOptedOut = false;
+/** Counts opt-outs, so work measured before one is never sent after a later opt-in. */
+let optOutGeneration = 0;
 
 function registerBaseProperties(): void {
 	posthog.register({
@@ -488,6 +492,7 @@ export function resumePostHogAfterOptIn(client: PostHogFlagControls): void {
 export async function applyAnalyticsOptOut(optedOut: boolean): Promise<void> {
 	analyticsOptedOut = optedOut;
 	if (optedOut) {
+		optOutGeneration += 1;
 		// A website visit not linked yet is dropped, not kept for a later opt-in.
 		pendingWebVisitor = null;
 		// Updater failures counted before the opt-out must not be exported
@@ -556,6 +561,74 @@ async function refreshLifetimeSessions(): Promise<boolean> {
 	return true;
 }
 
+// daemon_version: the release of the daemon this desktop is connected to. It
+// differs from app_version when the desktop reuses a running daemon of
+// another release, so it is read from the daemon itself and read again each
+// time the desktop (re)connects.
+const DAEMON_VERSION_PATTERN = /^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$/;
+
+// Only the latest read may write: a slow answer from a daemon the desktop has
+// since left must not replace the current one.
+let daemonVersionGeneration = 0;
+async function refreshDaemonVersion(): Promise<boolean> {
+	const generation = ++daemonVersionGeneration;
+	const version = await Promise.resolve()
+		.then(() => aoBridge.telemetry.getDaemonVersion())
+		.catch(() => null);
+	if (typeof version !== "string" || !DAEMON_VERSION_PATTERN.test(version) || analyticsOptedOut) return false;
+	// A read a newer one superseded did not register: keep retrying.
+	if (generation !== daemonVersionGeneration) return false;
+	if (telemetryContext.daemon_version !== version) {
+		telemetryContext = { ...telemetryContext, daemon_version: version };
+		if (posthogReady) registerBaseProperties();
+	}
+	return true;
+}
+
+let daemonVersionWatched = false;
+/** Watches reconnects, and retries when the launch read (readOk) found no daemon. */
+async function syncDaemonVersion(readOk: boolean): Promise<void> {
+	if (!daemonVersionWatched) {
+		daemonVersionWatched = true;
+		try {
+			aoBridge.daemon.onStatus((status) => {
+				if (status.state === "ready") void refreshDaemonVersion();
+			});
+		} catch {
+			// No status feed (tests, web): the launch-time read stands.
+		}
+	}
+	if (readOk) return;
+	for (const delay of GITHUB_LOGIN_RETRY_MS.slice(0, 3)) {
+		await new Promise((resolve) => setTimeout(resolve, delay));
+		if (analyticsOptedOut) return;
+		if (await refreshDaemonVersion()) return;
+	}
+}
+
+/** The launch read, bounded so a slow daemon never delays the launch events. */
+async function initialDaemonVersion(): Promise<boolean> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			refreshDaemonVersion(),
+			new Promise<boolean>((resolve) => {
+				timer = setTimeout(() => resolve(false), 1_000);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** Live sessions per display status for the ao.app.active heartbeat. */
+async function heartbeatSessionStates(): Promise<Record<string, unknown>> {
+	const states = await Promise.resolve()
+		.then(() => aoBridge.telemetry.getSessionStates())
+		.catch(() => null);
+	return states && typeof states === "object" ? states : {};
+}
+
 // The desktop just created a session: the count it reports has moved.
 const LIFETIME_SESSION_REFRESH_EVENTS = new Set(["ao.tasks.created", "ao.orchestrators.spawned"]);
 
@@ -571,10 +644,38 @@ async function sendFirstOpen(): Promise<void> {
 			.catch(() => "unknown" as const);
 		if (claim === "claimed") {
 			posthog.capture("ao.app.first_opened", withTelemetryContext({}));
+			void sendWebDownloadMatch();
 			return;
 		}
 		if (claim !== "unknown") return;
 	}
+}
+
+const WEB_DOWNLOAD_MATCHED_EVENT = "ao.app.web_download_matched";
+
+// Right after the first open: main asks orchestrator.inc whether this network
+// just downloaded this build from the website, and on a hit this sends the
+// website visitor id, so the install can be joined to that visit. A rough
+// match by network and build; see docs/telemetry.md.
+async function sendWebDownloadMatch(): Promise<void> {
+	if (analyticsOptedOut || isDeniedEvent(WEB_DOWNLOAD_MATCHED_EVENT)) return;
+	const generation = optOutGeneration;
+	const match = await Promise.resolve()
+		.then(() => aoBridge.telemetry.claimWebDownload())
+		.catch(() => null);
+	// An opt-out while the request was out, even one undone since, discards it.
+	if (!match || analyticsOptedOut || generation !== optOutGeneration || !posthogReady) return;
+	// Ask main for the stored choice too: an opt-out saved while the request was
+	// out may not have reached this renderer yet.
+	const optedOut = await Promise.resolve()
+		.then(() => aoBridge.telemetry.getAnalyticsOptOut())
+		.catch(() => true);
+	if (optedOut || analyticsOptedOut || generation !== optOutGeneration) return;
+	posthog.capture(WEB_DOWNLOAD_MATCHED_EVENT, withTelemetryContext({
+		website_distinct_id: match.websiteDistinctId,
+		minutes_since_download: match.minutesSinceDownload,
+		match_method: "network_build_6h",
+	}));
 }
 
 // The signed-in cloud org, tagged on every event and exception once /me has
@@ -806,8 +907,8 @@ const AUTOMATION_PROMPT_LENGTH_BUCKET_SET = new Set(["xs", "s", "m", "l", "xl"])
 
 /**
  * Coarse size of an automation prompt, never the prompt itself. Measured in
- * bytes because that is what the daemon's 4096 cap counts; counting UTF-16
- * units instead would compress the bands for non-Latin prompts.
+ * bytes: counting UTF-16 units instead would compress the bands for
+ * non-Latin prompts.
  */
 export function automationPromptLengthBucket(prompt: string): string {
 	const length = new TextEncoder().encode(prompt).length;
@@ -940,6 +1041,13 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 		case "ao.renderer.cloud_signed_in":
 			safe.method = enumValue(properties?.method, CLOUD_SIGN_IN_METHODS, "other");
 			break;
+		case "ao.renderer.cloud_sign_in_failed":
+			safe.reason = enumValue(properties?.reason, CLOUD_SIGN_IN_FAILURE_REASONS, "other");
+			safe.source = enumValue(properties?.source, CLOUD_SIGN_IN_LINK_SOURCES, "browser");
+			break;
+		case "ao.renderer.cloud_sign_in_link_submitted":
+			safe.result = enumValue(properties?.result, CLOUD_SIGN_IN_LINK_RESULTS, "other");
+			break;
 		case "ao.renderer.cloud_web_visitor_link_requested":
 			// The website's own pseudonymous PostHog id, never anything typed.
 			if (isWebDistinctId(properties?.website_distinct_id)) safe.website_distinct_id = properties.website_distinct_id;
@@ -993,8 +1101,16 @@ async function sanitizeCloudFunnelProperties(event: string, properties?: Telemet
 	return safe;
 }
 
+const CLOUD_SIGN_IN_FAILURE_REASONS = new Set<string>(SHARED_CLOUD_SIGN_IN_FAILURE_REASONS);
+const CLOUD_SIGN_IN_LINK_RESULTS = new Set<string>(SHARED_CLOUD_SIGN_IN_LINK_RESULTS);
+const CLOUD_SIGN_IN_LINK_SOURCES = new Set<string>(["browser", "paste"]);
+
 const CLOUD_FUNNEL_EVENTS = new Set([
 	"ao.renderer.cloud_signed_in",
+	"ao.renderer.cloud_sign_in_started",
+	"ao.renderer.cloud_sign_in_failed",
+	"ao.renderer.cloud_sign_in_link_prompt_shown",
+	"ao.renderer.cloud_sign_in_link_submitted",
 	"ao.renderer.cloud_web_visitor_link_requested",
 	"ao.renderer.cloud_offering_resolved",
 	"ao.renderer.cloud_project_created",
@@ -1013,6 +1129,16 @@ const ORCHESTRATOR_SPAWN_SOURCE_SET = new Set<string>(ORCHESTRATOR_SPAWN_SOURCES
 const EDITOR_ID_SET = new Set<string>(EDITOR_IDS);
 const OPEN_TARGET_KIND_SET = new Set(["editor", "file_manager", "terminal"]);
 const TOPBAR_ACTION_SET = new Set<string>(TOPBAR_ACTIONS);
+// The live-session counts the daemon serves (backend/internal/sessionstates
+// CountKeys): one per display status but terminated, plus the totals.
+const SESSION_STATE_COUNT_KEYS = [
+	...["working", "needs_input", "idle", "no_signal", "exited", "pr_open", "draft", "ci_failed", "review_pending", "changes_requested", "commented", "approved", "mergeable", "merged"].map((status) => `sessions_${status}`),
+	"workers_live",
+	"orchestrators_live",
+	"oldest_needs_input_age_ms",
+] as const;
+// backend/internal/domain/notification.go.
+const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "browser_approval"]);
 const TOPBAR_VIEW_SET = new Set<string>(TOPBAR_VIEWS);
 const SESSION_IMPORT_SURFACE_SET = new Set(["onboarding", "project_board"]);
 const SESSION_IMPORT_SOURCE_SET = new Set(["home_folders", "onboarding", "project_offer", "project_dialog", "settings"]);
@@ -1033,6 +1159,11 @@ export async function sanitizeRendererProperties(
 	switch (event) {
 		case "ao.app.active":
 			if (properties?.channel === "renderer") safe.channel = "renderer";
+			// Live sessions per display status (ao.sessions.state_snapshot keys).
+			for (const key of SESSION_STATE_COUNT_KEYS) {
+				const value = nonNegativeNumber(properties?.[key]);
+				if (value !== undefined) safe[key] = Math.round(value);
+			}
 			break;
 		case "ao.routes.viewed":
 			if (typeof properties?.surface === "string" && properties.surface.trim() !== "") {
@@ -1164,9 +1295,27 @@ export async function sanitizeRendererProperties(
 			if (duration !== undefined) safe.duration_ms = duration;
 			break;
 		}
-		case "ao.notifications.opened":
+		case "ao.notifications.opened": {
 			if (properties?.target === "pr" || properties?.target === "session") safe.target = properties.target;
+			// Joins ao.notifications.sent: same type vocabulary and the same
+			// SHA-256 of the notification ID, never the ID itself.
+			if (typeof properties?.type === "string" && NOTIFICATION_TYPE_SET.has(properties.type)) safe.type = properties.type;
+			if (properties?.channel === "in_app" || properties?.channel === "desktop_os") safe.channel = properties.channel;
+			const idHash = await hashedTelemetryID(properties?.notification_id);
+			if (idHash) safe.notification_id_hash = idHash;
+			const sinceSent = nonNegativeNumber(properties?.ms_since_sent);
+			if (sinceSent !== undefined) safe.ms_since_sent = Math.round(sinceSent);
 			break;
+		}
+		case "ao.notifications.sent": {
+			// The desktop OS toast; the daemon sends in_app and mobile_push.
+			if (typeof properties?.type === "string" && NOTIFICATION_TYPE_SET.has(properties.type)) safe.type = properties.type;
+			if (properties?.channel === "desktop_os") safe.channel = properties.channel;
+			const idHash = await hashedTelemetryID(properties?.notification_id);
+			if (idHash) safe.notification_id_hash = idHash;
+			if (typeof properties?.held_out === "boolean") safe.held_out = properties.held_out;
+			break;
+		}
 		case "ao.renderer.topbar_action_clicked":
 			if (typeof properties?.action === "string" && TOPBAR_ACTION_SET.has(properties.action)) safe.action = properties.action;
 			if (typeof properties?.view === "string" && TOPBAR_VIEW_SET.has(properties.view)) safe.view = properties.view;
@@ -1457,6 +1606,8 @@ export async function initTelemetry(): Promise<boolean> {
 		registerBaseProperties();
 		void syncGithubLogin();
 		if (bootstrap.lifetimeSessions === undefined) void syncLifetimeSessions();
+		// Before the launch events (loaded, active), so they carry it too.
+		void syncDaemonVersion(await initialDaemonVersion());
 		// Typed renderer fault intake has its own main-owned policy gate. PostHog
 		// product analytics are intentionally independent of that preference.
 		void initSentry({
@@ -1483,7 +1634,7 @@ export async function initTelemetry(): Promise<boolean> {
 					: Boolean(
 					posthog.capture(
 						postHogEventName("ao.app.active"),
-						withTelemetryContext(await sanitizeRendererProperties("ao.app.active", { channel: "renderer" })),
+						withTelemetryContext(await sanitizeRendererProperties("ao.app.active", { channel: "renderer", ...(await heartbeatSessionStates()) })),
 					),
 				),
 		});

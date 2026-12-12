@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -10,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -140,6 +140,7 @@ func agentAccountResponse(view agentaccounts.AccountView) AgentAccountResponse {
 		Problem: view.IdentityErr, ProblemKind: view.IdentityProblem, Limits: view.Limits, SameLoginAs: view.SameLoginAs, OrgID: view.OrgID, OrgName: view.OrgName,
 		IdentityCheckedAt: view.IdentityCheckedAt,
 	}
+	out.Harness, _ = domain.AgentHarnessFor(view.Account.Provider)
 	if out.Problem == "" && view.SignedIn {
 		out.Problem, out.ProblemKind = view.LimitsErr, view.LimitsProblem
 	}

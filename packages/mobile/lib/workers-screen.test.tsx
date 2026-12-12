@@ -1,7 +1,7 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DashboardSession } from "./api";
-import type { HostedProject } from "./hostedRows";
+import { hostedProjectKey, type HostedProject } from "./hostedRows";
 import type { HostSnapshot } from "./otherHosts";
 
 const fixtures = vi.hoisted(() => {
@@ -9,6 +9,7 @@ const fixtures = vi.hoisted(() => {
 	return {
 		platform: "ios",
 		headerHeight: 155,
+		navigation: { setOptions: vi.fn() },
 		hostStates: [] as HostSnapshot[],
 		projects: [] as HostedProject[],
 		refreshAll: vi.fn(async () => {}),
@@ -25,6 +26,7 @@ const fixtures = vi.hoisted(() => {
 		cloudSessionsError: null as string | null,
 		cloud: null as null | { hostId: string; name: string; appearance: { symbol: string }; connection: "open"; projects: []; sessions: []; orchestrators: [] },
 		notificationsUnread: 0,
+		sharedEntries: [] as unknown[],
 		theme: new Proxy({}, { get: (_, key) => `#${String(key)}` }),
 	};
 });
@@ -34,6 +36,7 @@ vi.mock("expo-router", async () => {
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
 		useRouter: () => fixtures.router,
+		useNavigation: () => fixtures.navigation,
 		// Focused for the whole of a test: the effect runs once, as on mount.
 		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
 		Stack: {
@@ -80,6 +83,7 @@ vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({
 	sessionsLoaded: fixtures.cloudSessionsLoaded, sessionsError: fixtures.cloudSessionsError,
 	refreshSessions: async () => {}, watch: () => () => {},
 }) }));
+vi.mock("./cloud/useSharedProjects", () => ({ useSharedProjects: () => ({ entries: fixtures.sharedEntries, loaded: true, error: null }) }));
 vi.mock("./store", () => ({ useApp: () => ({
 	configured: fixtures.configured, configResolved: true, connection: fixtures.connection, loading: false, error: null, cloud: fixtures.cloud,
 	config: { hostId: "mac" },
@@ -89,6 +93,8 @@ vi.mock("./store", () => ({ useApp: () => ({
 	phoneNetwork: { connected: true, internet: true },
 }) }));
 vi.mock("./FreshnessLine", () => ({ FreshnessLine: "FreshnessLine" }));
+vi.mock("./orchestrator-strip", () => ({ OrchestratorStrip: "OrchestratorStrip" }));
+vi.mock("./useOrchestratorLauncher", () => ({ useOrchestratorLauncher: () => ({ busyProjects: new Set(), openOrchestrator: vi.fn(), openSession: vi.fn() }) }));
 vi.mock("./useMachineFreshness", () => ({ useMachineFreshness: () => new Map() }));
 vi.mock("./useBoardFailure", () => ({ useBoardFailure: () => ({ icon: "wifi-off", title: "Can't connect", hint: "Try again" }), useBoardFailureKind: () => "unreachable" }));
 vi.mock("./UnpairedState", () => ({ UnpairedState: "UnpairedState" }));
@@ -136,9 +142,9 @@ let renderer: ReactTestRenderer;
 function toolbar(placement: "left" | "right"): ReactTestInstance | undefined {
 	return renderer.root.findAllByType("StackToolbar" as never).find((node) => node.props.placement === placement);
 }
-/** The filter menu: leading on iOS, the first trailing item on Android. */
+/** The filter menu: it leads the bar on both platforms. */
 function filterMenu(): ReactTestInstance {
-	const bar = fixtures.platform === "ios" ? toolbar("left")! : toolbar("right")!;
+	const bar = toolbar("left")!;
 	// Depth first, so the root menu comes before the submenus inside it.
 	return bar.findAllByType("StackToolbarMenu" as never)[0];
 }
@@ -207,6 +213,7 @@ beforeEach(() => {
 	fixtures.cloudSessionsError = null;
 	fixtures.notificationsUnread = 0;
 	fixtures.projects = [];
+	fixtures.sharedEntries = [];
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.refreshAll.mockClear();
 	fixtures.refreshHost.mockClear();
@@ -304,12 +311,12 @@ describe("Workers filter menu", () => {
 	});
 
 	// Android's top app bar has no leading actions, and badges a filtered board.
-	it("heads the Android bar's trailing actions and badges a project-filtered board", () => {
+	it("leads the Android bar, across from its actions, and badges a project-filtered board", () => {
 		fixtures.platform = "android";
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("web", "Web", "mac", "Mac")];
 		act(() => { renderer = create(<FleetScreen />); });
-		expect(toolbar("left")).toBeUndefined();
-		expect(toolbar("right")!.props.children[0].props.accessibilityLabel).toBe("Filter workers");
+		expect(filterMenu().props.accessibilityLabel).toBe("Filter workers");
+		expect(toolbar("right")!.findAllByType("StackToolbarMenu" as never)).toHaveLength(0);
 		expect(filterMenu().findAllByType("StackToolbarBadge" as never)).toHaveLength(0);
 		choose(filterMenu(), "AO");
 		expect(filterMenu().findAllByType("StackToolbarBadge" as never)).toHaveLength(1);

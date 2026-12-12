@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { canStackOn, stackBlocker, stackLayersToLand, type PRStack, type PRStackLayer } from "./pr-stack";
 

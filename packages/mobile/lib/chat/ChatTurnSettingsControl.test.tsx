@@ -5,12 +5,14 @@ import type { ChatConfigOption, ChatModel, ConversationSnapshot } from "./types"
 const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }),
 	select: vi.fn(),
+	tap: vi.fn(),
 	back: new Set<() => boolean>(),
 }));
 vi.mock("@expo/ui/jetpack-compose", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
 	return {
+		Box: host("Box"),
 		Button: host("Button"),
 		DropdownMenu: Object.assign(host("DropdownMenu"), { Trigger: host("DropdownMenuTrigger"), Items: host("DropdownMenuItems") }),
 		DropdownMenuItem: Object.assign(host("DropdownMenuItem"), { Text: host("DropdownMenuItemText"), LeadingIcon: host("DropdownMenuItemLeading"), TrailingIcon: host("DropdownMenuItemTrailing") }),
@@ -28,8 +30,9 @@ vi.mock("@expo/ui/jetpack-compose/modifiers", () => {
 	const record = (name: string) => (...args: unknown[]) => ({ modifier: name, args });
 	return { fillMaxWidth: record("fillMaxWidth"), height: record("height"), padding: record("padding"), semantics: record("semantics"), testID: record("testID"), weight: record("weight"), width: record("width") };
 });
-vi.mock("../composeMenu.android", async () => {
+vi.mock("../composeMenu.android", async (importOriginal) => {
 	const React = await import("react");
+	const { useMenuTriggers } = await importOriginal<typeof import("../composeMenu.android")>();
 	const h = React.createElement;
 	// The shared row and capsule, drawn by their contract: composeMenu's own
 	// test covers how they lay out.
@@ -46,6 +49,8 @@ vi.mock("../composeMenu.android", async () => {
 		SUBMENU: { focusable: false, dismissOnClickOutside: false },
 		HarnessMark: (props: object) => React.createElement("HarnessMark", props),
 		MenuRow: (props: object) => React.createElement("MenuRow", props),
+		PermissionMenuRow: (props: object) => React.createElement("PermissionMenuRow", props),
+		useMenuTriggers,
 		useCloseMenuOnBack: (open: boolean, close: () => void) => {
 			React.useEffect(() => {
 				if (!open) return;
@@ -60,15 +65,20 @@ vi.mock("react-native", () => ({
 	Platform: { OS: "android" },
 	StyleSheet: { create: <T,>(styles: T) => styles, hairlineWidth: 1 },
 }));
+vi.mock("../harnessLogoAssets", () => ({ logoFor: () => undefined }));
 vi.mock("../toolbarIcon.android", () => ({ materialDrawable: (name: string) => `drawable:${name}` }));
 vi.mock("../effort-gauge", () => ({ EffortGaugeButton: "EffortGaugeButton" }));
-vi.mock("../haptics", () => ({ haptics: { select: fixtures.select } }));
+vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
+vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
+vi.mock("../haptics", () => ({ haptics: { select: fixtures.select, tap: fixtures.tap } }));
 vi.mock("../ThemeProvider", () => ({
 	useTheme: () => fixtures.theme,
 	useThemeState: () => ({ scheme: "dark" }),
 }));
 
 import { ChatTurnSettingsControl } from "./ChatTurnSettingsControl";
+import { createEffortSliderSwitch, type EffortSliderSwitch } from "../useEffortSlider";
+import type { PermissionChoice } from "../permission-picker";
 
 const snapshot = (over: Partial<ConversationSnapshot> = {}): ConversationSnapshot => ({
 	conversationId: "c",
@@ -110,18 +120,24 @@ afterEach(() => {
 });
 
 const levels = [{ value: "low", label: "Low", selected: true }, { value: "high", label: "High", selected: false }];
+const modes: PermissionChoice[] = [
+	{ value: "accept-edits", label: "Accept edits", selected: false, look: "accept-edits" },
+	{ value: "auto", label: "Auto-approve", selected: true, look: "auto" },
+];
 
 type OtherAgents = NonNullable<Parameters<typeof ChatTurnSettingsControl>[0]["otherAgents"]>;
 
-function render(over: { snapshot?: ConversationSnapshot; models?: ChatModel[]; options?: ChatConfigOption[]; disabled?: boolean; effort?: { choices: typeof levels; open: boolean; onToggle(): void } | null; otherAgents?: OtherAgents } = {}) {
+function render(over: { snapshot?: ConversationSnapshot; models?: ChatModel[]; options?: ChatConfigOption[]; disabled?: boolean; effort?: { choices: typeof levels; slider: EffortSliderSwitch } | null; permissions?: { choices: PermissionChoice[]; slider: EffortSliderSwitch } | null; otherAgents?: OtherAgents } = {}) {
 	const handlers = {
 		onSettings: vi.fn(() => Promise.resolve()),
 		onOption: vi.fn(() => Promise.resolve([] as ChatConfigOption[])),
-		onToggleEffort: vi.fn(),
+		slider: createEffortSliderSwitch(),
+		permissions: { choices: modes, slider: createEffortSliderSwitch() },
 	};
-	const effort = over.effort === null ? undefined : over.effort ?? { choices: levels, open: false, onToggle: handlers.onToggleEffort };
+	const effort = over.effort === null ? undefined : over.effort ?? { choices: levels, slider: handlers.slider };
+	const permissions = over.permissions === null ? undefined : over.permissions ?? handlers.permissions;
 	act(() => {
-		renderer = create(<ChatTurnSettingsControl snapshot={over.snapshot ?? snapshot()} models={over.models ?? models} options={over.options ?? [fast]} disabled={over.disabled} onSettings={handlers.onSettings} onOption={handlers.onOption} effort={effort} otherAgents={over.otherAgents} />);
+		renderer = create(<ChatTurnSettingsControl snapshot={over.snapshot ?? snapshot()} models={over.models ?? models} options={over.options ?? [fast]} disabled={over.disabled} onSettings={handlers.onSettings} onOption={handlers.onOption} effort={effort} permissions={permissions} otherAgents={over.otherAgents} />);
 	});
 	return handlers;
 }
@@ -130,8 +146,8 @@ const hasTestID = (node: { props: { modifiers?: Array<{ modifier: string; args: 
 	node.props.modifiers?.some((modifier) => modifier.modifier === "testID" && modifier.args[0] === id) ?? false;
 const trigger = (id: string) => renderer!.root.find((node) => (node.type === ("Button" as never) || node.type === ("IconButton" as never)) && hasTestID(node, id));
 const menu = (id: string) => renderer!.root.findAll((node) => node.type === ("DropdownMenu" as never)).find((node) => node.findAll((child) => hasTestID(child, id)).length)!;
-const rows = (id: string) => menu(id).findAll((node) => node.type === ("MenuRow" as never));
-const titles = (id: string) => rows(id).map((row) => [row.props.label, row.props.selected ? "on" : "off"]);
+const rows = (id: string) => menu(id).findAll((node) => node.type === ("MenuRow" as never) || node.type === ("PermissionMenuRow" as never));
+const titles = (id: string) => rows(id).map((row) => [row.props.label ?? row.props.title, row.props.selected ? "on" : "off"]);
 const open = (id: string) => act(() => trigger(id).props.onClick());
 const pick = (id: string, index: number) => act(() => rows(id)[index].props.onClick());
 
@@ -150,23 +166,21 @@ describe("Android chat controls row", () => {
 
 	// The speedometer lit to the level, which opens the composer's slider.
 	it("draws the effort's speedometer, which opens the composer's slider", () => {
-		const { onToggleEffort } = render();
+		const { slider } = render();
 		expect(gauge().props.disabled).toBe(false);
+		expect(gauge().props.open).toBe(false);
 		act(() => gauge().props.onPress());
-		expect(onToggleEffort).toHaveBeenCalledOnce();
+		expect(slider.isOpen()).toBe(true);
+		expect(gauge().props.open).toBe(true);
+		act(() => gauge().props.onPress());
+		expect(slider.isOpen()).toBe(false);
 	});
 
 	it("draws no speedometer for a model that takes no effort", () => {
 		render({ effort: null });
 		expect(gauge()).toBeUndefined();
-		render({ effort: { choices: [], open: false, onToggle: () => {} } });
+		render({ effort: { choices: [], slider: createEffortSliderSwitch() } });
 		expect(gauge()).toBeUndefined();
-	});
-
-	it("offers the approval modes from the shield", () => {
-		render();
-		expect(trigger("chat-approval").findByType("Icon" as never).props.contentDescription).toBe("Approval, Ask when unsure");
-		expect(titles("chat-approval").find(([, state]) => state === "on")).toEqual(["Ask when unsure", "on"]);
 	});
 
 	// The M3 menu once listed models only, and with the settings sheet gone
@@ -200,10 +214,8 @@ describe("Android chat controls row", () => {
 		pick("chat-model", 1);
 		expect(onSettings).toHaveBeenLastCalledWith({ model: "haiku", approvalMode: "auto", reasoningEffort: undefined });
 		expect(menu("chat-model").props.expanded).toBe(false);
-		pick("chat-approval", 3);
-		expect(onSettings).toHaveBeenLastCalledWith(expect.objectContaining({ approvalMode: "bypass-permissions" }));
 		expect(onOption).not.toHaveBeenCalled();
-		expect(fixtures.select).toHaveBeenCalledTimes(2);
+		expect(fixtures.select).toHaveBeenCalledTimes(1);
 	});
 
 	// A long catalog keeps the newest of each family on top and its older
@@ -276,14 +288,15 @@ describe("Android chat controls row", () => {
 
 	it("closes an open menu on back, since it does not take focus", () => {
 		render();
-		open("chat-approval");
+		open("chat-model");
 		act(() => { for (const handler of [...fixtures.back]) handler(); });
-		expect(menu("chat-approval").props.expanded).toBe(false);
+		expect(menu("chat-model").props.expanded).toBe(false);
 	});
 
 	it("disables every control while the conversation cannot take a change", () => {
 		render({ disabled: true });
 		expect(gauge().props.disabled).toBe(true);
-		for (const id of ["chat-model", "chat-approval"]) expect(trigger(id).props.enabled).toBe(false);
+		expect(trigger("chat-model").props.enabled).toBe(false);
+		expect(renderer!.root.findAll((node) => node.type === ("PermissionPickerButton" as never))[0].props.disabled).toBe(true);
 	});
 });

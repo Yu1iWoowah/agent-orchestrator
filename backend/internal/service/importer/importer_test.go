@@ -158,7 +158,7 @@ func TestValidateProjectImportMissingPathReturnsBlockingError(t *testing.T) {
 	if result.IsValid || result.NextStep != ImportNextStepError {
 		t.Fatalf("result = %#v, want invalid error", result)
 	}
-	wantActions(t, result.BlockingErrors, []string{"INVALID_PATH"})
+	wantActions(t, result.BlockingErrors, []string{"PATH_NOT_FOUND"})
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Validate created missing path: %v", err)
 	}

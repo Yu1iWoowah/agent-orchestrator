@@ -5,8 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"math"
 	"os"
 	"os/exec"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/pkg/agentcreds"
@@ -94,7 +93,7 @@ func (c *Claude) Logout(ctx context.Context, home string) error {
 // errClaudeRenewalPending skips a check of a stored login whose access token
 // expired. The service keeps the last reading it had, so the account does not
 // read as signed out while its next session renews the token.
-var errClaudeRenewalPending = fmt.Errorf("%w; Claude Code renews it the next time it runs", ports.ErrAgentAccountRenewalPending)
+var errClaudeRenewalPending = errors.Errorf("%w; Claude Code renews it the next time it runs", ports.ErrAgentAccountRenewalPending)
 
 // claudeNow is the clock renewal checks read, replaced in tests.
 var claudeNow = time.Now
@@ -149,7 +148,7 @@ func (c *Claude) Identity(ctx context.Context, home string) (domain.AgentAccount
 		if runErr != nil {
 			return domain.AgentAccountIdentityCheck{}, runErr
 		}
-		return domain.AgentAccountIdentityCheck{}, fmt.Errorf("read claude auth status: %w", err)
+		return domain.AgentAccountIdentityCheck{}, errors.Errorf("read claude auth status: %w", err)
 	}
 	// A subscription sign-in: claude.ai in the keychain, or the long-lived
 	// token from `claude setup-token` exported as CLAUDE_CODE_OAUTH_TOKEN (a
@@ -188,7 +187,7 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 		return domain.AgentAccountLimits{}, err
 	}
 	if err := cmd.Start(); err != nil {
-		return domain.AgentAccountLimits{}, fmt.Errorf("start claude: %w", err)
+		return domain.AgentAccountLimits{}, errors.Errorf("start claude: %w", err)
 	}
 	defer func() {
 		_ = stdin.Close()
@@ -215,7 +214,7 @@ func (c *Claude) Limits(ctx context.Context, home string) (domain.AgentAccountLi
 			continue
 		}
 		if line.Response.Subtype != "success" {
-			return domain.AgentAccountLimits{}, fmt.Errorf("claude get_usage: %s", strings.TrimSpace(line.Response.Error))
+			return domain.AgentAccountLimits{}, errors.Errorf("claude get_usage: %s", strings.TrimSpace(line.Response.Error))
 		}
 		body := line.Response.Response
 		if body.RateLimitsAvailable && body.RateLimits == nil {

@@ -16,22 +16,44 @@ vi.mock("../../hooks/useCloudHarnessVersions", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../hooks/useCloudHarnessVersions")>();
 	return { ...actual, useCloudHarnessVersions: () => cloud.value! };
 });
+// jsdom has no layout width; a test turns on the side-by-side layout here.
+const layout = vi.hoisted(() => ({ wide: false }));
+vi.mock("./harness/harness-ui", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("./harness/harness-ui")>();
+	return { ...actual, useWideLayout: () => layout.wide };
+});
 vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true, localEnabled: true, client: "", loading: false }) }));
 vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" }, isLoading: false, error: null, ready: true }) }));
 // The signed-in person's saved credentials (GET /me/providers), as the hook would return them.
-const providerConnections = vi.hoisted(() => ({ value: [] as Array<{ id: string; provider: string; label: string; validationState: string }> }));
+const providerConnections = vi.hoisted(() => ({ value: [] as Array<{ id: string; provider: string; label: string; validationState: string; config?: Record<string, unknown> }> }));
 vi.mock("../../hooks/useProviderConnections", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../hooks/useProviderConnections")>();
 	return { ...actual, useProviderConnections: () => ({ data: providerConnections.value, isSuccess: true }) };
 });
 const deleteGitHubPAT = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
+const listUserAgentModels = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ models: [] })));
+const listCustomModelConnections = vi.hoisted(() => vi.fn(async (): Promise<unknown> => ({ connections: [], harnessDefaults: [] })));
+// Whether the control-plane client counts as signed in, for hooks that wait for it.
+const cp = vi.hoisted(() => ({ ready: false }));
+// The offering's features, when a test sets them; otherwise the real offering's.
+const offering = vi.hoisted(() => ({ features: undefined as string[] | undefined }));
+vi.mock("../../hooks/useCloudOffering", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../hooks/useCloudOffering")>();
+	return {
+		...actual,
+		useCloudOffering: (...args: Parameters<typeof actual.useCloudOffering>) => {
+			const result = actual.useCloudOffering(...args);
+			return offering.features ? { ...result, features: offering.features } : result;
+		},
+	};
+});
 vi.mock("../../hooks/useCloudCp", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../hooks/useCloudCp")>();
 	return {
 		...actual,
 		useCloudCp: (...args: Parameters<typeof actual.useCloudCp>) => {
-			const cp = actual.useCloudCp(...args);
-			return { ...cp, client: { ...cp.client, deleteGitHubPAT } };
+			const real = actual.useCloudCp(...args);
+			return { ...real, ready: real.ready || cp.ready, client: { ...real.client, deleteGitHubPAT, listUserAgentModels, listCustomModelConnections } };
 		},
 	};
 });
@@ -231,6 +253,13 @@ describe("Cloud harness tab", () => {
 		cloud.value = cloudHarnessVersions({ editable: true, agents: [] });
 		providerConnections.value = [];
 		deleteGitHubPAT.mockClear();
+		listUserAgentModels.mockReset();
+		listUserAgentModels.mockResolvedValue({ models: [] });
+		listCustomModelConnections.mockReset();
+		listCustomModelConnections.mockResolvedValue({ connections: [], harnessDefaults: [] });
+		offering.features = undefined;
+		cp.ready = false;
+		layout.wide = false;
 	});
 	afterEach(() => cleanup());
 

@@ -116,7 +116,9 @@ async function openChatSession(page: Page, fullText = after, selectedPath = file
 		useUiStore.setState({ developerMode: true, sideChats: true });
 	});
 	const composer = page.getByRole("combobox", { name: "Message the agent" });
-	await expect(composer).toBeVisible();
+	// The shard's first spec compiles the chat surface cold in the dev server,
+	// which can take longer than the default 5 s on a loaded CI runner.
+	await expect(composer).toBeVisible({ timeout: 20_000 });
 	return { inspector, composer, sentToChat };
 }
 

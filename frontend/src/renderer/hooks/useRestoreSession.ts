@@ -16,7 +16,7 @@ export type RestoreSessionResult =
 	| { status: "success" }
 	| { status: "not_resumable"; message: string }
 	/** `code` is the daemon's error code, when it answered with one. */
-	| { status: "error"; message: string; code?: string };
+	| { status: "error"; message: string; code?: string; /** A Cloud failure's raw text, for a disclosure under message. */ detail?: string };
 
 /**
  * A deleted cloud session stays in the cloud sessions listing (flagged

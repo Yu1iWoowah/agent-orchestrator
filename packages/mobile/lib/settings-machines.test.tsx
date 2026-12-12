@@ -25,7 +25,7 @@ const fixtures = vi.hoisted(() => ({
 	reloadConfig: vi.fn(async (): Promise<unknown> => null),
 	hostStates: [] as { hostId: string; reach: { phase: "unknown" | "connecting" | "connected" | "offline"; attempting: boolean }; connection: "closed" | "connecting" | "open"; loading: boolean }[],
 	platform: { OS: "android" },
-	hosts: [] as { id: string; name: string; endpoints: never[]; token: string; platform: string; lastConnected: number }[],
+	hosts: [] as { id: string; name: string; endpoints: never[]; token: string; platform: string; lastConnected: number; unidentifiedKey?: string }[],
 	theme: new Proxy({}, { get: () => "#000000" }),
 	config: null as { host: string; httpPort: string } | null,
 	pushStatus: { supported: true, granted: false, canAskAgain: true, registered: false },

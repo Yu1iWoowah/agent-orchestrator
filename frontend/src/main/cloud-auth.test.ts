@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
 // The browser login itself is exercised in provider-auth-flow tests; here it
 // just returns a captured credential.
 vi.mock("./provider-auth-flow", () => ({
+  providerAuthAvailable: vi.fn().mockReturnValue(false),
   providerAuthFlow: () => ({ authenticate: mocks.providerAuthenticate }),
 }));
 
@@ -63,17 +64,17 @@ vi.mock("electron", () => ({
 }));
 
 import {
-  beginCloudSignIn,
-  getCloudAccessToken,
-  getCloudSession,
-  handleCloudDeepLink,
-  installCloudIPC,
-  readAuthStore,
-  resolveCloudAuthDir,
-  resolveCloudAuthRedirect,
-  showCloudSignInFailure,
-  signOutCloud,
-  writeAuthStore,
+	beginCloudSignIn,
+	getCloudAccessToken,
+	getCloudSession,
+	handleCloudDeepLink,
+	installCloudIPC,
+	readAuthStore,
+	resolveCloudAuthDir,
+	resolveCloudAuthRedirect,
+	showCloudSignInFailure,
+	signOutCloud,
+	writeAuthStore,
 } from "./cloud-auth";
 
 describe("native WorkOS authentication", () => {
@@ -148,7 +149,7 @@ describe("native WorkOS authentication", () => {
     const callback = "ao-app://callback?code=code_123&state=state_123";
     const account = await handleCloudDeepLink(callback, dataDir);
 
-    await expect(handleCloudDeepLink(callback, dataDir)).resolves.toEqual(account);
+    await expect(handleCloudDeepLink(callback, dataDir)).resolves.toEqual({ account: account?.account, exchanged: false, pendingKept: false });
     expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
     expect(mocks.showMessageBox).not.toHaveBeenCalled();
   });
@@ -161,7 +162,7 @@ describe("native WorkOS authentication", () => {
       handleCloudDeepLink(callback, dataDir),
     ]);
 
-    expect(accounts[0]).toEqual(accounts[1]);
+    expect(accounts[0]?.account).toEqual(accounts[1]?.account);
     expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
   });
 
@@ -170,10 +171,10 @@ describe("native WorkOS authentication", () => {
     const account = await handleCloudDeepLink("ao-app://callback?code=code_123&state=state_123", dataDir);
     await expect(handleCloudDeepLink(
       "ao-app://callback?code=different_code&state=state_123", dataDir,
-    )).resolves.toEqual(account);
+    )).resolves.toEqual({ account: account?.account, exchanged: false, pendingKept: false });
     await expect(handleCloudDeepLink(
       "ao-app://callback?code=code_123&state=unverified_state", dataDir,
-    )).resolves.toEqual(account);
+    )).resolves.toEqual({ account: account?.account, exchanged: false, pendingKept: false });
     expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
   });
 
@@ -185,7 +186,7 @@ describe("native WorkOS authentication", () => {
     delete store.completedCallback;
     await writeAuthStore(dataDir, store);
 
-    await expect(handleCloudDeepLink(callback, dataDir)).resolves.toEqual(account);
+    await expect(handleCloudDeepLink(callback, dataDir)).resolves.toEqual({ account: account?.account, exchanged: false, pendingKept: false });
     expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
   });
 
@@ -209,7 +210,7 @@ describe("native WorkOS authentication", () => {
     });
     await beginCloudSignIn(dataDir);
 
-    await expect(handleCloudDeepLink(callback, dataDir)).resolves.toEqual(account);
+    await expect(handleCloudDeepLink(callback, dataDir)).resolves.toEqual({ account: account?.account, exchanged: false, pendingKept: true });
     await handleCloudDeepLink("ao-app://callback?code=code_456&state=state_456", dataDir);
     expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(2);
     expect(mocks.authenticateWithCode).toHaveBeenLastCalledWith(expect.objectContaining({
@@ -252,8 +253,8 @@ describe("native WorkOS authentication", () => {
       expect(withVisitor.exchange).toEqual([[{ clientId: "client_test", code: "code_123", codeVerifier: "verifier_123" }]]);
       expect(withVisitor.store).toEqual(without.store);
       expect(withVisitor.account).toEqual(without.account);
-      expect(without.result).toEqual({ account: without.result?.account });
-      expect(withVisitor.result).toEqual({ account: withVisitor.result?.account, signIn: { webDistinctId: VISITOR } });
+      expect(without.result).toEqual({ account: without.result?.account, exchanged: true, pendingKept: false });
+      expect(withVisitor.result).toEqual({ account: withVisitor.result?.account, exchanged: true, pendingKept: false, signIn: { webDistinctId: VISITOR } });
     });
 
     it("decodes the id the website percent-encodes", async () => {
@@ -276,7 +277,7 @@ describe("native WorkOS authentication", () => {
       mocks.authenticateWithCode.mockClear();
       const invalid = await signInWith(`&web_distinct_id=${value}`);
 
-      expect(invalid.result).toEqual({ account: invalid.result?.account });
+      expect(invalid.result).toEqual({ account: invalid.result?.account, exchanged: true, pendingKept: false });
       expect(invalid.exchange).toEqual(without.exchange);
       expect(invalid.store).toEqual(without.store);
       expect(invalid.account).toEqual(without.account);
@@ -296,8 +297,8 @@ describe("native WorkOS authentication", () => {
       const otherVisitor = await handleCloudDeepLink(callback("&web_distinct_id=someone-else"), dataDir);
 
       expect(first?.signIn?.webDistinctId).toBe(VISITOR);
-      expect(again).toEqual({ account: first?.account });
-      expect(otherVisitor).toEqual({ account: first?.account });
+      expect(again).toEqual({ account: first?.account, exchanged: false, pendingKept: false });
+      expect(otherVisitor).toEqual({ account: first?.account, exchanged: false, pendingKept: false });
       expect(mocks.authenticateWithCode).toHaveBeenCalledTimes(1);
     });
 

@@ -20,15 +20,15 @@ it("does not reuse another agent's modes while Kimi's capability request is pend
 	const { result, rerender, unmount } = renderHook(({ harness }) => useChatPermissionModes(undefined, harness), {
 		wrapper, initialProps: { harness: "claude-code" },
 	});
-	await waitFor(() => expect(result.current?.get("claude-code")).toEqual(["default", "accept-edits", "auto", "bypass-permissions"]));
+	await waitFor(() => expect(result.current?.modes.get("claude-code")).toEqual(["default", "accept-edits", "auto", "bypass-permissions"]));
 	rerender({ harness: "kimi" });
 	expect(result.current).toBeUndefined();
 	await waitFor(() => expect(h.get).toHaveBeenCalledWith("/api/v1/agents/chat/permission-modes", {
 		params: { query: { agents: "kimi" } },
 	}));
 	await act(async () => { answerKimi({ data: { agents: [{ agent: "kimi", modes: ["default"] }] } }); });
-	await waitFor(() => expect(result.current?.get("kimi")).toEqual(["default"]));
-	expect(result.current?.has("claude-code")).toBe(false);
+	await waitFor(() => expect(result.current?.modes.get("kimi")).toEqual(["default"]));
+	expect(result.current?.modes.has("claude-code")).toBe(false);
 	unmount();
 	client.clear();
 });

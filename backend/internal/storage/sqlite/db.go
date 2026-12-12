@@ -7,7 +7,6 @@ import (
 	"context"
 	"database/sql"
 	"embed"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -22,6 +21,7 @@ import (
 
 	"github.com/pressly/goose/v3"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	sqlitestore "github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/store"
 
 	// modernc.org/sqlite is the pure-Go (CGO-free) SQLite driver — chosen so the
@@ -70,7 +70,7 @@ func checkLegacyDatabasePath(dataDir string) error {
 	if _, err := os.Stat(intended); err == nil {
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("inspect intended database: %w", err)
+		return errors.Errorf("inspect intended database: %w", err)
 	}
 	raw := intended
 	if end := strings.IndexAny(raw, "?#"); end >= 0 {
@@ -99,23 +99,23 @@ func checkLegacyDatabasePath(dataDir string) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("inspect legacy database path: %w", err)
+		return errors.Errorf("inspect legacy database path: %w", err)
 	}
 	if !info.Mode().IsRegular() {
 		return nil
 	}
 	file, err := os.Open(legacy)
 	if err != nil {
-		return fmt.Errorf("inspect legacy database: %w", err)
+		return errors.Errorf("inspect legacy database: %w", err)
 	}
 	var header [16]byte
 	n, readErr := io.ReadFull(file, header[:])
 	_ = file.Close()
 	if readErr != nil && !errors.Is(readErr, io.EOF) && !errors.Is(readErr, io.ErrUnexpectedEOF) {
-		return fmt.Errorf("inspect legacy database: %w", readErr)
+		return errors.Errorf("inspect legacy database: %w", readErr)
 	}
 	if n == len(header) && string(header[:]) == "SQLite format 3\x00" {
-		return fmt.Errorf("legacy SQLite path parsing stored data at %q; refusing to create an empty database at %q: stop Orchestrator and recover the legacy database explicitly before retrying", legacy, intended)
+		return errors.Errorf("legacy SQLite path parsing stored data at %q; refusing to create an empty database at %q: stop Orchestrator and recover the legacy database explicitly before retrying", legacy, intended)
 	}
 	return nil
 }
@@ -150,7 +150,7 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 		opts.driver = "ao-sqlite"
 	}
 	if err := os.MkdirAll(dataDir, 0o750); err != nil {
-		return nil, fmt.Errorf("create data dir: %w", err)
+		return nil, errors.Errorf("create data dir: %w", err)
 	}
 	if err := checkLegacyDatabasePath(dataDir); err != nil {
 		return nil, err
@@ -162,7 +162,7 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 
 	writeDB, err := sql.Open(opts.driver, dsn)
 	if err != nil {
-		return nil, fmt.Errorf("open sqlite writer: %w", err)
+		return nil, errors.Errorf("open sqlite writer: %w", err)
 	}
 	writeDB.SetMaxOpenConns(1)
 	writeDB.SetMaxIdleConns(1)
@@ -188,7 +188,7 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 		if repairErr != nil {
 			_ = readDB.Close()
 			_ = writeDB.Close()
-			return nil, fmt.Errorf("timestamp startup repair incomplete; committed batches retained: %w", repairErr)
+			return nil, errors.Errorf("timestamp startup repair incomplete; committed batches retained: %w", repairErr)
 		}
 		slog.Info("timestamp startup fence completed", "duration", time.Since(started), "repaired", result.Repaired, "skipped", result.Skipped, "deleted", result.Deleted)
 	}
@@ -212,7 +212,7 @@ func openWithTimestampOptions(dataDir string, opts timestampOpenOptions) (*Store
 func openTimestampReaders(driverName, dsn string) (*sql.DB, error) {
 	readDB, err := sql.Open(driverName, dsn)
 	if err != nil {
-		return nil, fmt.Errorf("open sqlite reader: %w", err)
+		return nil, errors.Errorf("open sqlite reader: %w", err)
 	}
 	readDB.SetMaxOpenConns(maxReaders)
 	readDB.SetMaxIdleConns(maxReaders)
@@ -242,13 +242,13 @@ func withSearchIndexPools(dataDir, dsn string, writeDB, readDB *sql.DB) (*Store,
 	}
 	searchDB, reset, err := openSearchWriter(dataDir, writeDB)
 	if err != nil {
-		store.SetSearchUnavailable(fmt.Errorf("open session search index: %w", err))
+		store.SetSearchUnavailable(errors.Errorf("open session search index: %w", err))
 		return store, nil
 	}
 	searchReaders, err := openSearchReaders(dataDir, dsn)
 	if err != nil {
 		_ = searchDB.Close()
-		store.SetSearchUnavailable(fmt.Errorf("open session search readers: %w", err))
+		store.SetSearchUnavailable(errors.Errorf("open session search readers: %w", err))
 		return store, nil
 	}
 	store.SetSearchIndex(searchDB, searchReaders, reset)
@@ -262,26 +262,26 @@ func OpenReadOnly(ctx context.Context, dataDir string) (*Store, error) {
 
 	writeDB, err := sql.Open("ao-sqlite", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("open sqlite read-only writer: %w", err)
+		return nil, errors.Errorf("open sqlite read-only writer: %w", err)
 	}
 	writeDB.SetMaxOpenConns(1)
 	writeDB.SetMaxIdleConns(1)
 	if err := writeDB.PingContext(ctx); err != nil {
 		_ = writeDB.Close()
-		return nil, fmt.Errorf("open sqlite read-only writer: %w", err)
+		return nil, errors.Errorf("open sqlite read-only writer: %w", err)
 	}
 
 	readDB, err := sql.Open("ao-sqlite", dsn)
 	if err != nil {
 		_ = writeDB.Close()
-		return nil, fmt.Errorf("open sqlite read-only reader: %w", err)
+		return nil, errors.Errorf("open sqlite read-only reader: %w", err)
 	}
 	readDB.SetMaxOpenConns(maxReaders)
 	readDB.SetMaxIdleConns(maxReaders)
 	if err := readDB.PingContext(ctx); err != nil {
 		_ = readDB.Close()
 		_ = writeDB.Close()
-		return nil, fmt.Errorf("open sqlite read-only reader: %w", err)
+		return nil, errors.Errorf("open sqlite read-only reader: %w", err)
 	}
 
 	return sqlitestore.NewStore(writeDB, readDB), nil
@@ -323,14 +323,14 @@ func computeExpectedMigrationVersion() error {
 	goose.SetBaseFS(migrationsFS)
 	goose.SetLogger(goose.NopLogger())
 	if err := goose.SetDialect("sqlite3"); err != nil {
-		return fmt.Errorf("set goose dialect: %w", err)
+		return errors.Errorf("set goose dialect: %w", err)
 	}
 	migrations, err := goose.CollectMigrations("migrations", 0, goose.MaxVersion)
 	if err != nil {
-		return fmt.Errorf("collect migrations: %w", err)
+		return errors.Errorf("collect migrations: %w", err)
 	}
 	if len(migrations) == 0 {
-		return fmt.Errorf("no embedded migrations found")
+		return errors.Errorf("no embedded migrations found")
 	}
 	cachedMigrationVersion.version = migrations[len(migrations)-1].Version
 	return nil
@@ -351,14 +351,14 @@ func computeExpectedMigrationVersion() error {
 func OpenPreMigrated(dataDir string) (*Store, error) {
 	want, err := expectedMigrationVersion()
 	if err != nil {
-		return nil, fmt.Errorf("determine expected migration version: %w", err)
+		return nil, errors.Errorf("determine expected migration version: %w", err)
 	}
 
 	dsn := databaseURI(dataDir) + pragmas
 
 	writeDB, err := sql.Open("ao-sqlite", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("open sqlite writer: %w", err)
+		return nil, errors.Errorf("open sqlite writer: %w", err)
 	}
 	writeDB.SetMaxOpenConns(1)
 	writeDB.SetMaxIdleConns(1)
@@ -368,11 +368,11 @@ func OpenPreMigrated(dataDir string) (*Store, error) {
 		`SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied = 1`,
 	).Scan(&got); err != nil {
 		_ = writeDB.Close()
-		return nil, fmt.Errorf("read applied migration version: %w", err)
+		return nil, errors.Errorf("read applied migration version: %w", err)
 	}
 	if got != want {
 		_ = writeDB.Close()
-		return nil, fmt.Errorf(
+		return nil, errors.Errorf(
 			"database schema version mismatch: database has version %d but binary expects %d; "+
 				"the template is stale — rebuild it with a full sqlite.Open call",
 			got, want,
@@ -466,11 +466,11 @@ func migrate(db *sql.DB) (err error) {
 	goose.SetBaseFS(migrationsFS)
 	goose.SetLogger(goose.NopLogger())
 	if err := goose.SetDialect("sqlite3"); err != nil {
-		return fmt.Errorf("set goose dialect: %w", err)
+		return errors.Errorf("set goose dialect: %w", err)
 	}
 	migrations, err := goose.CollectMigrations("migrations", 0, goose.MaxVersion)
 	if err != nil {
-		return fmt.Errorf("collect migrations: %w", err)
+		return errors.Errorf("collect migrations: %w", err)
 	}
 	versions := make([]int64, len(migrations))
 	for i, migration := range migrations {
@@ -479,75 +479,75 @@ func migrate(db *sql.DB) (err error) {
 	ctx := context.Background()
 	triggers, err := prepareTimestampSchemaMigration(ctx, db, versions)
 	if err != nil {
-		return fmt.Errorf("prepare timestamp tracking for schema migrations: %w", err)
+		return errors.Errorf("prepare timestamp tracking for schema migrations: %w", err)
 	}
 	defer func() {
 		if restoreErr := restoreTimestampProgressTriggers(ctx, db, triggers); restoreErr != nil {
-			err = errors.Join(err, fmt.Errorf("restore timestamp repair triggers: %w", restoreErr))
+			err = errors.Join(err, errors.Errorf("restore timestamp repair triggers: %w", restoreErr))
 		}
 	}()
 	if err := repairRenumberedAgentInstallJobsMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered agent-install-jobs migration history: %w", err)
+		return errors.Errorf("repair renumbered agent-install-jobs migration history: %w", err)
 	}
 	if err := repairRenumberedProviderSwitchingMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered provider-switching migration history: %w", err)
+		return errors.Errorf("repair renumbered provider-switching migration history: %w", err)
 	}
 	if err := repairRenumberedChatMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered chat migration history: %w", err)
+		return errors.Errorf("repair renumbered chat migration history: %w", err)
 	}
 	if err := repairRenumberedCueMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered cue migration history: %w", err)
+		return errors.Errorf("repair renumbered cue migration history: %w", err)
 	}
 	if err := repairRenumberedTaskProvisioningMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered task-provisioning migration history: %w", err)
+		return errors.Errorf("repair renumbered task-provisioning migration history: %w", err)
 	}
 	if err := repairRenumberedUsageCostMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered usage-cost migration history: %w", err)
+		return errors.Errorf("repair renumbered usage-cost migration history: %w", err)
 	}
 	if err := repairRenumberedUsageLimitMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered usage-limit migration history: %w", err)
+		return errors.Errorf("repair renumbered usage-limit migration history: %w", err)
 	}
 	if err := repairRenumberedComputerUseMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered computer-use migration history: %w", err)
+		return errors.Errorf("repair renumbered computer-use migration history: %w", err)
 	}
 	if err := prepareCancelledConversationTurnsMigration(db); err != nil {
-		return fmt.Errorf("prepare cancelled conversation-turn migration: %w", err)
+		return errors.Errorf("prepare cancelled conversation-turn migration: %w", err)
 	}
 	if err := repairRenumberedCodexProfileMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered Codex profile migration history: %w", err)
+		return errors.Errorf("repair renumbered Codex profile migration history: %w", err)
 	}
 	if err := repairRenumberedAgentInventoryMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered agent-inventory migration history: %w", err)
+		return errors.Errorf("repair renumbered agent-inventory migration history: %w", err)
 	}
 	if err := prepareUsageCostMigration(db); err != nil {
-		return fmt.Errorf("prepare usage cost migration: %w", err)
+		return errors.Errorf("prepare usage cost migration: %w", err)
 	}
 	if err := prepareAutoInjectReviewMigration(db); err != nil {
-		return fmt.Errorf("prepare auto-inject-review migration: %w", err)
+		return errors.Errorf("prepare auto-inject-review migration: %w", err)
 	}
 	if err := preparePRCommentReviewIDMigration(db); err != nil {
-		return fmt.Errorf("prepare PR comment review-id migration: %w", err)
+		return errors.Errorf("prepare PR comment review-id migration: %w", err)
 	}
 	if err := repairRenumberedPRReviewPartialMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair renumbered PR review-partial migration history: %w", err)
+		return errors.Errorf("repair renumbered PR review-partial migration history: %w", err)
 	}
 	if err := repairBurnedAutomationsMigrationHistory(db); err != nil {
-		return fmt.Errorf("repair burned automations migration history: %w", err)
+		return errors.Errorf("repair burned automations migration history: %w", err)
 	}
 	if err := prepareBurnedSchemaRepairs(db); err != nil {
-		return fmt.Errorf("prepare burned schema repairs: %w", err)
+		return errors.Errorf("prepare burned schema repairs: %w", err)
 	}
 	if err := prepareReviewPerHarnessMigration(db); err != nil {
-		return fmt.Errorf("prepare review per-harness migration: %w", err)
+		return errors.Errorf("prepare review per-harness migration: %w", err)
 	}
 	if err := prepareBrowserVerifierMigration(db); err != nil {
-		return fmt.Errorf("prepare browser verifier migration: %w", err)
+		return errors.Errorf("prepare browser verifier migration: %w", err)
 	}
 	if err := prepareQueuedTurnPromotionMigration(db); err != nil {
-		return fmt.Errorf("prepare queued-turn promotion migration: %w", err)
+		return errors.Errorf("prepare queued-turn promotion migration: %w", err)
 	}
 	if err := prepareSessionReviewerAgentConfigMigration(db); err != nil {
-		return fmt.Errorf("prepare session reviewer agent-config migration: %w", err)
+		return errors.Errorf("prepare session reviewer agent-config migration: %w", err)
 	}
 	if err := prepareRemoveProjectAgentAccounts(db); err != nil {
 		return fmt.Errorf("prepare project agentAccounts removal: %w", err)
@@ -2292,20 +2292,20 @@ func reconcileSchema(db *sql.DB) error {
 		if err := db.QueryRow(
 			`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, rc.table, rc.column,
 		).Scan(&count); err != nil {
-			return fmt.Errorf("schema verification: inspect %s.%s: %w", rc.table, rc.column, err)
+			return errors.Errorf("schema verification: inspect %s.%s: %w", rc.table, rc.column, err)
 		}
 		if count > 0 {
 			continue
 		}
 		if _, err := db.Exec(rc.addDDL); err != nil {
-			return fmt.Errorf(
+			return errors.Errorf(
 				"schema repair: %s.%s is missing (a burned goose version skipped the migration that adds it, see #3475) and could not be added: %w",
 				rc.table, rc.column, err,
 			)
 		}
 		for _, stmt := range rc.postAdd {
 			if _, err := db.Exec(stmt); err != nil {
-				return fmt.Errorf("schema repair: replay skipped migration effects for %s.%s: %w", rc.table, rc.column, err)
+				return errors.Errorf("schema repair: replay skipped migration effects for %s.%s: %w", rc.table, rc.column, err)
 			}
 		}
 	}
@@ -2318,7 +2318,7 @@ func reconcileSchema(db *sql.DB) error {
 	if err := db.QueryRow(`SELECT
 		(SELECT COUNT(*) FROM pragma_table_info('sessions') WHERE name = 'revision'),
 		(SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'sessions' AND name = 'sessions_revision_update')`).Scan(&revisionColumn, &revisionTrigger); err != nil {
-		return fmt.Errorf("schema verification: inspect session revision fence: %w", err)
+		return errors.Errorf("schema verification: inspect session revision fence: %w", err)
 	}
 	if revisionColumn > 0 && revisionTrigger != 1 {
 		return errors.New("schema verification: sessions_revision_update trigger is missing; restore the session revision trigger before starting Orchestrator")
@@ -2358,7 +2358,7 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 	if err := db.QueryRow(
 		`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sessions'`,
 	).Scan(&schema); err != nil {
-		return fmt.Errorf("schema verification: inspect sessions harness constraint: %w", err)
+		return errors.Errorf("schema verification: inspect sessions harness constraint: %w", err)
 	}
 	needsNativeAssistant := !strings.Contains(schema, "'hermes'")
 	needsMuse := !strings.Contains(schema, "'muse'")
@@ -2377,14 +2377,14 @@ func reconcileHarnessConstraint(db *sql.DB) error {
 		return nil
 	}
 	if _, err := db.Exec(`PRAGMA writable_schema = ON`); err != nil {
-		return fmt.Errorf("schema repair: enable writable_schema for sessions harness constraint: %w", err)
+		return errors.Errorf("schema repair: enable writable_schema for sessions harness constraint: %w", err)
 	}
 	if !needsNativeAssistant {
 		// Older constraints need exact historical repairs. Temporarily remove
 		// Hermes wherever it appears before the final fake entry, apply those
 		// repairs, then append Hermes below without removing later harnesses.
 		if _, err := db.Exec(`UPDATE sqlite_master SET sql = replace(sql, '''hermes'', ', '') WHERE type = 'table' AND name = 'sessions'`); err != nil {
-			return fmt.Errorf("schema repair: normalize Hermes constraint: %w", err)
+			return errors.Errorf("schema repair: normalize Hermes constraint: %w", err)
 		}
 		schema = strings.ReplaceAll(schema, "'hermes', ", "")
 		needsNativeAssistant = true
@@ -2526,55 +2526,55 @@ WHERE type = 'table' AND name = 'sessions'`,
 			r.old,
 			r.new,
 		); err != nil {
-			return fmt.Errorf("schema repair: widen sessions harness constraint: %w", err)
+			return errors.Errorf("schema repair: widen sessions harness constraint: %w", err)
 		}
 	}
 	if _, err := db.Exec(`PRAGMA writable_schema = RESET`); err != nil {
-		return fmt.Errorf("schema repair: reparse sessions harness constraint: %w", err)
+		return errors.Errorf("schema repair: reparse sessions harness constraint: %w", err)
 	}
 	if err := db.QueryRow(
 		`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'sessions'`,
 	).Scan(&schema); err != nil {
-		return fmt.Errorf("schema verification: inspect repaired sessions harness constraint: %w", err)
+		return errors.Errorf("schema verification: inspect repaired sessions harness constraint: %w", err)
 	}
 	if !strings.Contains(schema, "'muse'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Muse and did not match known pre-Muse schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Muse and did not match known pre-Muse schema")
 	}
 	if !strings.Contains(schema, "'kimchi'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Kimchi and did not match known pre-Kimchi schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Kimchi and did not match known pre-Kimchi schema")
 	}
 	if !strings.Contains(schema, "'prime-agent'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Prime Agent and did not match known pre-Prime-Agent schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Prime Agent and did not match known pre-Prime-Agent schema")
 	}
 	if !strings.Contains(schema, "'omp'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing OMP and did not match known pre-OMP schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing OMP and did not match known pre-OMP schema")
 	}
 	if !strings.Contains(schema, "'gemini'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Gemini and did not match known pre-Gemini schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Gemini and did not match known pre-Gemini schema")
 	}
 	if !strings.Contains(schema, "'unreal-agent'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Unreal Agent and did not match known pre-Unreal-Agent schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Unreal Agent and did not match known pre-Unreal-Agent schema")
 	}
 	if !strings.Contains(schema, "'mimo-code'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing MiMo Code and did not match known pre-MiMo-Code schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing MiMo Code and did not match known pre-MiMo-Code schema")
 	}
 	if !strings.Contains(schema, "'deepseek-harness'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing DeepSeek Harness and did not match known pre-DeepSeek schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing DeepSeek Harness and did not match known pre-DeepSeek schema")
 	}
 	if !strings.Contains(schema, "'codewhale'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Codewhale")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Codewhale")
 	}
 	if !strings.Contains(schema, "'openhands'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing OpenHands and did not match known pre-OpenHands schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing OpenHands and did not match known pre-OpenHands schema")
 	}
 	if !strings.Contains(schema, "'command-code'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing Command Code and did not match known pre-Command-Code schema")
+		return errors.Errorf("schema repair: sessions harness constraint is missing Command Code and did not match known pre-Command-Code schema")
 	}
 	if !strings.Contains(schema, "'memcode'") {
 		return fmt.Errorf("schema repair: sessions harness constraint is missing Memcode and did not match known pre-Memcode schema")
 	}
 	if !strings.Contains(schema, "'hermes'") {
-		return fmt.Errorf("schema repair: sessions harness constraint is missing hermes")
+		return errors.Errorf("schema repair: sessions harness constraint is missing hermes")
 	}
 	return nil
 }

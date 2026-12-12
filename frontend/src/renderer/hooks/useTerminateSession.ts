@@ -10,6 +10,7 @@ import {
 	trackOptimisticSessionKill,
 } from "./optimistic-session-kills";
 import { apiClient } from "../lib/api-client";
+import { evictArtifactFramesForSession } from "../lib/artifact-frame-cache";
 import { captureRendererEvent } from "../lib/telemetry";
 import { createRendererCloudCpClient } from "./useCloudCp";
 import { useTranslation } from "react-i18next";
@@ -173,6 +174,7 @@ export function useTerminateSession(options: TerminateSessionOptions = {}) {
 		},
 		onSuccess: async (artifactsDeleted, session) => {
 			useUiStore.getState().resetFilesSelection(sessionUiKey(session.id, session.hostId));
+			evictArtifactFramesForSession(session.id, session.hostId);
 			void captureRendererEvent("ao.sessions.killed", { project_id: session.workspaceId });
 			// The archive stands either way. A failed delete, or a host whose daemon
 			// predates the option, leaves the files on disk, so say so.
