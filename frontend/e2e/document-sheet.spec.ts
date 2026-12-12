@@ -624,7 +624,7 @@ test("documents preserve Plan and provider drafts while new attention stays reac
 	});
 	expect(hit).toBe(true);
 	await page.getByRole("button", { name: "Search", exact: true }).click();
-	const modal = page.getByRole("dialog").last();
+	const modal = page.getByRole("dialog", { name: "Command palette", exact: true });
 	await expect(modal).toBeVisible();
 	expect(
 		await modal.evaluate((el) => {

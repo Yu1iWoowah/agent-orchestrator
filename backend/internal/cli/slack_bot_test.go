@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -38,7 +39,7 @@ func TestSlackBotJoinListLeave(t *testing.T) {
 	}
 	dir := filepath.Join(cfg.dataDir, "slack-bot", "joins")
 	for path, mode := range map[string]os.FileMode{dir: 0o700, filepath.Join(dir, "agent-orchestrator.json"): 0o600} {
-		if info, err := os.Stat(path); err != nil || info.Mode().Perm() != mode {
+		if info, err := os.Stat(path); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != mode) {
 			t.Fatalf("%s: %v, %v; want %o", path, info.Mode(), err, mode)
 		}
 	}
