@@ -243,6 +243,7 @@ type AppSetting struct {
 	CommitAttribution    bool
 	SkillSharing         bool
 	BotsExperience       bool
+	Canvas               int64
 }
 
 type AttentionAnswer struct {
@@ -335,6 +336,7 @@ type Automation struct {
 	HookSignatureHeader string
 	HookFilters         string
 	HookDedupeKey       string
+	ContinueSession     bool
 }
 
 type AutomationRun struct {
@@ -353,6 +355,7 @@ type AutomationRun struct {
 	UpdatedAt      time.Time
 	Prompt         sql.NullString
 	DedupeKey      sql.NullString
+	Manual         bool
 }
 
 type AwakeState struct {
@@ -724,6 +727,9 @@ type ConversationTurn struct {
 	BatchDeliverySteerID      string
 	ArtifactsJson             string
 	FailureCode               string
+	ReleasedAfterSequence     sql.NullInt64
+	ReleasedRank              sql.NullInt64
+	ProviderSwitchJson        string
 }
 
 type Cue struct {
@@ -1285,6 +1291,7 @@ type Report struct {
 	LastError              string
 	DeliveryBatchID        string
 	UnacknowledgedAttempts int64
+	TargetSessionID        string
 }
 
 type ReportOutput struct {
@@ -1774,6 +1781,11 @@ type TelemetryLifetimeWorkSession struct {
 	Count     int64
 }
 
+type TelemetrySessionStateRollup struct {
+	Singleton int64
+	State     string
+}
+
 type TimestampRepairControl struct {
 	ID     int64
 	Paused int64
@@ -1797,6 +1809,13 @@ type UsageBinding struct {
 	LastErrorCode  string
 	UpdatedAt      time.Time
 	ProviderHint   string
+}
+
+type UsageBrowserToolCount struct {
+	SessionID string
+	Family    string
+	Count     int64
+	FirstAt   time.Time
 }
 
 type UsageCodexPendingChild struct {
