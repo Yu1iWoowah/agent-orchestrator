@@ -38,9 +38,10 @@ func (c *Controller) observationOwner(account string) domain.AgentSettingsOwner 
 // dispatch as well as before publication. The account was captured before the
 // replacement provider started, never derived from a later binding.
 func (s *Service) newObservedBranchController(id domain.SessionID, source *Controller, conversation domain.ConversationRecord, generation string, provider ports.ChatConversation, account string) *Controller {
-	c := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.onCodexCapacityChanged, s.reader)
+	c := newController(id, source.owner(), conversation, generation, source.harness, source.workspacePath, provider, s.store, s.activity, s.log, s.newID, s.now, s.onAccountChanged, s.recheckAccount, s.prChanged, s.prCreated, s.onCodexCapacityChanged, s.runQueuedSwitch, s.reader)
 	c.artifactDir, c.dataDir = source.artifactDir, source.dataDir
 	c.workspaceDir = source.workspaceDir
+	c.turnsDispatched = source.turnsDispatched
 	c.settingsObservationOwner = c.observationOwner(account)
 	s.configureAgentSettingsController(c)
 	return c

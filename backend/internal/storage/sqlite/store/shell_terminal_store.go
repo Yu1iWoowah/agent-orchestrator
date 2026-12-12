@@ -3,10 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	shelltermsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/shellterm"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
@@ -46,7 +46,7 @@ func (s *Store) SelectShellTerminalByHandleID(ctx context.Context, handleID stri
 		return shelltermsvc.ShellTerminalRecord{}, false, nil
 	}
 	if err != nil {
-		return shelltermsvc.ShellTerminalRecord{}, false, fmt.Errorf("select shell terminal %s: %w", handleID, err)
+		return shelltermsvc.ShellTerminalRecord{}, false, errors.Errorf("select shell terminal %s: %w", handleID, err)
 	}
 	return shellTerminalFromGen(row), true, nil
 }
@@ -56,7 +56,7 @@ func (s *Store) SelectShellTerminalByHandleID(ctx context.Context, handleID stri
 func (s *Store) SelectShellTerminalsByAppRunID(ctx context.Context, appRunID string) ([]shelltermsvc.ShellTerminalRecord, error) {
 	rows, err := s.qr.SelectShellTerminalsByAppRunID(ctx, appRunID)
 	if err != nil {
-		return nil, fmt.Errorf("select shell terminals for app run %s: %w", appRunID, err)
+		return nil, errors.Errorf("select shell terminals for app run %s: %w", appRunID, err)
 	}
 	return shellTerminalsFromGen(rows), nil
 }
@@ -67,7 +67,7 @@ func (s *Store) SelectShellTerminalsByAppRunID(ctx context.Context, appRunID str
 func (s *Store) SelectShellTerminalsBySessionID(ctx context.Context, sessionID domain.SessionID) ([]shelltermsvc.ShellTerminalRecord, error) {
 	rows, err := s.qr.SelectShellTerminalsBySessionID(ctx, optionalSessionID(sessionID))
 	if err != nil {
-		return nil, fmt.Errorf("select shell terminals for session %s: %w", sessionID, err)
+		return nil, errors.Errorf("select shell terminals for session %s: %w", sessionID, err)
 	}
 	return shellTerminalsFromGen(rows), nil
 }
@@ -78,7 +78,7 @@ func (s *Store) SelectShellTerminalsBySessionID(ctx context.Context, sessionID d
 func (s *Store) SelectShellTerminalsFromPreviousAppRuns(ctx context.Context, appRunID string) ([]shelltermsvc.ShellTerminalRecord, error) {
 	rows, err := s.qr.SelectShellTerminalsFromPreviousAppRuns(ctx, appRunID)
 	if err != nil {
-		return nil, fmt.Errorf("select orphaned shell terminals: %w", err)
+		return nil, errors.Errorf("select orphaned shell terminals: %w", err)
 	}
 	return shellTerminalsFromGen(rows), nil
 }
@@ -93,7 +93,7 @@ func (s *Store) UpdateShellTerminalTitle(ctx context.Context, handleID, title st
 		return shelltermsvc.ShellTerminalRecord{}, false, nil
 	}
 	if err != nil {
-		return shelltermsvc.ShellTerminalRecord{}, false, fmt.Errorf("rename shell terminal %s: %w", handleID, err)
+		return shelltermsvc.ShellTerminalRecord{}, false, errors.Errorf("rename shell terminal %s: %w", handleID, err)
 	}
 	return shellTerminalFromGen(row), true, nil
 }
@@ -105,7 +105,7 @@ func (s *Store) DeleteShellTerminalByHandleID(ctx context.Context, handleID stri
 	defer s.writeMu.Unlock()
 	affected, err := s.qw.DeleteShellTerminalByHandleID(ctx, handleID)
 	if err != nil {
-		return false, fmt.Errorf("delete shell terminal %s: %w", handleID, err)
+		return false, errors.Errorf("delete shell terminal %s: %w", handleID, err)
 	}
 	return affected > 0, nil
 }
@@ -117,7 +117,7 @@ func (s *Store) DeleteShellTerminalsFromPreviousAppRuns(ctx context.Context, app
 	defer s.writeMu.Unlock()
 	affected, err := s.qw.DeleteShellTerminalsFromPreviousAppRuns(ctx, appRunID)
 	if err != nil {
-		return 0, fmt.Errorf("delete orphaned shell terminals: %w", err)
+		return 0, errors.Errorf("delete orphaned shell terminals: %w", err)
 	}
 	return affected, nil
 }
@@ -184,7 +184,7 @@ func shellTerminalsFromGen(rows []gen.ShellTerminal) []shelltermsvc.ShellTermina
 func (s *Store) SelectRestorableShellTerminals(ctx context.Context, appRunID string) ([]shelltermsvc.ShellTerminalRecord, error) {
 	rows, err := s.qr.SelectRestorableShellTerminals(ctx, appRunID)
 	if err != nil {
-		return nil, fmt.Errorf("select restorable shell terminals: %w", err)
+		return nil, errors.Errorf("select restorable shell terminals: %w", err)
 	}
 	return shellTerminalsFromGen(rows), nil
 }

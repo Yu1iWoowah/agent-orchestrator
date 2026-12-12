@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -14,6 +13,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/terminalui"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
@@ -60,7 +61,6 @@ type ProjectRootLocator interface {
 // of its own yet. The daemon wiring adapts the session service to it.
 type SessionWorkspaceLocator interface {
 	SessionWorkspace(ctx context.Context, id domain.SessionID) (workspacePath string, projectID domain.ProjectID, err error)
-	CueCommandSessionTarget(ctx context.Context, id domain.SessionID) (CueCommandSessionTarget, error)
 }
 
 // Service opens, lists, and closes standalone shell terminals.
@@ -160,7 +160,7 @@ func (s *Service) IsShellTerminalChildAlive(ctx context.Context, handleID string
 func (s *Service) CommandTerminalHandles(ctx context.Context, owner string) ([]string, error) {
 	records, err := s.store.SelectShellTerminalsByAppRunID(ctx, s.appRunID)
 	if err != nil {
-		return nil, fmt.Errorf("list command terminals: %w", err)
+		return nil, errors.Errorf("list command terminals: %w", err)
 	}
 	var handles []string
 	for _, rec := range records {
@@ -224,7 +224,7 @@ func (g *sessionGate) acquire(ctx context.Context, id domain.SessionID) (release
 	case g.ch <- struct{}{}:
 		return releaseFn, nil
 	case <-ctx.Done():
-		return nil, fmt.Errorf("shell terminal gate for session %s: %w", id, ctx.Err())
+		return nil, errors.Errorf("shell terminal gate for session %s: %w", id, ctx.Err())
 	case <-timer.C:
 		return nil, apierr.Conflict("SHELL_TERMINAL_SESSION_BUSY",
 			"This session's shell terminals are being torn down; try again in a moment", nil)
@@ -309,13 +309,13 @@ func (s *Service) ValidPreviewCapability(ctx context.Context, sessionID domain.S
 	}
 	recs, err := s.store.SelectShellTerminalsBySessionID(ctx, sessionID)
 	if err != nil {
-		return false, fmt.Errorf("validate shell preview capability: %w", err)
+		return false, errors.Errorf("validate shell preview capability: %w", err)
 	}
 	for _, rec := range recs {
 		if s.previewCapabilities.Valid(sessionID, token, rec.PreviewCapabilityVerifier) {
 			alive, err := s.runtime.IsChildAlive(ctx, ports.RuntimeHandle{ID: rec.HandleID})
 			if err != nil {
-				return false, fmt.Errorf("probe shell preview owner %s: %w", rec.HandleID, err)
+				return false, errors.Errorf("probe shell preview owner %s: %w", rec.HandleID, err)
 			}
 			return alive, nil
 		}
@@ -377,7 +377,7 @@ func (s *Service) OpenShellTerminal(ctx context.Context, in OpenShellTerminalInp
 		// race it. An unknown session errors the same way it would have further
 		// down, just before touching any gate state.
 		if _, _, err := s.sessions.SessionWorkspace(ctx, in.SessionID); err != nil {
-			return ShellTerminal{}, fmt.Errorf("open shell terminal: resolve session %s: %w", in.SessionID, err)
+			return ShellTerminal{}, errors.Errorf("open shell terminal: resolve session %s: %w", in.SessionID, err)
 		}
 		release, err := s.acquireSessionGate(ctx, in.SessionID)
 		if err != nil {
@@ -393,13 +393,13 @@ func (s *Service) OpenShellTerminal(ctx context.Context, in OpenShellTerminalInp
 	if projectID != "" {
 		projectEnv, err = s.projects.ProjectEnv(ctx, projectID)
 		if err != nil {
-			return ShellTerminal{}, fmt.Errorf("open shell terminal: resolve project environment: %w", err)
+			return ShellTerminal{}, errors.Errorf("open shell terminal: resolve project environment: %w", err)
 		}
 	}
 	if title == "" {
 		openTerminals, err := s.store.SelectRestorableShellTerminals(ctx, s.appRunID)
 		if err != nil {
-			return ShellTerminal{}, fmt.Errorf("open shell terminal: list existing terminals: %w", err)
+			return ShellTerminal{}, errors.Errorf("open shell terminal: list existing terminals: %w", err)
 		}
 		title = nextShellTerminalTitle(openTerminals)
 	}
@@ -478,11 +478,11 @@ func (s *Service) OpenCommandTerminal(ctx context.Context, in OpenCommandTermina
 	if workingDir == "" {
 		authWorkspaceRoot := filepath.Join(s.dataDir, authWorkspaceDirectoryName)
 		if err := os.MkdirAll(authWorkspaceRoot, 0o700); err != nil {
-			return ShellTerminal{}, fmt.Errorf("open command terminal: create auth workspace: %w", err)
+			return ShellTerminal{}, errors.Errorf("open command terminal: create auth workspace: %w", err)
 		}
 		workingDir = filepath.Join(authWorkspaceRoot, handleID)
 		if err := os.Mkdir(workingDir, 0o700); err != nil {
-			return ShellTerminal{}, fmt.Errorf("open command terminal: create private auth workspace: %w", err)
+			return ShellTerminal{}, errors.Errorf("open command terminal: create private auth workspace: %w", err)
 		}
 		cleanupWorkingDirOnError = true
 	}
@@ -505,122 +505,6 @@ func (s *Service) OpenCommandTerminal(ctx context.Context, in OpenCommandTermina
 		go s.sendInitialInputWhenReady(context.WithoutCancel(ctx), ports.RuntimeHandle{ID: terminal.HandleID}, in.InitialInput, in.InitialInputReadyStates, in.SendInitialInputOnReadyTimeout)
 	}
 	return terminal, nil
-}
-
-// RunCueCommand opens a new normal shell terminal for each trusted command.
-// It never creates or messages an agent session.
-func (s *Service) RunCueCommand(ctx context.Context, in RunCueCommandInput) (ShellTerminal, error) {
-	if err := ctx.Err(); err != nil {
-		return ShellTerminal{}, err
-	}
-	if in.ProjectID == "" {
-		return ShellTerminal{}, apierr.Invalid("CUE_COMMAND_PROJECT_REQUIRED", "A project is required to run a command Cue", nil)
-	}
-	if strings.TrimSpace(in.Command) == "" {
-		return ShellTerminal{}, apierr.Invalid("CUE_COMMAND_REQUIRED", "A command is required to run a command Cue", nil)
-	}
-	workingDir, projectID, err := s.resolveCueCommandWorkingDir(ctx, in.ProjectID, in.SessionID)
-	if err != nil {
-		return ShellTerminal{}, err
-	}
-	if in.SessionID != "" {
-		release, acquireErr := s.acquireSessionGate(ctx, in.SessionID)
-		if acquireErr != nil {
-			return ShellTerminal{}, acquireErr
-		}
-		defer release()
-		// Recheck inside the teardown gate before opening a shell.
-		workingDir, projectID, err = s.resolveCueCommandWorkingDir(ctx, in.ProjectID, in.SessionID)
-		if err != nil {
-			return ShellTerminal{}, err
-		}
-	}
-	records, err := s.store.SelectRestorableShellTerminals(ctx, s.appRunID)
-	if err != nil {
-		return ShellTerminal{}, fmt.Errorf("run cue command: list terminals: %w", err)
-	}
-	argv, usedFallback := resolveUserLoginShell(in.Shell)
-	if usedFallback {
-		return ShellTerminal{}, apierr.Invalid("SHELL_TERMINAL_SHELL_UNAVAILABLE",
-			fmt.Sprintf("The selected shell is unavailable: %s. Choose another shell in Settings.", in.Shell), nil)
-	}
-	if len(argv) == 0 {
-		return ShellTerminal{}, apierr.Internal("SHELL_TERMINAL_NO_SHELL", "Could not determine a shell to launch. Set SHELL (macOS/Linux) or ComSpec (Windows).")
-	}
-	projectEnv, err := s.projects.ProjectEnv(ctx, projectID)
-	if err != nil {
-		return ShellTerminal{}, fmt.Errorf("run cue command: resolve project environment: %w", err)
-	}
-	env := s.pinnedEnv(projectEnv)
-	readiness, err := prepareCueShellReadiness(s.dataDir, argv, env)
-	if err != nil {
-		return ShellTerminal{}, err
-	}
-	defer readiness.cleanup()
-	readiness.env["AO_CUE_COMMAND"] = ""
-	env = agentlaunch.MergeEnv(env, readiness.env)
-	terminal, err := s.openTerminal(ctx, openTerminalConfig{argv: readiness.argv, env: env, projectEnv: projectEnv, projectID: projectID,
-		sessionID: in.SessionID, workingDir: workingDir, title: nextShellTerminalTitle(records)})
-	if err != nil {
-		return ShellTerminal{}, err
-	}
-	if err := ctx.Err(); err != nil {
-		return ShellTerminal{}, err
-	}
-	if err := s.waitForCueShellReady(ctx, ports.RuntimeHandle{ID: terminal.HandleID}, readiness.file); err != nil {
-		return ShellTerminal{}, err
-	}
-	delivery, err := prepareCueCommand(s.dataDir, argv, in.Command)
-	if err != nil {
-		return ShellTerminal{}, err
-	}
-	defer delivery.cleanup()
-	if err := s.runtime.SendMessage(ctx, ports.RuntimeHandle{ID: terminal.HandleID}, delivery.input); err != nil {
-		return ShellTerminal{}, fmt.Errorf("run cue command: send to terminal %s: %w", terminal.HandleID, err)
-	}
-	if err := waitForCueCommandConsumed(ctx, delivery.file); err != nil {
-		return ShellTerminal{}, err
-	}
-	return terminal, nil
-}
-
-func (s *Service) resolveCueCommandWorkingDir(ctx context.Context, projectID domain.ProjectID, sessionID domain.SessionID) (string, domain.ProjectID, error) {
-	if sessionID == "" {
-		root, err := s.resolveProjectRootOrDataDir(ctx, projectID)
-		if err != nil {
-			return "", "", err
-		}
-		if !filepath.IsAbs(root) {
-			return "", "", apierr.Conflict("CUE_TARGET_CONFLICT", "The project root is unavailable", nil)
-		}
-		info, statErr := os.Stat(root)
-		if statErr != nil || !info.IsDir() {
-			return "", "", apierr.Conflict("CUE_TARGET_CONFLICT", "The project root is unavailable", nil)
-		}
-		return filepath.Clean(root), projectID, nil
-	}
-	if s.sessions == nil {
-		return "", "", apierr.Internal("SHELL_TERMINAL_NO_SESSION_LOOKUP", "Session lookup is unavailable")
-	}
-	target, err := s.sessions.CueCommandSessionTarget(ctx, sessionID)
-	if err != nil {
-		return "", "", fmt.Errorf("run cue command: resolve session %s: %w", sessionID, err)
-	}
-	if target.ProjectID != projectID {
-		return "", "", apierr.Conflict("CUE_TARGET_CONFLICT", "The selected session belongs to another project", nil)
-	}
-	if target.IsTerminated || target.Activity == domain.ActivityExited || target.Activity == domain.ActivityBlocked {
-		return "", "", apierr.Conflict("CUE_TARGET_CONFLICT", "The selected session cannot run command Cues", nil)
-	}
-	workspace := strings.TrimSpace(target.WorkspacePath)
-	if workspace == "" || !filepath.IsAbs(workspace) {
-		return "", "", apierr.Conflict("CUE_TARGET_CONFLICT", "The selected session worktree is unavailable", nil)
-	}
-	info, statErr := os.Stat(workspace)
-	if statErr != nil || !info.IsDir() {
-		return "", "", apierr.Conflict("CUE_TARGET_CONFLICT", "The selected session worktree is unavailable", nil)
-	}
-	return filepath.Clean(workspace), target.ProjectID, nil
 }
 
 const (
@@ -763,7 +647,7 @@ func (s *Service) openTerminal(ctx context.Context, cfg openTerminalConfig) (She
 		var err error
 		handleID, err = s.newHandleID()
 		if err != nil {
-			return ShellTerminal{}, fmt.Errorf("open shell terminal: handle id: %w", err)
+			return ShellTerminal{}, errors.Errorf("open shell terminal: handle id: %w", err)
 		}
 	}
 
@@ -878,7 +762,7 @@ func (s *Service) openTerminal(ctx context.Context, cfg openTerminalConfig) (She
 		} else if cfg.cleanupWorkingDirOnError {
 			s.cleanupAuthWorkspace(cfg.workingDir, handle.ID)
 		}
-		return ShellTerminal{}, fmt.Errorf("open shell terminal %s: persist: %w", handle.ID, err)
+		return ShellTerminal{}, errors.Errorf("open shell terminal %s: persist: %w", handle.ID, err)
 	}
 	s.log.Info("shell terminal opened", "handleId", handle.ID, "workingDir", cfg.workingDir)
 	// Login terminals run an agent CLI on purpose; only user shells are tracked.
@@ -957,7 +841,7 @@ func (s *Service) RenameShellTerminal(ctx context.Context, handleID, title strin
 	}
 	rec, found, err := s.store.UpdateShellTerminalTitle(ctx, handleID, title)
 	if err != nil {
-		return ShellTerminal{}, fmt.Errorf("rename shell terminal %s: %w", handleID, err)
+		return ShellTerminal{}, errors.Errorf("rename shell terminal %s: %w", handleID, err)
 	}
 	if !found {
 		return ShellTerminal{}, apierr.NotFound("SHELL_TERMINAL_NOT_FOUND", "No such shell terminal: "+handleID)
@@ -986,7 +870,7 @@ func (s *Service) CloseShellTerminal(ctx context.Context, handleID string) error
 	}
 	rec, found, err := s.store.SelectShellTerminalByHandleID(ctx, handleID)
 	if err != nil {
-		return fmt.Errorf("close shell terminal %s: %w", handleID, err)
+		return errors.Errorf("close shell terminal %s: %w", handleID, err)
 	}
 	if !found {
 		s.hiddenAuthMu.Lock()
@@ -1048,7 +932,7 @@ func (s *Service) ListShellTerminalsForCurrentAppRun(ctx context.Context) ([]She
 	}
 	s.hiddenAuthMu.RUnlock()
 	if err != nil {
-		return nil, fmt.Errorf("list shell terminals: %w", err)
+		return nil, errors.Errorf("list shell terminals: %w", err)
 	}
 	out := make([]ShellTerminal, 0, len(recs))
 	for _, rec := range recs {
@@ -1087,7 +971,7 @@ func (s *Service) ListShellTerminalsForCurrentAppRun(ctx context.Context) ([]She
 func (s *Service) ListCommandTerminalsForCurrentAppRun(ctx context.Context) ([]ShellTerminal, error) {
 	recs, err := s.store.SelectShellTerminalsByAppRunID(ctx, s.appRunID)
 	if err != nil {
-		return nil, fmt.Errorf("list command terminals: %w", err)
+		return nil, errors.Errorf("list command terminals: %w", err)
 	}
 	out := make([]ShellTerminal, 0, len(recs))
 	for _, rec := range recs {
@@ -1108,7 +992,7 @@ func (s *Service) ReapShellTerminalsFromPreviousAppRuns(ctx context.Context) (in
 	defer s.commandMu.Unlock()
 	orphans, err := s.store.SelectShellTerminalsFromPreviousAppRuns(ctx, s.appRunID)
 	if err != nil {
-		return 0, fmt.Errorf("reap shell terminals: %w", err)
+		return 0, errors.Errorf("reap shell terminals: %w", err)
 	}
 	var cleared int64
 	for _, rec := range orphans {
@@ -1252,7 +1136,7 @@ func (s *Service) BeginSessionTeardown(ctx context.Context, sessionID domain.Ses
 	recs, err := s.store.SelectShellTerminalsBySessionID(ctx, sessionID)
 	if err != nil {
 		release()
-		return nil, fmt.Errorf("close shell terminals for session %s: %w", sessionID, err)
+		return nil, errors.Errorf("close shell terminals for session %s: %w", sessionID, err)
 	}
 
 	var stillAlive []error
@@ -1261,13 +1145,13 @@ func (s *Service) BeginSessionTeardown(ctx context.Context, sessionID domain.Ses
 		if alive {
 			s.log.Warn("close shell terminal for session: runtime still alive after destroy",
 				"sessionID", sessionID, "handleId", rec.HandleID, "error", destroyErr)
-			stillAlive = append(stillAlive, fmt.Errorf("%s: %w", rec.HandleID, destroyErr))
+			stillAlive = append(stillAlive, errors.Errorf("%s: %w", rec.HandleID, destroyErr))
 		}
 	}
 
 	if len(stillAlive) > 0 {
 		release()
-		return nil, fmt.Errorf("close shell terminals for session %s: %d still alive: %w",
+		return nil, errors.Errorf("close shell terminals for session %s: %d still alive: %w",
 			sessionID, len(stillAlive), errors.Join(stillAlive...))
 	}
 	return release, nil
@@ -1289,7 +1173,7 @@ func (s *Service) resolveShellTerminalWorkingDir(ctx context.Context, projectID 
 		}
 		workspacePath, sessionProjectID, err := s.sessions.SessionWorkspace(ctx, sessionID)
 		if err != nil {
-			return "", "", fmt.Errorf("open shell terminal: resolve session %s: %w", sessionID, err)
+			return "", "", errors.Errorf("open shell terminal: resolve session %s: %w", sessionID, err)
 		}
 		// The session is authoritative even when it is standalone. Keeping a
 		// caller-supplied UI sentinel here would violate shell_terminals'
@@ -1322,7 +1206,7 @@ func (s *Service) resolveProjectRootOrDataDir(ctx context.Context, projectID dom
 	}
 	root, err := s.projects.ProjectRoot(ctx, projectID)
 	if err != nil {
-		return "", fmt.Errorf("open shell terminal: resolve project %s: %w", projectID, err)
+		return "", errors.Errorf("open shell terminal: resolve project %s: %w", projectID, err)
 	}
 	if root == "" {
 		return "", apierr.NotFound("SHELL_TERMINAL_PROJECT_NOT_FOUND",

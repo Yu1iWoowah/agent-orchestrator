@@ -499,14 +499,6 @@ func TestActivateConversationBranchRouteReportsMissingBranch(t *testing.T) {
 	assertErrorCode(t, body, status, http.StatusNotFound, "CHAT_BRANCH_NOT_FOUND")
 }
 
-func TestActivateConversationBranchRouteRejectsPreviousAgentProvider(t *testing.T) {
-	svc := &fakeChatService{activateErr: chatsvc.ErrBranchProviderMismatch}
-	srv := newChatTestServer(t, svc)
-	body, status, _ := doRequest(t, srv, http.MethodPost,
-		"/api/v1/sessions/ao-1/conversation/branches/source-agent-branch/activate", "")
-	assertErrorCode(t, body, status, http.StatusConflict, "CHAT_BRANCH_PROVIDER_MISMATCH")
-}
-
 // Every refusal maps to a stable code and a status the client can branch on. A 500
 // anywhere in this table would mean AO reported its own bug for someone else's
 // ordinary situation.

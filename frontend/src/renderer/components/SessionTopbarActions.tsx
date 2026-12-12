@@ -2,7 +2,7 @@ import { ProjectAttention } from "./ProjectAttention";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { LayoutDashboard, Play, Plus } from "@/components/app-icons";
+import { LayoutDashboard, Plus } from "@/components/app-icons";
 import { useState, type ReactNode } from "react";
 import type { OpenTargetId } from "../../shared/editor-handoff";
 import { useProjectOrchestratorAction } from "../hooks/useProjectOrchestratorAction";
@@ -13,11 +13,9 @@ import {
 	isOrchestratorSession,
 	resolveNextNavigationAfterSessionKill,
 	canArchiveWorkerSession,
-	sessionCueTargetAvailable,
 	CLOUD_PROJECT_KIND,
 	isScratchpadWorkspace,
 	STANDALONE_WORKSPACE_ID,
-	toProjectKind,
 	type WorkspaceSession,
 	type WorkspaceSummary,
 } from "../types/workspace";
@@ -38,14 +36,13 @@ import { Button } from "./ui/button";
 import { TopbarActionError } from "./TopbarActionError";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
-import { CueRunMenu } from "./chat/CueRunMenu";
 import { captureTopbarAction } from "../lib/topbar-telemetry";
 import { SessionOwnerTag } from "./SessionOwnerTag";
 
-// The action cluster a session's tab strip hosts: cues and the orchestrator /
-// board / new-task launchers. The page frame itself is SessionTabsTopbar
-// (PageTopbar.tsx); this renders only the actions, so it has no frame of its
-// own. Orchestrators open the Kanban board and workers open their orchestrator.
+// The action cluster a session's tab strip hosts: the orchestrator / board /
+// new-task launchers. The page frame itself is SessionTabsTopbar (PageTopbar.tsx);
+// this renders only the actions, so it has no frame of its own. Orchestrators
+// open the Kanban board and workers open their orchestrator.
 type SessionTopbarRoute = { hostId?: string; projectId?: string; sessionId?: string };
 type SessionTopbarActionsProps = {
 	sessionAction?: ReactNode;
@@ -78,7 +75,6 @@ export function SessionTopbarActions({
 	// /sessions/$sessionId route still resolves its project.
 	const projectId = session?.workspaceId ?? params.projectId;
 	const project = workspaceScope?.project;
-	const supportsLocalCues = Boolean(!hostId && project && toProjectKind(project.kind));
 	const orchestrator = workspaceScope?.orchestrator;
 	// A scratchpad session, local or a Cloud standalone agent, has no orchestrator or board.
 	const supportsProjectActions = !isScratchpadWorkspace(project) && projectId !== STANDALONE_WORKSPACE_ID;
@@ -117,11 +113,11 @@ export function SessionTopbarActions({
 	};
 	const archiveTarget = !isOrchestrator && session && canArchiveWorkerSession(session) ? session : undefined;
 
-	// Reading order, left to right. Workers: Orchestrator (quiet, labeled), then
-	// the cue icon; no emphasized action, the session is the focus.
-	// Orchestrators: the cue icon, Board, then New task, the one emphasized
-	// action. Open-in and Archive live in the session context / three-dot menus;
-	// here only their shortcuts (⌘O and ⌘⇧A) stay.
+	// Reading order, left to right. Workers: Orchestrator (quiet, labeled); no
+	// emphasized action, the session is the focus. Orchestrators: Board, then
+	// New task, the one emphasized action. Open-in and Archive live in the
+	// session context / three-dot menus; here only their shortcuts (⌘O and ⌘⇧A)
+	// stay.
 	return (
 		<PageTopbarActions
 			data-compact-actions={compactActions ? "true" : "false"}
@@ -158,16 +154,6 @@ export function SessionTopbarActions({
 					{sessionAction}
 				</div>
 			) : null}
-			{/* The session's own controls take their space while it starts, so the
-			    cluster keeps its width and nothing slides when the session lands.
-			    No cues on a remote host. */}
-			{startingOrchestrator && !hostId ? (
-				<span className="inline-flex" style={noDragStyle}>
-					<Button type="button" size="icon-sm" variant="quiet" aria-label={t("cues.run")} data-priority="secondary" disabled tabIndex={-1}>
-						<Play className="size-icon-md" aria-hidden="true" />
-					</Button>
-				</span>
-			) : null}
 			{/* Cloud sessions have no local workspace to hand off to an editor: the
 			    local daemon has never heard of them, so querying it just surfaces
 			    its 404 as a confusing "Unknown session" error (see workspace.ts's
@@ -189,18 +175,6 @@ export function SessionTopbarActions({
 					url={session.cloud.coderWorkspaceUrl}
 					style={noDragStyle}
 				/>
-			) : null}
-			{/* Cues run from the topbar into the selected session. */}
-			{session && (supportsLocalCues || (!hostId && session.cloud)) ? (
-				<span className="inline-flex" style={noDragStyle}>
-					<CueRunMenu
-						projectId={session.workspaceId}
-						sessionId={session.id}
-						cloudOrgId={session.cloud?.orgId}
-						disabled={!sessionCueTargetAvailable(session)}
-						onRun={() => captureTopbarAction("run_cue", view)}
-					/>
-				</span>
 			) : null}
 			{archiveTarget ? (
 				<SessionArchiveShortcut

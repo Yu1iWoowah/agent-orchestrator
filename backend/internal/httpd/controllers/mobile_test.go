@@ -32,6 +32,11 @@ func (f *fakeBridge) Enable() (MobileStatusResponse, error) {
 func (f *fakeBridge) EnableLANOnly() (MobileStatusResponse, error)    { return f.Enable() }
 func (f *fakeBridge) EnableTunnelOnly() (MobileStatusResponse, error) { return f.Enable() }
 func (f *fakeBridge) Disable() error                                  { f.enabled = false; return nil }
+func (f *fakeBridge) SetUseTailscale(on bool) (MobileStatusResponse, error) {
+	r := f.Status()
+	r.UseTailscale = on
+	return r, nil
+}
 func (f *fakeBridge) Regenerate() (MobileStatusResponse, error) {
 	r := f.Status()
 	r.Password = "wxyz5678"
@@ -355,7 +360,7 @@ func TestSecurePairingReasons(t *testing.T) {
 		target func() int
 		want   string
 	}{
-		{"no cli", mobilebridge.TailscaleInfo{}, func() int { return 0 }, "no_cli"},
+		{"no cli", mobilebridge.TailscaleInfo{}, func() int { return 0 }, "not_installed"},
 		{"no certs", mobilebridge.TailscaleInfo{Name: "h.tail1.ts.net"}, func() int { return 0 }, "no_certs"},
 		{"port mismatch", tsUp, func() int { return 9999 }, "port_mismatch"},
 	}

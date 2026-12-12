@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -12,6 +11,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -271,7 +272,7 @@ func (s *Service) RecoverSideChatLaunch(ctx context.Context, runID string, recor
 	for _, side := range created {
 		if side.State == "failed" && side.ErrorMessage == ErrSidePolicyRecreate.Error() && s.stopProviderHost != nil {
 			if err := s.stopProviderHost(ctx, domain.SessionID(side.ProviderHostID)); err != nil {
-				return fmt.Errorf("stop side provider with an unverifiable boundary: %w", err)
+				return errors.Errorf("stop side provider with an unverifiable boundary: %w", err)
 			}
 		}
 		if side.State == "ready" || side.State == "recovering" {
@@ -301,7 +302,7 @@ func (m *sideManager) claim(ctx context.Context, runID string) error {
 	if !m.started {
 		if err := m.recoverForkRecordsLocked(ctx, runID); err != nil {
 			m.mu.Unlock()
-			return fmt.Errorf("recover side fork cleanup: %w", err)
+			return errors.Errorf("recover side fork cleanup: %w", err)
 		}
 	}
 	m.runID = runID
@@ -682,7 +683,7 @@ func sideQuestionWithReferences(turn domain.SideTurn) string {
 
 func (s *Service) validateSideReferences(ctx context.Context, session domain.SessionID, side domain.SideConversation, excerpts []ports.ChatExcerptReference) ([]domain.SideReference, error) {
 	if len(excerpts) > maxExcerptReferences {
-		return nil, fmt.Errorf("%w: at most %d excerpts may be attached", ErrExcerptInvalid, maxExcerptReferences)
+		return nil, errors.Errorf("%w: at most %d excerpts may be attached", ErrExcerptInvalid, maxExcerptReferences)
 	}
 	if len(excerpts) == 0 {
 		return nil, nil
@@ -798,7 +799,7 @@ func (m *sideManager) open(side domain.SideConversation, cfg StartConfig, driver
 	}()
 	failOpen := func(err error) {
 		if providerID != "" && !errors.Is(err, ErrSidePolicyRecreate) {
-			err = fmt.Errorf("%w: %w", ErrSidePolicyRecreate, err)
+			err = errors.Errorf("%w: %w", ErrSidePolicyRecreate, err)
 		}
 		m.failOpen(side, err)
 	}
@@ -901,7 +902,7 @@ func (m *sideManager) failOpen(side domain.SideConversation, err error) {
 func (m *sideManager) recordOpenFailure(side domain.SideConversation, err error) {
 	m.service.log.Warn("side chat opening failed", "side", side.ID, "error", err)
 	if side.ProviderForkID == "" && errors.Is(err, ports.ErrChatRecoveryInconclusive) && !errors.Is(err, ErrSidePolicyRecreate) {
-		err = fmt.Errorf("%w: %w", ErrSidePolicyRecreate, err)
+		err = errors.Errorf("%w: %w", ErrSidePolicyRecreate, err)
 	}
 	_ = m.store.SetSideFailed(context.Background(), side.ID, side.Generation, err.Error(), m.service.now())
 }
@@ -1096,7 +1097,7 @@ func (m *sideManager) reconcileRestoredTurns(ctx context.Context, side domain.Si
 		events, readErr := history.ReadHistory(readCtx)
 		cancel()
 		if readErr != nil {
-			return fmt.Errorf("could not verify the interrupted side turn; close and reopen the side chat: %w", readErr)
+			return errors.Errorf("could not verify the interrupted side turn; close and reopen the side chat: %w", readErr)
 		}
 		var completion *ports.ChatEvent
 		for i := range events {
@@ -1925,7 +1926,7 @@ func (s *Service) holdSideAttachments(ctx context.Context, session domain.Sessio
 	}
 	held, err := leases.HoldChatAttachmentLeases(ctx, session, texts)
 	if err != nil {
-		return nil, fmt.Errorf("commit side question attachments: %w", err)
+		return nil, errors.Errorf("commit side question attachments: %w", err)
 	}
 	return func(accepted bool) {
 		if len(held) == 0 {
@@ -2282,7 +2283,7 @@ func (s *Service) closeSide(ctx context.Context, owned domain.SideConversation) 
 
 func (m *sideManager) finishSideClose(ctx context.Context, side domain.SideConversation) error {
 	if err := m.stopSideHost(ctx, side); err != nil {
-		return fmt.Errorf("stop side provider host: %w", err)
+		return errors.Errorf("stop side provider host: %w", err)
 	}
 	m.removeSideAttachments(ctx, side)
 	if m.service.stopProviderHost != nil {
@@ -2482,7 +2483,7 @@ type frozenSideConfig struct {
 func (s *Service) sideLaunchConfig(side domain.SideConversation) (StartConfig, ports.ChatDriver, error) {
 	var frozen frozenSideConfig
 	if err := json.Unmarshal(side.LaunchConfig, &frozen); err != nil {
-		return StartConfig{}, nil, fmt.Errorf("read frozen side configuration: %w", err)
+		return StartConfig{}, nil, errors.Errorf("read frozen side configuration: %w", err)
 	}
 	driver, err := s.drivers.Driver(side.Harness)
 	return StartConfig{Harness: side.Harness, DataDir: frozen.DataDir, WorkspacePath: frozen.WorkspacePath, Env: frozen.Env, Permissions: frozen.Permissions, ReadOnly: frozen.ReadOnly, SystemPrompt: sideIdentityPrompt(frozen.SystemPrompt), AdditionalDirectories: frozen.AdditionalDirectories, MCPServers: frozen.MCPServers}, driver, err

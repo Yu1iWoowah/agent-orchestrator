@@ -5,13 +5,17 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
+	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -40,8 +44,15 @@ type APIDeps struct {
 	AppDiagnostics controllers.AppDiagnosticsService
 
 	// SessionForks serves the experimental fork routes. Nil refuses them.
-	SessionForks      controllers.SessionForkService
-	UsageFlush        func(context.Context)
+	SessionForks controllers.SessionForkService
+	UsageFlush   func(context.Context)
+	// SessionStateCounts is the live-session display-status breakdown added to
+	// the daily heartbeats. Nil omits it.
+	SessionStateCounts func(context.Context) map[string]any
+	// SessionStatesQuit sends ao.sessions.state_snapshot and the open
+	// ao.sessions.state_rollup for a desktop quit, or for a close to the menu
+	// bar when hidden is true. Nil sends nothing.
+	SessionStatesQuit func(ctx context.Context, method string, hidden bool)
 	Awake             controllers.AwakeService
 	Agents            controllers.AgentCatalog
 	CodexAccounts     controllers.CodexAccountService
@@ -55,6 +66,7 @@ type APIDeps struct {
 	DesktopWorkspaces controllers.DesktopWorkspaceService
 	Activity          controllers.ActivityRecorder
 	PRRefresh         controllers.PRRefresher
+	CreatedPRs        controllers.CreatedPRClaimer
 	NativeSessions    ports.AgentNativeSessionResolver
 	UsageHooks        controllers.UsageHookRecorder
 	UsageSummary      controllers.UsageSummaryService
@@ -80,18 +92,20 @@ type APIDeps struct {
 	UsagePrices        controllers.UsagePriceService
 	SessionMemory      controllers.SessionMemoryService
 	SessionSteps       controllers.SessionStepsReader
+	LatestMessages     controllers.SessionLatestMessageReader // chat rows' latest transcript line; optional
 	PRs                prsvc.ActionManager
 	Reviews            reviewsvc.Manager
 	Notifications      controllers.NotificationService
 	Reports            controllers.ReportService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
-	Import             controllers.ImportService
-	SessionImport      controllers.SessionImportService
-	Directories        controllers.DirectoryBrowserService
-	ShellTerminals     controllers.ShellTerminalService
-	Cues               controllers.CueService
-	Questions          controllers.QuestionService
+	// Attention records whether the person is at a desktop app; nil answers 501.
+	Attention      controllers.AttentionReporter
+	Import         controllers.ImportService
+	SessionImport  controllers.SessionImportService
+	Directories    controllers.DirectoryBrowserService
+	ShellTerminals controllers.ShellTerminalService
+	Questions      controllers.QuestionService
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
@@ -213,11 +227,11 @@ type API struct {
 	reports       *controllers.ReportsController
 	questions     *controllers.QuestionsController
 	push          *controllers.PushController
+	attention     *controllers.AttentionController
 	imports       *controllers.ImportController
 	sessionImport *controllers.SessionImportController
 	fs            *controllers.FSController
 	shellTerms    *controllers.ShellTerminalsController
-	cues          *controllers.CuesController
 	conversations *controllers.ConversationsController
 	settings      *controllers.SettingsController
 	dev           *controllers.DevController
@@ -266,12 +280,13 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		projects: &controllers.ProjectsController{
 			Mgr: deps.Projects,
 		},
-		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks},
+		sessionForks: &controllers.SessionForksController{Svc: deps.SessionForks, HostID: deps.HostID},
 		sessions: &controllers.SessionsController{
 			Svc:                      deps.Sessions,
 			Projects:                 deps.Projects,
 			Activity:                 deps.Activity,
 			PRRefresh:                deps.PRRefresh,
+			CreatedPRs:               deps.CreatedPRs,
 			NativeSessions:           deps.NativeSessions,
 			DataDir:                  cfg.DataDir,
 			Usage:                    deps.UsageHooks,
@@ -279,9 +294,13 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			PreviewServer:            deps.PreviewServer,
 			Capabilities:             deps.SessionCapabilities,
 			ArtifactVersions:         deps.ArtifactVersions,
+			Canvas:                   canvas.NewStore(cfg.DataDir),
+			Snapshots:                artifactSnapshots(cfg.DataDir),
 			ShellPreviewCapabilities: deps.ShellPreviewCapabilities,
 			AgentBrowser:             agentBrowserURL(cfg.AgentBrowserURL),
 			AgentBrowserToken:        cfg.AgentBrowserToken,
+			HostID:                   deps.HostID,
+			LatestMessages:           deps.LatestMessages,
 		},
 		automations:    &controllers.AutomationsController{Svc: deps.Automations},
 		desktop:        &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
@@ -292,10 +311,10 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reports:        &controllers.ReportsController{Svc: deps.Reports},
 		questions:      &controllers.QuestionsController{Svc: deps.Questions},
 		push:           &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
+		attention:      &controllers.AttentionController{Tracker: deps.Attention},
 		imports:        &controllers.ImportController{Svc: deps.Import},
 		fs:             &controllers.FSController{Svc: deps.Directories},
 		shellTerms:     &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
-		cues:           &controllers.CuesController{Svc: deps.Cues},
 		conversations:  &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions)},
 		settings:       &controllers.SettingsController{Svc: deps.Settings},
 		dev:            &controllers.DevController{Import: deps.DevImport},
@@ -429,8 +448,9 @@ func (a *API) Register(root chi.Router) {
 						serveWithSetupBudget(next, w, req, budget)
 						return
 					}
-					// An import scan reads every local history.
-					if attachmentUploadRoute(req) || sessionImportRoute(req) {
+					// An import scan reads every local history. Preparing an artifact
+					// snapshot copies and hashes a file of up to 2 GiB within the request.
+					if attachmentUploadRoute(req) || sessionImportRoute(req) || artifactSnapshotWorkRoute(req) {
 						upload.ServeHTTP(w, req)
 						return
 					}
@@ -438,9 +458,13 @@ func (a *API) Register(root chi.Router) {
 					// streams, and the agent browser its stream socket: both stay open
 					// as long as the page does. A file upload streams to disk for as
 					// long as its bytes keep coming; the handler ends one that stalls.
+					// A served file streams for as long as its player keeps reading.
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/sessions/{sessionId}/preview/app/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/agent-browser/*" ||
-						pattern == "/api/v1/attachment-uploads" {
+						pattern == "/api/v1/attachment-uploads" ||
+						pattern == "/api/v1/sessions/{sessionId}/preview/files/*" ||
+						pattern == "/api/v1/sessions/{sessionId}/preview/artifacts/*" ||
+						pattern == "/api/v1/sessions/{sessionId}/artifact-files/*" {
 						next.ServeHTTP(w, req)
 						return
 					}
@@ -471,11 +495,11 @@ func (a *API) Register(root chi.Router) {
 			a.reports.Register(r)
 			a.questions.Register(r)
 			a.push.Register(r)
+			a.attention.Register(r)
 			a.imports.Register(r)
 			a.sessionImport.Register(r)
 			a.fs.Register(r)
 			a.shellTerms.Register(r)
-			a.cues.Register(r)
 			a.conversations.Register(r)
 			a.settings.Register(r)
 			a.dev.Register(r)
@@ -513,6 +537,19 @@ const browserCommandBudget = approval.BrowserCommandBudget
 // sessionImportRoute covers the scan and the import: both read every chosen history.
 func sessionImportRoute(req *http.Request) bool {
 	return chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/session-import"
+}
+
+// artifactSnapshotWorkRoute is a request that copies or hashes a whole
+// artifact snapshot before it answers.
+func artifactSnapshotWorkRoute(req *http.Request) bool {
+	if req.Method != http.MethodPost {
+		return false
+	}
+	switch chi.RouteContext(req.Context()).RoutePattern() {
+	case "/api/v1/sessions/{sessionId}/artifact-snapshots", "/api/v1/sessions/{sessionId}/artifact-snapshots/{snapshotId}/part-hashes":
+		return true
+	}
+	return false
 }
 
 func attachmentUploadRoute(req *http.Request) bool {
@@ -594,4 +631,13 @@ func agentBrowserURL(raw string) *url.URL {
 func userMessageRecorder(sessions any) controllers.UserMessageRecorder {
 	recorder, _ := sessions.(controllers.UserMessageRecorder)
 	return recorder
+}
+
+// artifactSnapshots keeps the snapshots of artifacts a phone publishes under
+// the data dir; none without one.
+func artifactSnapshots(dataDir string) *artifactsnapshot.Store {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil
+	}
+	return artifactsnapshot.New(filepath.Join(dataDir, "artifact-snapshots"))
 }

@@ -243,7 +243,7 @@ type AppSetting struct {
 	CommitAttribution    bool
 	SkillSharing         bool
 	BotsExperience       bool
-	Canvas               int64
+	Canvas               bool
 }
 
 type AttentionAnswer struct {
@@ -368,7 +368,6 @@ type Bot struct {
 	OwnerID       string
 	Name          string
 	Color         string
-	Objective     string
 	Settings      string
 	Runtime       domain.BotRuntime
 	HomeSessionID *domain.SessionID
@@ -730,17 +729,6 @@ type ConversationTurn struct {
 	ReleasedAfterSequence     sql.NullInt64
 	ReleasedRank              sql.NullInt64
 	ProviderSwitchJson        string
-}
-
-type Cue struct {
-	ID        domain.CueID
-	ProjectID domain.ProjectID
-	Name      string
-	Type      domain.CueType
-	Command   string
-	Prompt    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
 }
 
 type DeletedSessionAccountUsage struct {

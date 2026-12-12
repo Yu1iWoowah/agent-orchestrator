@@ -122,7 +122,7 @@ func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 	}}
 	cmd.Flags().StringVar(&templateID, "template-id", "custom", "Starter template origin")
 	cmd.Flags().StringVar(&useCase, "use-case", "unknown", "Automation purpose category")
-	cmd.Flags().StringVar(&project, "project", "", "Project id")
+	cmd.Flags().StringVarP(&project, "project", "p", "", "Project id")
 	cmd.Flags().StringVar(&name, "name", "", "Display name")
 	cmd.Flags().StringVar(&prompt, "prompt", "", "Session task prompt")
 	cmd.Flags().StringVar(&rrule, "rrule", "", "RFC 5545 recurrence rule")
@@ -131,7 +131,7 @@ func newAutomationCreateCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&kind, "kind", "worker", "Session kind: worker or orchestrator")
 	cmd.Flags().StringVar(&harness, "harness", "", "Agent harness (empty uses project default)")
 	cmd.Flags().BoolVar(&disabled, "disabled", false, "Create disabled")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -182,9 +182,9 @@ func newAutomationListCommand(ctx *commandContext) *cobra.Command {
 		}
 		return writer.Flush()
 	}}
-	cmd.Flags().StringVar(&project, "project", "", "Filter by project id")
+	cmd.Flags().StringVarP(&project, "project", "p", "", "Filter by project id")
 	cmd.Flags().BoolVar(&enabled, "enabled", false, "Filter by enabled state")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -202,7 +202,7 @@ func newAutomationGetCommand(ctx *commandContext) *cobra.Command {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\nProject: %s\nSchedule: %s (%s)\nEnabled: %t\nNext run: %s\nPrompt: %s\n", a.DisplayName, a.ProjectID, a.RRule, a.Timezone, a.Enabled, formatAutomationTime(a.NextRunAt), a.Prompt)
 		return err
 	}}
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -256,7 +256,7 @@ func newAutomationUpdateCommand(ctx *commandContext) *cobra.Command {
 	cmd.Flags().StringVar(&kind, "kind", "", "Session kind")
 	cmd.Flags().StringVar(&harness, "harness", "", "Harness; empty uses project default")
 	cmd.Flags().BoolVar(&enabled, "enabled", true, "Enable or disable future dispatch")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 
@@ -264,6 +264,9 @@ func newAutomationDeleteCommand(ctx *commandContext) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{Use: "delete <id>", Aliases: []string{"rm"}, Short: "Delete an automation and run history", Args: usageArgs(cobra.ExactArgs(1)), RunE: func(cmd *cobra.Command, args []string) error {
 		id := args[0]
+		if ctx.json && !yes {
+			return usageError{errors.New("usage: --json needs --yes")}
+		}
 		if !yes {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Delete automation %q and its run history? Type the automation id to confirm: ", id)
 			var answer string
@@ -278,11 +281,10 @@ func newAutomationDeleteCommand(ctx *commandContext) *cobra.Command {
 		if err := ctx.deleteJSON(cmd.Context(), "automations/"+url.PathEscape(id), nil); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "deleted automation %s\n", id)
-		return err
+		return ctx.printResult(cmd.OutOrStdout(), map[string]any{"id": id, "deleted": true}, "deleted automation "+id)
 	}}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Skip confirmation prompt")
-	return cmd
+	return markJSON(cmd)
 }
 
 func newAutomationRunsCommand(ctx *commandContext) *cobra.Command {
@@ -317,7 +319,7 @@ func newAutomationRunsCommand(ctx *commandContext) *cobra.Command {
 	}}
 	cmd.Flags().IntVar(&limit, "limit", 50, "Maximum runs (1-100)")
 	cmd.Flags().StringVar(&cursor, "cursor", "", "Opaque page cursor")
-	cmd.Flags().BoolVar(&jsonOutput, "json", false, "Print JSON")
+	ctx.bindJSON(cmd, &jsonOutput)
 	return cmd
 }
 

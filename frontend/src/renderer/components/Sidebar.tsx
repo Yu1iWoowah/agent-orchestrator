@@ -1446,7 +1446,6 @@ export const Sidebar = memo(function Sidebar({
 						<div className={FOOTER_BOTTOM_ROW_CLASS}>
 							<Pressable
 								className={FOOTER_NAV_BUTTON_CLASS}
-								disabled={settingsPage.cueBusy}
 								onClick={settingsPage.close}
 								tabIndex={isCollapsed ? -1 : 0}
 								type="button"
@@ -1551,7 +1550,6 @@ export const Sidebar = memo(function Sidebar({
 								<Pressable
 									aria-label={t("settings.back")}
 									className={FOOTER_RAIL_BUTTON_CLASS}
-									disabled={settingsPage.cueBusy}
 									onClick={settingsPage.close}
 									tabIndex={isCollapsed ? 0 : -1}
 									type="button"

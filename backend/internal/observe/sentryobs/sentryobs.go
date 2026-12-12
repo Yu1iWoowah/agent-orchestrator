@@ -16,7 +16,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"log"
 	"net"
 	"net/http"
@@ -29,6 +28,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/getsentry/sentry-go"
 	sqlite3 "modernc.org/sqlite"
@@ -163,6 +164,7 @@ var safeErrorCodes = map[string]struct{}{
 	"PROJECTS_LIST_FAILED":                      {},
 	"PROJECT_ADD_FAILED":                        {},
 	"PROJECT_CONFIG_UPDATE_FAILED":              {},
+	"PROJECT_INSTRUCTIONS_UPDATE_FAILED":        {},
 	"PROJECT_LOAD_FAILED":                       {},
 	"PROJECT_PERMISSIONS_UPDATE_FAILED":         {},
 	"PROJECT_REMOVE_FAILED":                     {},
@@ -459,11 +461,30 @@ func safeSentryTag(key, value string) bool {
 	case "cause":
 		_, ok := spawnFailureCauses[value]
 		return ok
+	case "request_id":
+		return safeRequestID.MatchString(value)
 	}
 	if ok, handled := safeBackgroundTag(key, value); handled {
 		return ok
 	}
 	return false
+}
+
+// safeRequestID is the random-counter suffix of a chi request id. The
+// hostname prefix and client-supplied ids never pass.
+var safeRequestID = regexp.MustCompile(`^[A-Za-z0-9]{10}-\d{6,}$`)
+
+// RequestIDTag returns the part of a daemon request id that may be sent to
+// Sentry, or "" when the id did not come from the daemon. The desktop app tags
+// its API-error events with the same value, so the two can be linked.
+func RequestIDTag(id string) string {
+	if i := strings.LastIndexByte(id, '/'); i >= 0 {
+		id = id[i+1:]
+	}
+	if !safeRequestID.MatchString(id) {
+		return ""
+	}
+	return id
 }
 
 func safeErrorCode(code string) bool {
@@ -517,7 +538,7 @@ func CaptureErrorAsync(ctx context.Context, err error, tags map[string]string, f
 	if err == nil || errors.Is(err, context.Canceled) || IsRepeat(err) {
 		return
 	}
-	captureAsync(ctx, withErrorTags(tags, err), fingerprint, route, site, tags["operation"])
+	captureAsync(ctx, err, withErrorTags(tags, err), fingerprint, route, site, tags["operation"])
 }
 
 func captureErrorFor(ctx context.Context, err error, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, operation string) {
@@ -529,7 +550,7 @@ func captureErrorFor(ctx context.Context, err error, tags map[string]string, fin
 	if !ok {
 		return
 	}
-	capture(sentry.LevelError, withDropped(tags, dropped), fingerprint, route, site, false)
+	capture(sentry.LevelError, helperStack(err), withDropped(tags, dropped), fingerprint, route, site, false)
 }
 
 // withDropped returns tags carrying how many events of this fingerprint the
@@ -612,7 +633,7 @@ func CapturePanic(ctx context.Context, tags map[string]string, fingerprint strin
 		return
 	}
 	defer leaveCapture()
-	capture(sentry.LevelFatal, tags, fingerprint, route, site, true)
+	capture(sentry.LevelFatal, nil, tags, fingerprint, route, site, true)
 }
 
 // RecoverBackground reports a panic without sending its value to Sentry, then
@@ -633,7 +654,9 @@ func RecoverBackground() {
 	panic(rec)
 }
 
-func capture(level sentry.Level, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, isPanic bool) {
+// capture sends one event. helper is a helper process's recorded stack
+// (helper.go); other errors send no message or stack.
+func capture(level sentry.Level, helper *sentry.Stacktrace, tags map[string]string, fingerprint string, route telemetrymeta.SafeRoute, site telemetrymeta.FailureSite, isPanic bool) {
 	hub := sentry.CurrentHub().Clone()
 	hub.WithScope(func(scope *sentry.Scope) {
 		scope.SetLevel(level)
@@ -645,6 +668,8 @@ func capture(level sentry.Level, tags map[string]string, fingerprint string, rou
 		event.Level = level
 		if isPanic {
 			event.Exception = []sentry.Exception{{Stacktrace: stackAtSite(site, tags["operation"])}}
+		} else if helper != nil {
+			event.Exception = []sentry.Exception{{Stacktrace: helper}}
 		} else {
 			event.Exception = []sentry.Exception{{}}
 		}
