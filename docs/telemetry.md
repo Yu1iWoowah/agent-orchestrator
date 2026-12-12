@@ -16,8 +16,60 @@ desktop releases for fresh installs and existing users, unless a user turned
 either choice off or an environment setting disables it. Both can be turned
 off at any time in Settings > General > Privacy. A packaged desktop release
 also enables telemetry for the daemon it starts.
-Development builds and daemons started directly do not send remote telemetry by
-default.
+Source checkouts, locally packaged builds, repo-built Docker images and forks
+have no default PostHog key and send no product telemetry by default. Sentry
+retains its separate policy below.
+
+## Release defaults for product analytics
+
+The stable, nightly and RC release pipeline injects the existing project's
+PostHog key from the `AO_RELEASE_POSTHOG_KEY` repository variable.
+It sets `VITE_AO_POSTHOG_KEY` and `VITE_AO_OFFICIAL_BUILD=true` for Electron
+main and renderer, and links `cli.servePostHogKey` and `cli.officialBuild=true`
+into the bundled daemon and CLI. The arm64 host release uses the same injection.
+Release jobs for refs with release telemetry support require the key and verify
+it in compiled output. Injection requires the same stamped version format as
+Sentry. Other versions build without PostHog injection, and older refs can still
+build their historical artifacts.
+The official stamp records the release build configuration. An artifact can
+carry it before the release is published.
+The legacy npm binary build script supports the same release ldflags; it does
+not publish anything or enable analytics without the supplied key.
+
+For local desktop exporter tests, packaging with `VITE_AO_POSTHOG_KEY` deliberately
+enables automatic export outside CI and containers, subject to the existing
+opt-out. A packaged test build needs neither `AO_TELEMETRY_REMOTE=posthog` nor
+`VITE_AO_OFFICIAL_BUILD=true` for this path. The official marker labels events from
+the release pipeline. When packaging a local test build, set
+`VITE_AO_OFFICIAL_BUILD=false` in the build environment to override any Vite env
+file, and unset `AO_RELEASE_POSTHOG_KEY`. A nonempty daemon release key stamps
+the bundled daemon as official independently of the desktop marker.
+
+Every official PostHog event carries `official_build: true`. Desktop and daemon
+`version_channel` is `stable`, `nightly` or `rc` (`-rc.N`). Mobile store and
+TestFlight binaries use the EAS `production` profile, which selects the production
+EAS environment. Set both `EXPO_PUBLIC_POSTHOG_KEY` and
+`EXPO_PUBLIC_AO_OFFICIAL_BUILD=true` in that environment before building or
+publishing a production update. Development, preview and simulator
+builds do not export. No source fallback key is included.
+
+Official desktop, daemon and CLI builds suppress automatic PostHog export in
+CI and detected containers, including dev containers, toolbox/distrobox,
+Codespaces, and containerized arm64 remote hosts when detected. Local daemon
+event capture remains enabled. The desktop
+passes its own CI classification as `AO_TELEMETRY_CI` so a login shell's CI
+variable does not reclassify the spawned daemon. The launcher sends `1` for CI
+and `0` otherwise. For deliberate exporter tests,
+`AO_TELEMETRY_REMOTE=posthog` overrides the automatic environment gate; supply
+`AO_TELEMETRY_POSTHOG_KEY` for the daemon or `VITE_AO_POSTHOG_KEY` when building
+the desktop. Missing keys still prevent export. Existing opt-outs remain effective.
+An explicitly configured test build does not gain the official stamp.
+
+The existing PostHog project, key, history and dashboards remain in place.
+Keep the current test-account and retention filters until at least 90% of daily
+active installs carry `official_build = true`, then apply that property only to
+dates after the cutover. Historical dates retain the earlier filters.
+PostHog-side filter changes and ingestion drops are separate rollout actions.
 
 ## Sentry projects
 
@@ -162,6 +214,15 @@ Orchestrator.inc sends structured events in a few broad categories:
   starting a task or agent session
 - Feature outcomes, such as whether creating a project, starting an agent,
   creating an automation, connecting the mobile app, or installing an update succeeded
+- CLI and agent tool use: `ao.cli.invoked` sends the `ao` command path (only
+  the words of `ao`'s own commands, never arguments; any other word is sent as
+  a hash), `actor_type` (`agent` or `user`) and `caller`: `session` for an
+  agent inside an Orchestrator session, `token` for a caller with an agent
+  token, `none` otherwise. `ao.mcp_tools.called` sends the name of the
+  Orchestrator tool an agent called through `ao mcp` (`other` for a name that
+  is not one of its tools), `outcome` (`ok` or `error`), `actor_type` and
+  `caller`, never the tool's arguments or result. Each is sent at most once per
+  installation per UTC day for each combination of its values
 - The GitHub organization or account that owns a project's configured remote,
   recorded on project-add events. Only the owner segment is sent, never the
   repository name, path, or URL. For a personal repository this owner is the
@@ -190,11 +251,14 @@ Orchestrator.inc sends structured events in a few broad categories:
   `exe`, `appimage`, `deb`, `rpm`, `dev`, `unknown`, or `other`, and
   `installed_at` is the UTC day the app first ran. Both come from
   `~/.ao/app-state.json`; no download path or file name is sent
+- Release provenance: `official_build: true` on official PostHog events.
+  This is trusted build context, not an event payload property
 - Whether the app is running in CI (`is_ci`) or a container (`is_container`),
   detected independently from well-known CI environment variables and
   container marker files. A development container has `is_ci: false` and
   `is_container: true`; CI inside a container has both true. Only the booleans
-  are sent, never the variables themselves
+  are sent, never the variables themselves. Automatic remote export is disabled
+  in either environment; these properties remain useful during explicit testing
 - If you are signed in to AO Cloud: your AO Cloud user ID on every
   desktop and daemon event, and a PostHog person profile holding your email
   address, AO Cloud user ID, and GitHub username. The email is set at sign-in
@@ -350,9 +414,130 @@ changes. No paths, version strings or usernames are included.
 The per-launch agent inventory and the AO Cloud offering summary are written to
 the desktop app's log instead of PostHog.
 
+## Session states, quits and notifications
+
+These events answer how people leave the app and what brings them back. They
+carry closed vocabularies, counts and durations only. Session and notification
+IDs appear only as SHA-256 hashes; titles, prompts, notification text, paths,
+repository and branch names are never sent. All respect the telemetry
+switches, the kill switch (`AO_TELEMETRY_DISABLED_EVENTS`) and the daemon's
+rate limits.
+
+### `ao.sessions.state_rollup` (daemon)
+
+The display status (`working`, `needs_input`, `idle`, `no_signal`, `exited`,
+`terminated`, `pr_open`, `draft`, `ci_failed`, `review_pending`,
+`changes_requested`, `commented`, `approved`, `mergeable`, `merged`) is derived
+on every read and sampled once a minute, so a change is seen even with no
+window open. A change is recorded only when the derived status differs from
+the last one seen for that session; the first sighting after a daemon start
+is not a change, and a session that leaves the live list counts as entering
+`terminated`. The open window is kept in the daemon's SQLite database
+(`telemetry_session_state_rollup`), so a crash or force quit keeps it: the
+next start sends it, closed at the last minute sample that run saved. Time
+after that point, up to the crash, is not counted. Reads only update the
+window in memory; the minute sample saves it.
+
+| Property | Meaning |
+| --- | --- |
+| `trigger` | `hourly`, `quit` (desktop quit), `hidden` (desktop window closed to the menu bar; the app keeps running), `shutdown` (daemon stop, including CLI-only use), or `recovered` (a window left unsent by a previous run, sent at the next start and closed at the last minute that run was seen alive) |
+| `quit_method` | On `quit` and `hidden`: the `method` of `ao.app.quit_requested` |
+| `window_start`, `window_ms` | Window start (RFC 3339) and length |
+| `{status}_entered` | Transitions into each status in the window |
+| `{status}_ms` | Time sessions spent in each status in the window |
+| `transitions_total`, `sessions_seen` | Totals |
+| `worker_transitions`, `orchestrator_transitions`, `worker_sessions_seen`, `orchestrator_sessions_seen` | Split by session kind (bot sessions count as workers) |
+
+A window with no transitions is not sent and not closed: it stays open, across
+hours, quits and daemon restarts, until a transition happens, and is then sent
+with all the time spent in it. So a session waiting all night reports its full
+`needs_input_ms`, and `window_ms` can be longer than an hour (time while the
+daemon was not running is in `window_ms` but in no `{status}_ms`). A window
+collected while export is opted out is discarded, never sent after an opt-in;
+the opt-out is checked once a minute, so an opt-out and opt-in within the same
+minute with no sample in between is not noticed.
+`ao.sessions.input_wait_started` and `ao.sessions.input_wait_ended` are still
+sent and can be retired once this event is established.
+
+### `ao.sessions.state_snapshot` (daemon)
+
+Sent with `trigger: app_quit` when the desktop quits, or `app_hidden` when
+its window is closed to the menu bar, alongside the rollup. `sessions_{status}` counts live sessions in each status (every status
+but `terminated`), plus `workers_live`, `orchestrators_live` and
+`oldest_needs_input_age_ms` (how long the longest-waiting session has needed
+input, as seen by this daemon run). The same count properties ride the daily
+`ao.app.active` (desktop; main waits up to 5 s for the daemon) and
+`ao.cli.active` heartbeats.
+
+### `ao.app.quit_requested` (desktop)
+
+One event per quit attempt, built and posted by the desktop's main process
+(the window may already be gone). A user quit is held until it is delivered or
+2 s pass; an update restart and an OS shutdown are never held.
+
+| Property | Values |
+| --- | --- |
+| `method` | `window_close`, `cmd_q`, `app_menu_quit`, `tray_quit_completely` (the tray's Quit item), `update_restart`, `os_shutdown`, `other`. `tray_quit` is reserved: the tray has a single quit item today |
+| `result` | `quit`, `hidden_to_tray` (macOS with the menu bar icon: ⌘Q or the close button hides the app), `cancelled` (the "Quit AO?" dialog declined, or the unsaved-draft guard kept the window) |
+| `confirm_shown` | Whether "Quit AO?" was shown |
+| `confirm_answer` | When shown: `quit`, `cancel`, or `second_cmd_q` |
+| `open_ms` | Time since this launch |
+
+A quit asks the daemon (waiting at most 1 s) to send the snapshot and the
+rollup with quit triggers, and `hidden_to_tray` with the hidden triggers, so
+the two never mix. A cancelled attempt does not ask (the app was never left),
+and neither does an opted-out desktop. On macOS
+without the menu bar icon, closing the window keeps the app running and is not
+a quit attempt.
+
+### `ao.notifications.sent`
+
+One per notification per channel. The daemon sends `in_app` when a
+notification is stored and `mobile_push` when Expo accepts a push ticket for
+at least one paired phone (acceptance does not confirm delivery); the desktop
+sends `desktop_os` when it shows the OS
+notification (local machine notifications only).
+
+| Property | Values |
+| --- | --- |
+| `type` | `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`, `browser_approval` |
+| `channel` | `in_app`, `desktop_os`, `mobile_push` |
+| `notification_id_hash` | Hex SHA-256 of the notification ID |
+| `held_out` | True when a holdout withheld the OS notification or push |
+
+Unlike other events, `ao.notifications.sent` has no per-minute cap and a
+100,000 per day ceiling (daemon and desktop alike), so a burst of
+notifications never leaves an open without its send.
+
+`experiment_cohort` rides every desktop and daemon event. Holdout: each type
+has a holdout switch, off for every type. When one is on, installs with
+`experiment_cohort` 0 to 9 get no OS notification (toast, sound or bounce) or
+push for that type, and the event still fires with `held_out: true`. In-app
+notifications are never held out. The switches live in
+`backend/internal/notifytelemetry` and `frontend/src/shared/notification-holdout.ts`
+and change together.
+
+### Notification opens
+
+Desktop `ao.notifications.opened` and mobile `mobile.app.notification_opened`
+add `type`, `channel` (`in_app` for the notification list, `desktop_os` for a
+clicked OS notification, `mobile_push`), `notification_id_hash` (the same hash
+as `ao.notifications.sent`, so the two join) and `ms_since_sent` (desktop: from
+the notification's creation; phone: from the push's arrival on the device).
+Notifications from Cloud or from another paired machine keep their existing
+properties: their IDs can never match a sent event from this install.
+
+### `daemon_version` (desktop)
+
+Desktop events carry the version of the daemon the desktop is connected to,
+read from the daemon's telemetry identity route at launch (waiting at most
+1 s) and again each time the desktop reconnects to a daemon. Events captured
+before the first successful read, for example while the daemon is still
+starting, omit `daemon_version`.
+
 ## Usage counts by project
 
-The daemon sends four usage summaries when remote product telemetry is enabled:
+The daemon sends five usage summaries when remote product telemetry is enabled:
 
 | Event | What is counted |
 | --- | --- |
@@ -360,6 +545,7 @@ The daemon sends four usage summaries when remote product telemetry is enabled:
 | `ao.usage.worker_pr_associated` | A provider PR first associated with an AO worker session. This is not proof the worker created the PR. |
 | `ao.usage.worker_pr_merged` | An associated worker PR first observed as merged. |
 | `ao.prs.closed` | An associated worker PR first observed as closed without merging. |
+| `ao.usage.browser_tool_switch` | Browser tools an agent used in a project session other than Orchestrator's own browser, by family. |
 
 The project grouping value, `project_telemetry_id`, is a random UUID persisted
 locally for each project and installation. It is not a hash of a repository,
@@ -429,6 +615,30 @@ product telemetry opt-out discards pending associations before export.
 - `kind` (`orchestrator` or `worker`) and `harness` of the included project
   session. Standalone message counts are excluded as noted above.
 
+`ao.usage.browser_tool_switch` is one summary per project session and browser
+tool family, with `project_telemetry_id`, `session_telemetry_id`, `kind`,
+`harness`, `family`, `count` (new uses since the last summary) and
+`after_ao_browser` (`true` when the session used `ao browser` before, or in
+the same command as, its first use of this family). The daemon classifies each new chat activity once, from
+the MCP server and tool name (or Claude Code's `mcp__server__tool` title) or
+the shell command, into these families (a shell command that runs several
+tools counts each):
+
+| `family` | What counts |
+| --- | --- |
+| `playwright_mcp` | A Playwright MCP server |
+| `chrome_devtools_mcp` | A Chrome DevTools MCP server |
+| `claude_in_chrome` | Claude in Chrome |
+| `computer_use` | Orchestrator's own computer-use tools, a computer-use MCP server, or Codex's computer use |
+| `playwright_script` | `npx playwright`, `python -m playwright` or the `playwright` CLI in a shell |
+| `headless_chrome` | Chrome or Chromium started with `--headless` in a shell |
+| `other_browser_mcp` | Another MCP server whose name says browser, Puppeteer or Stagehand |
+
+Anything else is not counted. Only the family is stored, never a tool or
+server name, a command or a URL. Terminal-mode sessions have no chat activity
+and are not covered, and agents that report tools by bare name without a
+server (such as OpenCode) are counted only for shell commands.
+
 New (`historical: false`) PR outcomes add:
 
 - `kind` and `harness` of the owning worker when known, plus
@@ -451,7 +661,7 @@ New (`historical: false`) PR outcomes add:
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
-| `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below and, for sessions a request started, `surface` |
+| `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below, `requested_output` (`artifact`, or `onboarding` for the first-run chat's agent) when the start asked for one and, for sessions a request started, `surface` |
 | `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
 | `ao.sessions.spawn_cancelled` | A start attempt is cancelled on purpose (`SPAWN_CANCELLED`: the client left, the session was killed while starting, or the daemon shut down) | The same properties as `ao.sessions.spawn_failed` |
 | `ao.sessions.ended` | A session is killed, replaced, torn down after its pull requests merged or its issue closed, or its runtime dies | `kind` (`standalone`, `worker`, or `orchestrator`), `harness`, `outcome`, `duration_ms`, `had_pr`, `waiting_input_count`, `created_by`, `session_telemetry_id`, and for project sessions `project_telemetry_id`. Project sessions use the same grouping IDs as the usage counts; a standalone session's `session_telemetry_id` is a one-way hash of its session ID salted with the installation identifier |
@@ -496,7 +706,8 @@ New (`historical: false`) PR outcomes add:
   they also carry `$os`, `platform` and `arch`, whichever client launched the
   daemon.
 - `surface` is `desktop`, `mobile`, or `cli`, as above.
-- `created_by` is `user`, `orchestrator` (an orchestrator ran `ao spawn`),
+- `created_by` is `user` (including an automation a person ran with Run
+  now), `orchestrator` (an orchestrator ran `ao spawn`),
   `scheduled` (an automation's schedule), or `automation` (issue intake, or a
   worker session starting another session). It is stored in the local
   database next to the session. Sessions created before this was recorded
@@ -509,6 +720,47 @@ New (`historical: false`) PR outcomes add:
   you.
 - An ended event claims its session once in local storage after the terminal
   state is durable. Concurrent end paths cannot export duplicate outcomes.
+
+## GitHub feedback latency
+
+AO learns about CI failures, review comments, requested changes and merge
+conflicts by polling the provider, then relays them to the worker. These
+events measure how long that takes. They carry enums, counts and durations
+only: never a pull request URL, repository, branch, author, check name or
+comment text.
+
+| Event | When it is sent | Properties |
+| --- | --- | --- |
+| `ao.pr_feedback.delivered` | AO writes a CI failure, review comment, changes requested or merge conflict message to a worker (or queues it in a Chat session) | `feedback_kind`, `harness`, `mode`, `trigger`, `event_to_delivered_ms`, `event_to_observed_ms`, `observed_to_sent_ms`, `held_ms`, `hold_reason`, `clock_skew_suspect`, `session_telemetry_id`, and for project sessions `project_telemetry_id` |
+| `ao.pr_feedback.picked_up` | A Chat session's agent accepts the turn (or the steer) carrying one of those messages | `feedback_kind`, `harness`, `pickup_ms`, `session_telemetry_id`, and for project sessions `project_telemetry_id` |
+| `ao.scm_polls.summarized` | When a poll completes at least 6 hours after the window began. No poll, no summary: a window that spans a pause is reported, longer than 6 hours, by the next poll | `window_ms`, `tick_ms`, `polls`, `slow_polls` (polls that took at least `tick_ms`), `p50_ms`, `p95_ms`, `max_ms` for the polls, and for each kind of provider request made in the window `<stage>_requests`, `<stage>_errors`, `<stage>_p95_ms`, `<stage>_max_ms` |
+| `ao.scm_providers.rate_limited` | A provider rate-limits AO and AO pauses its polling | `provider` (`github` or `gitlab`), `cooldown_ms` |
+
+- `feedback_kind` is `ci_failed`, `review_comment`, `changes_requested` or
+  `merge_conflict`.
+- `event_to_delivered_ms` runs from when the event happened on the provider
+  (the check finished, the comment was written, the review was submitted) to
+  the delivery. `event_to_observed_ms` is the part spent before AO read it,
+  and `observed_to_sent_ms` the part after. A merge conflict has no provider
+  time, so it reports only `observed_to_sent_ms`.
+- `held_ms` and `hold_reason` appear when the message was due but held back:
+  `waiting_input` or `blocked` while the session waited on you, or why the
+  write was refused, such as `busy` or `startup_pending`.
+- `trigger` is what made AO read the pull request: `tick` (the regular poll),
+  `forced_review` (after an AO review was posted), `session_refresh` (after an
+  agent command that probably changed it, such as `git push`) or `other`.
+- `clock_skew_suspect` is true when the provider's clock was ahead of this
+  computer's, so a negative span was reported as 0.
+- `pickup_ms` runs from AO handing the message to the Chat session until the
+  agent's provider accepted the turn or steer carrying it (its send call
+  returned). It includes any time queued behind a running turn and the
+  provider's own accept time. ACP harnesses report no separate acceptance, so
+  for them it ends when AO starts the turn locally. Terminal sessions have no
+  such signal and do not send this event.
+- `<stage>` is one of a fixed set of internal request kinds, such as
+  `fetch_pull_requests` or `fetch_review_threads`
+  (`backend/internal/telemetrymeta/scm.go`). Percentiles come from at most the
+  first 4,096 samples of a window.
 
 ## Automation usage and creation
 
@@ -601,8 +853,11 @@ project name, raw error message, or the people a link is shared with.
 - `source` is `artifacts_tab` for a worker started by New artifact, otherwise
   `worker` or `orchestrator`: the kind of session that ran `ao artifact add`.
 - `content_category` comes from the file's extension: `markdown`, `html`,
-  `image`, `video`, `audio`, `pdf`, `text`, or `other` (a bundle directory is
-  `other`).
+  `image`, `video`, `audio`, `pdf`, `document` (doc, docx, odt), `spreadsheet`
+  (xls, xlsx, ods), `presentation` (ppt, pptx, odp), `text` (txt, rtf), `log`,
+  `csv` (csv, tsv), `json` (json, jsonl), `yaml` (yaml, yml), `xml`, `toml`, or
+  `other` (a bundle directory is `other`). App versions before these categories
+  count Office files as `other` and every text format as `text`.
 - `size_bucket` is `xs` (under 10 KB), `s` (under 100 KB), `m` (under 1 MB),
   `l` (under 10 MB), or `xl`. A bundle directory's size is that of the files in
   it. It is omitted when the daemon could not list the files.
@@ -641,10 +896,28 @@ sign-in. Together these events give the sign-in drop-off funnel:
 `sign_in_clicked` → `cloud_signed_in` (`source` `artifact_publish`) →
 `published` → `link_copied`.
 
+How a sign-in started from the app ends, so a browser that never hands it back
+shows up: `ao.renderer.cloud_sign_in_started` when the app opens the browser to
+sign in, and `ao.renderer.cloud_sign_in_failed` when a return link arrived but
+could not sign in, with `reason` `store_unreadable`, `cancelled`, `expired`,
+`unverified`, `network` or `other`, and `source` `browser` (the browser opened
+`ao-app://`) or `paste` (pasted into the app). On Linux only, when a sign-in has
+waited 20 seconds, the app offers to take its return link by hand:
+`ao.renderer.cloud_sign_in_link_prompt_shown`, then
+`ao.renderer.cloud_sign_in_link_submitted` for each link pasted, with `result`
+`completed`, `invalid_link`, `already_used` (a finished sign-in's link while a
+newer one waits) or one of the reasons above. A started sign-in followed by
+neither `cloud_signed_in` nor a `cloud_sign_in_failed` with `source` `browser`
+is a hand-off that never came back (or a sign-in left unfinished); a failure
+with `source` `browser` shows the hand-off worked and the sign-in itself failed.
+`$os` tells where. None of them carries the link, its code or a message.
+
 The `ao.artifacts.registered` and `ao.artifacts.register_failed` events are
 sent by the daemon that registered the file, so they follow that daemon's
 telemetry setting; cloud sessions register artifacts in AO Cloud and do not
-send them. The other events are sent by the desktop app at most once per
+send them. One registration sends `ao.artifacts.registered` once per content
+category and size band, so it has no per-minute cap; the daily cap of 200
+still applies. The other events are sent by the desktop app at most once per
 action or per open, never on re-renders, and stop when Share usage analytics
 is off. A kill-switch entry written against an old event name still silences
 the renamed event.
@@ -859,6 +1132,25 @@ website analytics, or desktop analytics are off, nothing is linked. Builds that
 sign in against another WorkOS environment, and development builds, return
 through other pages that never add a website ID.
 
+Installs that never sign in can still be joined to a website visit, roughly.
+When a visitor who accepted analytics on Orchestrator.inc clicks an installer
+on its download page, the website keeps their website PostHog `distinct_id`
+for six hours, under a keyed hash of their network (the IPv4 address or IPv6
+/64; the address itself is not stored) and the platform and architecture they
+downloaded. Right after it sends `ao.app.first_opened`, a published release
+build with usage analytics on asks
+`https://orchestrator.inc/api/install-match/claim` once, sending only its
+platform (`mac`, `windows` or `linux`) and architecture (`arm64` or `x64`). If
+the same network downloaded the same build in that window, the website hands
+back the stored ID, deletes it, and the app sends
+`ao.app.web_download_matched` with `website_distinct_id`,
+`minutes_since_download` and `match_method: network_build_6h`. Nothing is
+merged into a person: the event is joined to the website's events by ID. Two
+people on one office or carrier network who download the same build within six
+hours can be swapped. Development builds, self-built copies, an install with
+analytics off, a kill-switch entry for the event and any request that fails or
+takes over five seconds send nothing, and the request is never repeated.
+
 AO Cloud itself reports a few server-side events for signed-in users, currently
 `invite.sent` (organization role and a hash of the organization ID, never the
 invitee's email). Event names for pricing, checkout, and subscriptions are
@@ -866,6 +1158,106 @@ reserved with fixed property allowlists but nothing sends them yet. These
 server-side events are off unless the AO Cloud operator configures PostHog and
 are not controlled by the desktop opt-out below, which cannot reach the hosted
 service. Contact us to have an account's data removed.
+
+## Orchestrator Cloud placement, free hour and plans
+
+These desktop events follow a person from the first Orchestrator Cloud offer to
+a paid plan. Every property is from a fixed list; no project name, path,
+repository, org name, email, price or Stripe ID is sent.
+
+- `ao.renderer.project_placement_shown`: the Add Project step that asks where
+  agents work (On this computer or Orchestrator Cloud) showed. `variant` is the
+  Cloud tile's copy, `control` (the earlier "Cloud" wording) or `benefit` (the
+  Orchestrator Cloud wording with its price badge), from a split the control
+  plane sets in `offering.cloudSuggestions.tileCopySplitPct` (50 by default).
+  Each install draws a bucket from 0 to 99 once and keeps it in local storage,
+  so it sees the same copy every time; buckets below the split see `benefit`.
+  `badge` is the price badge the tile showed: `free` (the free hour), `starter`
+  or `none`. `signed_in` is whether the person was signed in to Orchestrator
+  Cloud.
+- `ao.renderer.project_placement_chosen`: a placement was picked, with the
+  same properties and `placement` (`local` or `cloud`).
+- `ao.renderer.project_placement_backed_out`: the flow closed on that step
+  without a choice, with the same properties as `shown`.
+- `ao.renderer.cloud_free_card_shown`: the "Your free hour is used" card
+  showed. `reason` is `paused` (the control plane paused the session because
+  the free hour ran out), `refused` (waking the session was refused) or
+  `create_refused` (starting a new cloud task was refused). `manager` is
+  whether the viewer may start the trial (an owner or admin), and `move_here`
+  whether Move back to this computer was offered. Once per card.
+- `ao.renderer.cloud_trial_started_from_free`: a Checkout started from that
+  card finished with a trial: `plan`, `interval` (`month` or `year`) and
+  `duration_ms` from opening Checkout. It is reported alongside
+  `ao.renderer.cloud_checkout_completed`.
+- `ao.renderer.cloud_checkout_started` and `ao.renderer.cloud_checkout_completed`
+  also carry `source`: `free_cloud_used` for a Checkout started from the
+  free-hour card, `settings` for one started on Plans.
+- `ao.renderer.cloud_upgrade_viewed` (the Plans page opened) carries `source`,
+  where it was opened from: `settings` (the Settings rail), `plan_refusal`
+  (Plans opened after a request was refused for having no plan),
+  `limit_refusal` (after a request hit a usage or slot limit),
+  `limit_notice` (the Upgrade plan link on a chat's plan limit notice),
+  `artifact_limit` (the artifact share limit), `free_cloud_used` (from the free
+  hour being used) or `checkout_return` (Stripe's return link). Events sent
+  before this release always said `settings`.
+- A request refused because the free hour is used is reported as
+  `ao.renderer.cloud_plan_refusal_shown` with `code` `FREE_CLOUD_USED` and
+  `shown` `false`: it shows the free-hour card instead of opening Plans.
+
+## Cloud suggestions
+
+While you work locally, the desktop app may suggest moving agents to
+Orchestrator Cloud: when an orchestrator starts several workers on a computer
+short of memory or on battery, when many agents run at once, when a long task
+meets a low battery, or under the lid-closed keep-awake setting (macOS). You can
+turn this off in Settings, General, Cloud ("Suggest Orchestrator Cloud when this
+Mac is busy", or "when this computer is busy" on Windows and Linux). The app
+reads the computer's memory use, power source, battery level and thermal state
+locally to decide; it never sends those readings as they are.
+
+It sends `ao.renderer.cloud_suggestion_shown`, `_accepted` (once a move
+succeeds), `_dismissed` and `_snoozed`, each with only:
+
+- `rule`: `plan_workers_strain`, `parallel_sessions`, `long_task_low_battery`,
+  `lid_closed`, `agent_requested`, or `other`.
+- `surface`: `orchestrator_chat`, `session_list`, `session_banner`,
+  `lid_setting`, `session_header`, or `other`.
+- `workers` (`0`, `1`, `2_3`, `4_5`, `6_10`, `11_plus`), `memory` (`unknown`,
+  `under_70`, `70_84`, `85_94`, `95_plus`), `battery` (`unknown`, `under_10`,
+  `10_19`, `20_49`, `50_plus`), `power` (`unknown`, `battery`, `ac`),
+  `sessions` (`0`, `1_2`, `3_4`, `5_9`, `10_plus`) and `run_minutes`
+  (`unknown`, `under_30`, `30_59`, `60_119`, `120_plus`): coarse buckets.
+- `signed_in` (boolean), and on `_accepted` `result` (`moved` or `partial`).
+
+No session or request ids, paths, repository names, or the text an agent gave
+as its reason are sent. A sign-in started from a suggestion carries `source`
+`cloud_suggestion` on `ao.renderer.cloud_signed_in`.
+
+## In-app nudges
+
+When your organization's control plane turns them on, the desktop app may show
+a short line about Orchestrator Cloud: a warning as your plan's usage window or
+week fills up, the next plan when your organization keeps reaching its limits,
+Try Cloud if you only work locally, or a reminder when your organization's
+cloud has gone quiet. You can turn off the last three in Settings, General,
+Cloud ("Tips about Orchestrator Cloud and plans"); what you dismiss is kept on
+your computer.
+
+It sends `ao.renderer.nudge_shown`, `ao.renderer.nudge_clicked` and
+`ao.renderer.nudge_dismissed`, each with only:
+
+- `nudge`: `near_limit`, `upgrade`, `try_cloud` or `reengage`.
+- `surface`: `chat`, `usage`, `settings`, `new_chat` or `home`.
+- For `near_limit`, `level` (`warn`, `urgent`, `full`) and `scope` (`window`,
+  `week`); for plan nudges, `plan` (`free`, `starter`, `pro`, `scale` or
+  `other`).
+- On `_clicked`, `action` (`upgrade`, `see_usage`, `try_cloud`, `sign_in`,
+  `start_task`); on `_dismissed`, `dismiss` (`snooze` or `never`).
+
+No usage numbers, prices, session or organization ids are sent. Plans opened
+from a nudge carry `source` `nudge` on `ao.renderer.cloud_upgrade_viewed`, and
+a sign-in started from one (or from a move's Sign in) carries `source` `nudge`
+(or `move`) on `ao.renderer.cloud_signed_in`.
 
 ## Sharing your GitHub handle
 
