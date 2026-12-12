@@ -285,7 +285,7 @@ export type WorkspaceSession = {
 	/** What kind of durable output this session has produced, when known. */
 	outputType?: SessionOutputType;
 	/** The deliverable requested at spawn; "artifact" for sessions started from Create artifact. */
-	requestedOutput?: "artifact";
+	requestedOutput?: "artifact" | "onboarding";
 	/**
 	 * Files present in this session's artifact directory, when {@link outputType}
 	 * is `"artifact"`. Empty/absent for sessions whose output is a PR or nothing.
@@ -589,12 +589,6 @@ export function canArchiveWorkerSession(session: WorkspaceSession): boolean {
  */
 export function sessionAgentExited(session: WorkspaceSession | undefined): boolean {
 	return Boolean(session && !session.needsResume && session.activity?.state === "exited" && sessionIsActive(session));
-}
-
-/** Whether a session can accept a Cue from its topbar. The daemon makes the
- * final decision, including whether a command Cue's worktree still exists. */
-export function sessionCueTargetAvailable(session: WorkspaceSession | undefined): boolean {
-	return Boolean(session && sessionIsActive(session) && !session.needsResume && session.activity?.state !== "exited" && session.activity?.state !== "blocked");
 }
 
 export function sessionNeedsAttention(session: WorkspaceSession): boolean {

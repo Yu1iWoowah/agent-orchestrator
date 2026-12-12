@@ -97,7 +97,7 @@ func TestCueReadinessFromInteractiveWindowsShell(t *testing.T) {
 						t.Fatal(err)
 					}
 					// Delivery gets the app's own budget, not whatever startup left.
-					deliveredBy := time.Now().Add(cueCommandConsumeTimeout)
+					deliveredBy := time.Now().Add(10 * time.Second)
 					for time.Now().Before(deliveredBy) {
 						if data, err := os.ReadFile(filepath.Join(cmd.Dir, "output")); err == nil && string(data) == want {
 							return
