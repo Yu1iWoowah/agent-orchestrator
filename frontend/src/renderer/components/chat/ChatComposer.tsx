@@ -3698,9 +3698,16 @@ export const ChatComposer = memo(function ChatComposer({
 					</div>
 
 					<div role="group" aria-label="Send message controls" className="flex h-7 shrink-0 items-center">
-						{showSteerButton && canSteerDraft && (hasText || staged) ? (
-							<Button type="button" variant="ghost" size="sm" disabled={!sendActionEnabled} onClick={() => void submit(undefined, true)} aria-label="Steer into running turn">
-								Steer
+						{showSteerButton && canSteerDraft && (hasText || staged) && !durableDelivery && !queuedEditRecovery ? (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								disabled={!sendActionEnabled}
+								onClick={() => void submit(undefined, !defaultSteers)}
+								aria-label={defaultSteers ? "Queue for next turn" : "Steer into running turn"}
+							>
+								{defaultSteers ? "Queue" : "Steer"}
 							</Button>
 						) : null}
 						{canDictate ? (
