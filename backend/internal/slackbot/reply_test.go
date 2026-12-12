@@ -26,7 +26,7 @@ func TestPostReplyWaitsForTheTurnAndPostsItsLastAnswer(t *testing.T) {
 			daemon := &fakeDaemon{states: tc.states}
 			bot := newTestBot(t, slack, daemon, nil)
 			var posted []string
-			bot.postReply(t.Context(), "atm", "sessions/atm-1/conversation", "turn-atm-1", 10, func(text string) { posted = append(posted, text) })
+			bot.postReply(t.Context(), "atm", "sessions/atm-1/conversation", "C1", "turn-atm-1", 10, func(text string) { posted = append(posted, text) })
 			if !slices.Equal(posted, []string{tc.want}) {
 				t.Fatalf("posted = %q, want %q", posted, tc.want)
 			}

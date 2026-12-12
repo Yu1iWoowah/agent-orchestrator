@@ -198,5 +198,5 @@ func (b *Bot) forward(ctx context.Context, ev Event, project string, d discussio
 		return
 	}
 	_, _ = fmt.Fprintf(b.log, "slack-bot: sent %s %s to %s (%s, turn %s)\n", ev.Channel, ev.TS, project, session, sent.TurnID)
-	b.postReply(ctx, project, conversation, sent.TurnID, before.LatestSequence, say)
+	b.postReply(ctx, project, conversation, ev.Channel, sent.TurnID, before.LatestSequence, say)
 }
