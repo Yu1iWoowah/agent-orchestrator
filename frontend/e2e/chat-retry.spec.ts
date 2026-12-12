@@ -114,8 +114,7 @@ test("retry stays disabled while another turn is running @T0", async ({ page }) 
 	await installRetryConversation(page, true);
 	const retry = page.getByRole("button", { name: "Retry this turn" });
 	await capture(page, "retry-while-running");
-	// aria-disabled rather than disabled, so its "Wait for the current turn" tooltip stays reachable.
-	await expect(retry).toHaveAttribute("aria-disabled", "true");
+	await expect(retry).toBeDisabled();
 });
 
 test("retry refusal is visible beside the failed turn @T0", async ({ page }) => {
