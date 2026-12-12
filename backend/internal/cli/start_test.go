@@ -298,12 +298,14 @@ func TestRegisterLinuxProtocolHandler(t *testing.T) {
 	if !strings.Contains(content, `Exec="/tmp/Agent Orchestrator 100%%.AppImage" %u`) {
 		t.Fatalf("desktop entry does not safely target AppImage:\n%s", content)
 	}
-	if !strings.Contains(content, "MimeType=x-scheme-handler/ao-app;") {
-		t.Fatalf("desktop entry does not register ao-app:\n%s", content)
+	if !strings.Contains(content, "\nMimeType=x-scheme-handler/ao-app;x-scheme-handler/ao;\n") {
+		t.Fatalf("desktop entry does not register ao-app and ao:\n%s", content)
 	}
 	wantCommands := [][]string{
 		{"xdg-mime", "default", linuxDesktopEntryName, "x-scheme-handler/ao-app"},
+		{"xdg-mime", "default", linuxDesktopEntryName, "x-scheme-handler/ao"},
 		{"xdg-mime", "query", "default", "x-scheme-handler/ao-app"},
+		{"xdg-mime", "query", "default", "x-scheme-handler/ao"},
 	}
 	if !reflect.DeepEqual(commands, wantCommands) {
 		t.Fatalf("commands = %#v, want %#v", commands, wantCommands)

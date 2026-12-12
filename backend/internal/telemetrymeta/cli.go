@@ -153,9 +153,6 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao browser uncheck":                        {},
 	"ao browser unhighlight":                    {},
 	"ao browser wait":                           {},
-	"ao cue":                                    {},
-	"ao cue create":                             {},
-	"ao cue list":                               {},
 	"ao dev":                                    {},
 	"ao dev import-projects":                    {},
 	"ao doctor":                                 {},
@@ -201,6 +198,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao review ls":                              {},
 	"ao review submit":                          {},
 	"ao review trigger":                         {},
+	"ao media":                                  {},
 	// ao search is a person searching their own history, or an agent searching
 	// its own past sessions through --json. It is not daemon-internal work.
 	"ao search":                            {},
@@ -282,6 +280,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao bot create":                        {},
 	"ao bot delete":                        {},
 	"ao bot ls":                            {},
+	"ao bot objective":                     {},
 	"ao bot show":                          {},
 	"ao session wait":                      {},
 	"ao setup":                             {},
@@ -294,6 +293,8 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao task start":                        {},
 	"ao task status":                       {},
 	"ao task wait":                         {},
+	"ao skills":                            {},
+	"ao skills install":                    {},
 
 	// Legacy commands observed in PostHog's current billing-period data.
 	"ao handoff":                   {},
