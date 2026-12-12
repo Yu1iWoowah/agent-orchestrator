@@ -63,6 +63,8 @@ func TestReviewCommandUsesReadOnlySandbox(t *testing.T) {
 		"-c", `shell_environment_policy.set.AO_PORT="3103"`,
 		"-c", `shell_environment_policy.set.AO_DATA_DIR="/tmp/ao data"`,
 		"-c", `shell_environment_policy.set.AO_RUN_FILE="/tmp/ao data/running.json"`,
+		"-c", `shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID=""`,
+		"-c", `shell_environment_policy.set.AO_REVIEW_HARNESS="codex"`,
 		"--", "review it",
 	}
 	if !slices.Equal(got.Argv, want) {
@@ -163,6 +165,8 @@ func TestReviewRestoreCommandUsesNativeSessionIDAndReadOnlySandbox(t *testing.T)
 		"-c", `shell_environment_policy.set.AO_PORT="3103"`,
 		"-c", `shell_environment_policy.set.AO_DATA_DIR="/tmp/ao data"`,
 		"-c", `shell_environment_policy.set.AO_RUN_FILE="/tmp/ao data/running.json"`,
+		"-c", `shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID=""`,
+		"-c", `shell_environment_policy.set.AO_REVIEW_HARNESS="codex"`,
 		"codex-native-1",
 	}
 	if !slices.Equal(got.Argv, want) {

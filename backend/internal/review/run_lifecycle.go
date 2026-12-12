@@ -2,7 +2,6 @@ package review
 
 import (
 	stdctx "context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -10,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -1271,7 +1271,7 @@ func (e *Engine) reapOrphan(ctx stdctx.Context, workerID domain.SessionID, revie
 		return err
 	}
 	if !stopped {
-		return fmt.Errorf("reviewer %s: process tree still alive after force-stop", review.ID)
+		return errors.Errorf("reviewer %s: process tree still alive after force-stop", review.ID)
 	}
 	return e.store.ClearReviewerHandleByHarness(ctx, workerID, review.Harness)
 }

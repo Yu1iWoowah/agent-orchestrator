@@ -21,6 +21,7 @@ func testReviewer(help, version string) *Reviewer {
 			}
 			return []byte(version), nil
 		},
+		hostHome: func() (string, error) { return "", nil },
 	}
 }
 
