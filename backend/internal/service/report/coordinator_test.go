@@ -52,7 +52,7 @@ func TestCoordinatorRoutesAtAttemptAndLeavesPendingWithoutOrchestrator(t *testin
 	store.add(reportAt("need", "worker", now, now, "decision"))
 	delivery := &coordinatorDelivery{}
 	c := NewCoordinator(CoordinatorDeps{Store: store, Delivery: delivery, Now: func() time.Time { return now }, RetryDelay: time.Second})
-	if delay, err := c.RunDue(context.Background()); err == nil || delay != time.Second {
+	if delay, err := c.RunDue(context.Background()); err != nil || delay != time.Second {
 		t.Fatalf("no orchestrator delay = %v, err = %v", delay, err)
 	}
 	if store.reports[0].DeliveryState != domain.ReportPending {
@@ -62,6 +62,7 @@ func TestCoordinatorRoutesAtAttemptAndLeavesPendingWithoutOrchestrator(t *testin
 		{ID: "old", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, IsTerminated: true, CreatedAt: now},
 		{ID: "replacement", ProjectID: "p", Kind: domain.KindOrchestrator, Mode: domain.SessionModeChat, CreatedAt: now.Add(time.Second)},
 	}
+	now = now.Add(time.Second)
 	if _, err := c.RunDue(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -744,14 +745,14 @@ func (s *coordinatorStore) ListPendingReportsOfDoneProjects(context.Context) ([]
 	sortReports(pending)
 	return pending, nil
 }
-func (s *coordinatorStore) ClaimPendingReportBatch(_ context.Context, project domain.ProjectID, token string, at time.Time) ([]domain.ReportRecord, error) {
+func (s *coordinatorStore) ClaimPendingReportBatch(_ context.Context, lane domain.ReportLane, token string, at time.Time) ([]domain.ReportRecord, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Like the store: the project's earliest scheduled report names the batch,
 	// and unbatched reports join it only when that report is unbatched too.
 	var scheduled []domain.ReportRecord
 	for _, rec := range s.reports {
-		if rec.ProjectID == project && rec.DeliveryState == domain.ReportPending {
+		if rec.Lane() == lane && rec.DeliveryState == domain.ReportPending {
 			scheduled = append(scheduled, rec)
 		}
 	}
@@ -765,7 +766,7 @@ func (s *coordinatorStore) ClaimPendingReportBatch(_ context.Context, project do
 	}
 	var claimed []domain.ReportRecord
 	for i := range s.reports {
-		if s.reports[i].ProjectID == project && s.reports[i].DeliveryState == domain.ReportPending {
+		if s.reports[i].Lane() == lane && s.reports[i].DeliveryState == domain.ReportPending {
 			if s.reports[i].DeliveryBatchID != batchID && (s.reports[i].DeliveryBatchID != "" || scheduled[0].DeliveryBatchID != "") {
 				continue
 			}

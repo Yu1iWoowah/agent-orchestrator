@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -230,11 +231,11 @@ func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionReco
 	switch {
 	case errors.Is(err, domain.ErrNoConversation):
 	case err != nil:
-		return "", fmt.Errorf("read conversation of %s: %w", source.ID, err)
+		return "", errors.Errorf("read conversation of %s: %w", source.ID, err)
 	default:
 		branch, err := s.store.ConversationBranch(ctx, conversation.ID, conversation.ActiveBranchID)
 		if err != nil {
-			return "", fmt.Errorf("read conversation branch of %s: %w", source.ID, err)
+			return "", errors.Errorf("read conversation branch of %s: %w", source.ID, err)
 		}
 		input.Inherited = branch.HandoffNote
 	}

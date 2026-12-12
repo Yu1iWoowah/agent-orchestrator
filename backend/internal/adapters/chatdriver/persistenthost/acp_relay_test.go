@@ -51,11 +51,12 @@ func TestACPRelayRetainsAvailableCommandsForReconnect(t *testing.T) {
 		t.Fatalf("retained catalog = %s", got)
 	}
 
-	// A catalog for a session the host no longer owns must not be handed to the
-	// controller that reattaches to the live one.
+	// A catalog for a session the host does not own, such as a loaded subagent
+	// session, must not be handed to the controller that reattaches to the live
+	// one, nor replace the live one's.
 	update("other", "stale")
-	if got := relay.snapshot().AvailableCommands; len(got) != 0 {
-		t.Fatalf("foreign catalog leaked into snapshot: %s", got)
+	if got := string(relay.snapshot().AvailableCommands); got != `[{"name":"compact","description":"d"}]` {
+		t.Fatalf("foreign catalog replaced the live one: %s", got)
 	}
 }
 

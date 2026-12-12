@@ -4190,6 +4190,18 @@ func TestControllerDeathSettlesInFlightWork(t *testing.T) {
 	if got := findActivity(t, snapshot, "exec-1").Status; got != domain.ActivityStatusFailed {
 		t.Errorf("running activity after controller death = %q, want failed", got)
 	}
+	foundExited := false
+	for _, signal := range h.activity.snapshot() {
+		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped" {
+			foundExited = true
+			if signal.PreserveUpdatedAt {
+				t.Errorf("unexpected mid-turn stop must bump UpdatedAt so the failure shows unread: %+v", signal)
+			}
+		}
+	}
+	if !foundExited {
+		t.Fatalf("expected chat.controller.stopped lifecycle signal after mid-turn crash: %+v", h.activity.snapshot())
+	}
 }
 
 func TestControllerStreamClosureReportsSessionExited(t *testing.T) {
@@ -4204,6 +4216,9 @@ func TestControllerStreamClosureReportsSessionExited(t *testing.T) {
 
 	for _, signal := range h.activity.snapshot() {
 		if signal.State == domain.ActivityExited && signal.Event == "chat.controller.stopped" {
+			if !signal.PreserveUpdatedAt {
+				t.Fatalf("idle chat.controller.stopped must preserve UpdatedAt: %+v", signal)
+			}
 			return
 		}
 	}
@@ -6020,8 +6035,18 @@ func TestMessageTypedAfterStopIsStillDelivered(t *testing.T) {
 	if states["before stop"] != domain.TurnStateInterrupted {
 		t.Errorf("pre-stop message = %q, want interrupted", states["before stop"])
 	}
-	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "after stop" {
-		t.Fatalf("provider received %v, want the post-stop message delivered", got)
+	// The turn reads running once its dispatch starts, a moment before the
+	// provider has the message: wait for the delivery itself.
+	delivered := func() bool {
+		got := h.conv.sentTexts()
+		return len(got) == 2 && got[1] == "after stop"
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for !delivered() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !delivered() {
+		t.Fatalf("provider received %v, want the post-stop message delivered", h.conv.sentTexts())
 	}
 }
 

@@ -3,8 +3,6 @@ package codexappserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -20,6 +18,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/codexappserver/codexproto"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
@@ -85,7 +84,7 @@ func (f *AccountFactory) Open(ctx context.Context, account ports.CodexAccountCon
 	}
 	bin, err := f.resolve(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("resolve Codex binary: %w", err)
+		return nil, errors.Errorf("resolve Codex binary: %w", err)
 	}
 	args := []string{"app-server"}
 	if account.Managed {
@@ -97,7 +96,7 @@ func (f *AccountFactory) Open(ctx context.Context, account ports.CodexAccountCon
 	}
 	proc, err := f.spawn(ctx, bin, account.Home, envSlice(env), args)
 	if err != nil {
-		return nil, fmt.Errorf("launch Codex account client: %w", err)
+		return nil, errors.Errorf("launch Codex account client: %w", err)
 	}
 	client := &accountClient{proc: proc, log: f.log, events: make(chan ports.CodexAccountEvent, 16), done: make(chan struct{})}
 	if account.Managed && runtime.GOOS == "linux" {
