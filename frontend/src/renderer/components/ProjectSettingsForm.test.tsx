@@ -2067,6 +2067,7 @@ describe("ProjectSettingsForm", () => {
 		);
 		await userEvent.click(await screen.findByRole("button", { name: "Add assignee" }));
 		await userEvent.type(screen.getByLabelText("Assignee"), "octocat");
+		await userEvent.keyboard("{Enter}");
 
 		submitSettings();
 

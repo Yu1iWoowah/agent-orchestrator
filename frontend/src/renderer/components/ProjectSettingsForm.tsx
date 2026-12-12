@@ -291,6 +291,7 @@ function localSettingsDraft(project: Project, hostId?: string): ProjectSettingsD
 		intakeEnabled: intake.enabled ?? false,
 		intakeRepo: intake.repo ?? "",
 		intakeAssignee: intake.assignee ?? "",
+		intakeLabel: intake.label ?? "",
 	};
 }
 

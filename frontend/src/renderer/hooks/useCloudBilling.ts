@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { isPaidBillingSummary } from "../../shared/cloud-plan";
+import { withQueryFields } from "../lib/query-result";
 import type { CloudCpBillingSummary } from "../lib/cloud-cp/types";
 import { useCloudSession } from "../lib/cloud-session";
 import { useCloudCp } from "./useCloudCp";
@@ -28,7 +29,7 @@ export function useCloudBilling(options: { pollUntil?: number } = {}) {
 		refetchInterval: () =>
 			offering.selfServeBilling && options.pollUntil && Date.now() < options.pollUntil ? 5_000 : false,
 	});
-	return { ...query, orgId, offering };
+	return withQueryFields(query, { orgId, offering });
 }
 
 /** The paid plan to show beside the user's name, or null for none. */

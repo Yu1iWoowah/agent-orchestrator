@@ -94,6 +94,15 @@ async function showCombinedMobile(bridgeEnabled = false) {
 	await waitFor(() => expect(screen.getByRole("switch", { name: "Keep this Mac awake" })).toBeEnabled());
 }
 
+// Settings, where the toggle was clicked, says the failure on screen; the
+// sidebar's coffee button shares it through its screen-reader alert.
+function expectFailureInSettingsAndSidebar(message: string) {
+	const shown = screen.getAllByText(message);
+	const sidebar = (el: HTMLElement) => el.matches('span.sr-only[role="alert"]');
+	expect(shown.filter((el) => !sidebar(el)).length).toBeGreaterThan(0);
+	expect(shown.filter(sidebar)).toHaveLength(1);
+}
+
 describe("combined mobile wake with the shared hook", () => {
 	it("turns the Settings switch on when the sidebar starts wake on a lid-capable Mac", async () => {
 		await showCombinedMobile();
@@ -199,7 +208,7 @@ describe("combined mobile wake with the shared hook", () => {
 			? { error: "lid registration failed" } : post(path, options));
 		await showCombinedMobile();
 		await userEvent.click(screen.getByRole("switch", { name: "Keep this Mac awake" }));
-		await screen.findByText("lid registration failed");
+		await waitFor(() => expectFailureInSettingsAndSidebar("lid registration failed"));
 		expect(state.sessions).toEqual(before.sessions);
 		expect(state.active).toBe(before.active);
 		expect(state.paused).toBe(before.paused);
@@ -238,7 +247,7 @@ describe("combined mobile wake with the shared hook", () => {
 		await showCombinedMobile();
 		const toggle = screen.getByRole("switch", { name: "Keep this Mac awake" });
 		await userEvent.click(toggle);
-		await screen.findByText("desktop start failed");
+		await waitFor(() => expectFailureInSettingsAndSidebar("desktop start failed"));
 		expect(toggle).toBeChecked();
 		expect(toggle).toBeEnabled();
 		expect(mobile.keepAwake.lidClosed).toBe(true);
@@ -383,7 +392,7 @@ describe("shared Stay Awake controls", () => {
 		state.reason = reason;
 		await act(async () => { await client.invalidateQueries({ queryKey: awakeQueryKey }); });
 		expect(coffee()).toHaveAttribute("aria-pressed", "true");
-		await waitFor(() => expect(screen.getByTestId("awake-inactive-indicator")).toHaveClass("size-2.5"));
+		await waitFor(() => expect(screen.getByTestId("awake-inactive-indicator")).toHaveClass("size-icon-glyph"));
 		expect(coffee().querySelector("[data-nav-row-highlight]")).not.toHaveClass("bg-interactive-active");
 		expect(coffee()).toHaveAccessibleDescription(explanation);
 		await userEvent.hover(coffee());
@@ -399,15 +408,15 @@ describe("shared Stay Awake controls", () => {
 		state.paused = true;
 		state.reason = "low_battery";
 		await show();
-		expect(screen.getByTestId("awake-inactive-indicator")).toHaveClass("icon-triangle-alert", "size-2.5", "text-error", "-right-1", "-top-1");
-		expect(coffee().querySelector(".icon-coffee")).toHaveClass("size-icon-md");
+		expect(screen.getByTestId("awake-inactive-indicator")).toHaveClass("icon-triangle-alert", "size-icon-glyph", "text-error", "-right-1", "-top-1");
+		expect(coffee().querySelector(".icon-coffee")).toHaveClass("size-icon-sm");
 		expect(coffee()).toHaveAccessibleDescription("Paused: battery below 10%.\nResumes after charging.");
 		state.paused = false;
 		state.reason = "";
 		state.active = true;
 		await act(async () => { await client.invalidateQueries({ queryKey: awakeQueryKey }); });
 		await waitFor(() => expect(screen.queryByTestId("awake-inactive-indicator")).toBeNull());
-		expect(coffee().querySelector(".icon-coffee")).toHaveClass("size-icon-md");
+		expect(coffee().querySelector(".icon-coffee")).toHaveClass("size-icon-sm");
 		expect(coffee().querySelector("[data-nav-row-highlight]")).toHaveClass("bg-interactive-active");
 		expect(test.post).not.toHaveBeenCalled();
 	});
@@ -469,7 +478,6 @@ describe("shared Stay Awake controls", () => {
 		for (let i = 1; i < clicks; i++) {
 			fireEvent.click(coffee());
 			expect(coffee()).toBeEnabled();
-			expect(coffee()).toHaveClass("cursor-pointer");
 			await waitFor(() => expect(coffee()).toHaveAttribute("aria-pressed", String((i + 1) % 2 === 1)));
 		}
 		const wanted = clicks % 2 === 1;
@@ -532,7 +540,7 @@ describe("shared Stay Awake controls", () => {
 		await waitFor(() => expect(coffee()).toBeEnabled());
 		expect(coffee()).toHaveAttribute("aria-pressed", "false");
 		expect(coffee().querySelector("[data-nav-row-highlight]")).not.toHaveClass("bg-interactive-active");
-		expect(coffee()).toHaveAccessibleDescription("Couldn’t update Stay Awake. Try again.");
+		expect(coffee()).toHaveAccessibleDescription(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./);
 	});
 
 	it.each(["active", "safety stop", "timeout", "status error", "hung status"])("shows optimistic feedback until native acknowledgement settles (%s)", async (outcome) => {
@@ -556,7 +564,6 @@ describe("shared Stay Awake controls", () => {
 			for (let i = 0; i < 4; i++) {
 				expect(coffee()).not.toHaveAttribute("aria-busy");
 				expect(coffee()).toHaveAttribute("aria-pressed", "true");
-				expect(coffee()).toHaveClass("cursor-pointer");
 				expect(coffee().querySelector("[data-nav-row-highlight]")).toHaveClass("bg-interactive-active");
 				expect(coffee()).toHaveAccessibleDescription(/Stay Awake is on/);
 				expect(coffee()).toBeEnabled();
@@ -702,7 +709,7 @@ describe("footer Stay Awake menu row", () => {
 		const row = await screen.findByTestId("awake-menu-item");
 		await waitFor(() => expect(row).not.toHaveAttribute("data-disabled"));
 		await user.click(row);
-		await screen.findByText("Couldn’t update Stay Awake. Try again.");
+		await screen.findByText(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./);
 		expect(row).toHaveAttribute("aria-checked", "false");
 
 		await user.keyboard("{Escape}");
@@ -710,6 +717,6 @@ describe("footer Stay Awake menu row", () => {
 		expect(trigger).toHaveAttribute("data-attention", "true");
 
 		await user.click(trigger);
-		expect(await screen.findByText("Couldn’t update Stay Awake. Try again.")).toBeVisible();
+		expect(await screen.findByText(/Couldn’t update Stay Awake\.\s+Stay Awake is off\. Click to turn on\./)).toBeVisible();
 	});
 });

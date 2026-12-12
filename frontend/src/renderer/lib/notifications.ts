@@ -4,6 +4,7 @@ import type { components } from "../../api/schema";
 import { aoBridge } from "./bridge";
 import { apiClient, getApiBaseUrl, subscribeApiBaseUrl } from "./api-client";
 import { computeSseRetryDelayMs } from "./sse-backoff";
+import { captureRendererEvent } from "./telemetry";
 import { hasDaemonEventStreams, openDaemonEventSource, type DaemonEventSource } from "./daemon-event-source";
 
 export type NotificationDTO = components["schemas"]["NotificationResponse"];
@@ -548,13 +549,20 @@ export function createNotificationsTransport(
 				const inserted = mergeUnreadNotification(queryClient, event.notification);
 				mergeRecentNotification(queryClient, event.notification);
 				if (inserted) {
+					const { id, type } = event.notification;
 					void aoBridge.notifications.show({
-						id: event.notification.id,
+						id,
 						title: event.notification.title,
 						body: event.notification.body || undefined,
-						type: event.notification.type,
+						type,
 						watched: event.watched,
-					});
+					}).then((shown) => {
+						// The daemon sends the in_app and mobile_push events; the OS
+						// toast is only known here.
+						if (shown?.toasted || shown?.heldOut) {
+							void captureRendererEvent("ao.notifications.sent", { type, channel: "desktop_os", notification_id: id, held_out: shown.heldOut });
+						}
+					}, () => undefined);
 				}
 			};
 

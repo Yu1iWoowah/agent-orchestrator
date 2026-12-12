@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { useTranslation } from "react-i18next";
 import type { components } from "../../../../api/schema";
 import { agentAccountProviderFor, agentAccountsQueryKeyFor, fetchAgentAccounts, followsSavedAccount } from "../../../hooks/useAgentAccounts";
+import { useAncestorsUntilFlag } from "../../../hooks/useElementFlag";
 import { agentAuthPlansQueryKeyForHost, probeAgentAuth, useAgentAuthPlans, useStartAgentAuth } from "../../../hooks/useAgentAuth";
 import { agentModelsQueryOptions, invalidateAgentModelCatalogs, refreshAgentModels } from "../../../hooks/useAgentModelsQuery";
 import { CLOUD_VERSIONED_HARNESSES, describeCloudHarness, useCloudHarnessVersions } from "../../../hooks/useCloudHarnessVersions";
@@ -58,7 +59,7 @@ import { cloudNeedsAttention, type HarnessCloudState } from "./HarnessCloudLine"
 import { HarnessLoginPanel } from "./HarnessLoginPanel";
 import { HarnessSavedKeys } from "./HarnessSavedKeys";
 import { closeAuthTerminal, type AuthTerminalWorkflow } from "./HarnessAuthTerminalPanel";
-import { diagnosticsText, healthText, machineText } from "./harness-diagnostics";
+import { diagnosticsText, healthText, machineText, updateDiagnosticsText } from "./harness-diagnostics";
 import { HarnessHealthTab } from "./HarnessHealthTab";
 import { FOCUS_HIGHLIGHT_MS, HARNESS_TAB_CLASS, HARNESS_TABS_CLASS, HarnessStatusDot, useWideLayout, type HarnessDetailTab } from "./harness-ui";
 import { HarnessModelsPanel, MULTI_PROVIDER_HARNESSES } from "./HarnessModelsPanel";
@@ -154,7 +155,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	const focusHandledRef = useRef(false);
 	const focusPrimaryActionRef = useRef(false);
 	const focusDiagnosticsRef = useRef(false);
-	// The failure a notice shortcut reported, kept for the Health report until
+	// The failure a notice shortcut reported, kept for the update diagnostics until
 	// a later attempt supersedes it: one started here, or a new job in the shared query.
 	const [noticeError, setNoticeError] = useState<{ agentId: AgentId; error: string; jobStartedAt?: string } | null>(null);
 	const currentNoticeError = (agentId: AgentId) => noticeError?.agentId === agentId
@@ -366,19 +367,20 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		if (focusHandledRef.current || !targetAgentId) return;
 		if (agents.isPending || installers.isPending || jobs.isPending || authPlans.isPending) return;
 		focusHandledRef.current = true;
-		// A failed update notice lands here: open that attempt's job diagnostics
-		// ready to copy. A failure with no job of its own, or one whose job has
-		// since been replaced, opens the Health report with the error it showed.
+		// A failed update notice lands here: open the update diagnostics under
+		// the Account tab's update row, ready to copy. They show that attempt's
+		// job; a failure with no job of its own, or one whose job has since been
+		// replaced, shows the error the notice showed instead.
 		const targetJob = jobMap.get(targetAgentId);
-		if (showDiagnostics?.jobStartedAt && targetJob?.startedAt === showDiagnostics.jobStartedAt && describe(targetAgentId).hasDiagnostics) {
+		const jobMatches = Boolean(showDiagnostics?.jobStartedAt && targetJob?.startedAt === showDiagnostics.jobStartedAt && describe(targetAgentId).hasDiagnostics);
+		if (showDiagnostics?.error && !jobMatches) setNoticeError({ agentId: targetAgentId, error: showDiagnostics.error, jobStartedAt: targetJob?.startedAt ?? undefined });
+		if (jobMatches || showDiagnostics?.error) {
 			focusDiagnosticsRef.current = true;
 			setExpandedDiagnostics((current) => ({ ...current, [targetAgentId]: true }));
-			openDetail(targetAgentId);
 		} else {
 			focusPrimaryActionRef.current = true;
-			if (showDiagnostics?.error) setNoticeError({ agentId: targetAgentId, error: showDiagnostics.error, jobStartedAt: targetJob?.startedAt ?? undefined });
-			openDetail(targetAgentId, showDiagnostics ? "health" : "account");
 		}
+		openDetail(targetAgentId);
 		setHighlightedAgentId(targetAgentId);
 		highlightTimerRef.current = window.setTimeout(() => setHighlightedAgentId(null), FOCUS_HIGHLIGHT_MS);
 	}, [agents.isPending, authPlans.isPending, installers.isPending, jobs.isPending, showDiagnostics, targetAgentId]);
@@ -615,9 +617,12 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 	};
 
 	/** Diagnostics plus the machine they were taken on. */
-	const copyDiagnostics = async (agentId: AgentId, job: InstallJob) => {
+	const copyDiagnostics = async (agentId: AgentId, job: InstallJob | undefined) => {
 		const machine = await machineText(queryClient, hostId ? client : undefined);
-		await copyText(agentId, [diagnosticsText(agentId, job), healthReport(describe(agentId)), machine].filter(Boolean).join("\n\n"));
+		// A notice failure the job does not describe replaces the job's own diagnostics.
+		const noticeFailure = currentNoticeError(agentId);
+		const failure = noticeFailure ? updateDiagnosticsText(agentId, noticeFailure) : job ? diagnosticsText(agentId, job) : "";
+		await copyText(agentId, [failure, healthReport(describe(agentId)), machine].filter(Boolean).join("\n\n"));
 	};
 
 	const copyText = async (agentId: AgentId, text: string) => {
@@ -937,6 +942,7 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			copied={copiedAgent === agentId}
 			diagnosticsExpanded={expandedDiagnostics[agentId] === true}
 			onToggleDiagnostics={() => setExpandedDiagnostics((current) => ({ ...current, [agentId]: !current[agentId] }))}
+			updateError={currentNoticeError(agentId)}
 			onCopyDiagnostics={(job) => void copyDiagnostics(agentId, job)}
 			onInstall={(methodId) => void startAgentOperation(agentId, methodId, "install")}
 			onSelectMethod={(methodId) => setSelectedMethods((current) => ({ ...current, [agentId]: methodId }))}
@@ -977,11 +983,13 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		return () => body.removeEventListener("scroll", toTop);
 	}, []);
 
+	useAncestorsUntilFlag(layoutRef, ".settings-thin-scrollbar", "data-harness-detail-ancestor", true);
+
 	return (
 		<>
 			{installers.error || authPlans.error || agents.error || jobs.error ? (
 				<div className="flex items-center gap-2 rounded-md border border-error/30 bg-error/10 px-3 py-2 text-xs text-error">
-					<TriangleAlert className="size-4" aria-hidden="true" />
+					<TriangleAlert className="size-icon-md" aria-hidden="true" />
 					{jobs.error instanceof Error ? jobs.error.message : t("settings.harness.loadFailed")}
 				</div>
 			) : null}
@@ -1020,17 +1028,17 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 								<span className={cn("min-w-0 flex-1 truncate text-sm", details.isInstalled || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
 								{/* One status slot: progress replaces the update icon while an install, update or login runs. */}
 								{/* AO Cloud's side shares it: one mark per harness, whichever places it covers. */}
-								{details.busy || cloudSide?.pending ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-4 animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.busy ? details.progressLabel : t("settings.harness.updating")}</span></span>
-									: details.authBusy ? <LoaderCircle className="size-4 shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
+								{details.busy || cloudSide?.pending ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.busy ? details.progressLabel : t("settings.harness.updating")}</span></span>
+									: details.authBusy ? <LoaderCircle className="size-icon-md shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
 									: localUpdate || cloudUpdate ? <CircleArrowUp
-										className="size-4 shrink-0 text-settings-muted"
+										className="size-icon-md shrink-0 text-settings-muted"
 										aria-label={localUpdate && cloudUpdate ? (hostId ? t("settings.harness.cloud.updatesAvailableBoth", { host: labelForHost(hostId) ?? hostId }) : t("settings.harness.cloud.updatesAvailableBothLocal"))
 											: localUpdate ? t("settings.harness.versionAvailable", { version: versionLabel(details.advisory!.latestVersion!) })
 											: t("settings.harness.cloud.versionAvailable", { version: versionLabel(cloudSide!.details!.latestVersion!) })}
 										role="img"
 									/>
 									: details.listTone === "error" || cloudNeedsAttention(cloudSide) ? <HarnessStatusDot tone="error" /> : null}
-								{split ? null : <ChevronRight className="size-4 shrink-0 text-settings-muted" aria-hidden="true" />}
+								{split ? null : <ChevronRight className="size-icon-md shrink-0 text-settings-muted" aria-hidden="true" />}
 							</Pressable>;
 						})}
 						{rows.length === 0 ? <p className="px-3 py-6 text-center text-sm text-settings-muted">{t("settings.harness.noResults")}</p> : null}

@@ -8,11 +8,13 @@ import { useTerminalSession, type AttachableTerminal } from "../hooks/useTermina
 import { useUiStore } from "../stores/ui-store";
 import { safeTerminalFind } from "./TerminalSearch";
 import { XtermTerminal } from "./XtermTerminal";
+import { terminalUrlRegex } from "../lib/terminal-web-link";
 
 const state = vi.hoisted(() => ({
 	fit: vi.fn(),
 	lifecycle: [] as string[],
 	linkHandler: null as null | ((event: MouseEvent, uri: string) => void),
+	linkUrlRegex: undefined as RegExp | undefined,
 	queueViewportSyncOnOpen: false,
 	sessionLinkProvider: null as null | {
 		provideLinks: (
@@ -309,8 +311,9 @@ vi.mock("@xterm/addon-unicode11", () => ({
 
 vi.mock("@xterm/addon-web-links", () => ({
 	WebLinksAddon: class FakeWebLinksAddon {
-		constructor(handler?: (event: MouseEvent, uri: string) => void) {
+		constructor(handler?: (event: MouseEvent, uri: string) => void, options?: { urlRegex?: RegExp }) {
 			state.linkHandler = handler ?? null;
+			state.linkUrlRegex = options?.urlRegex;
 		}
 	},
 }));
@@ -2863,6 +2866,7 @@ describe("XtermTerminal", () => {
 		// A left-click on an http(s) link is reported to the parent (which shows it
 		// in the AO Browser panel); it must NOT spawn a system-browser window.
 		expect(state.linkHandler).toBeTypeOf("function");
+		expect(state.linkUrlRegex).toBe(terminalUrlRegex);
 		state.linkHandler!({} as MouseEvent, "https://example.com");
 
 		expect(onLinkOpen).toHaveBeenCalledWith("https://example.com");

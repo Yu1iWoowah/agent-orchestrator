@@ -15,6 +15,7 @@ const fixtures = vi.hoisted(() => ({
 	ping: vi.fn(async (_config: unknown) => {}),
 	phoneOffline: false,
 	routeId: "a",
+	routeKey: undefined as string | undefined,
 	forget: vi.fn(),
 	alert: vi.fn(),
 	push: vi.fn(),
@@ -50,7 +51,7 @@ vi.mock("expo-router", async () => {
 			Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton") }),
 		},
 		useFocusEffect: (effect: () => void) => React.useEffect(effect, [effect]),
-		useLocalSearchParams: () => ({ id: fixtures.routeId }),
+		useLocalSearchParams: () => ({ id: fixtures.routeId, key: fixtures.routeKey }),
 		useNavigation: () => navigation,
 		useRouter: () => router,
 	};
@@ -126,6 +127,7 @@ beforeEach(() => {
 	fixtures.focused.current = true;
 	fixtures.phoneOffline = false;
 	fixtures.routeId = "a";
+	fixtures.routeKey = undefined;
 	fixtures.followHostId.mockReset();
 	fixtures.followHostId.mockImplementation((held: { id: string }) => held.id);
 	fixtures.platform.Version = 34;

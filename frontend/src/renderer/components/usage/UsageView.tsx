@@ -106,7 +106,7 @@ export function UsageView() {
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col bg-background">
-			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Gauge className="size-icon-md" aria-hidden="true" />}>{t("usage.title")}</PageTopbarTitle>} />
+			<PageTopbar lead={<PageTopbarTitle as="h1" icon={<Gauge className="size-icon-sm" aria-hidden="true" />}>{t("usage.title")}</PageTopbarTitle>} />
 			<div className="shrink-0">
 				<div className="mx-auto w-full max-w-6xl px-6 pt-3">
 					<div className="flex min-h-control-md items-center gap-2">
@@ -114,7 +114,7 @@ export function UsageView() {
 							{views.map((view) => (
 								<Button key={view} type="button" size="sm" variant="ghost" aria-pressed={tab === view} onClick={() => setTab(view)} className={view === "windows" ? "gap-1.5" : undefined}>
 									{t(`usage.view.${view}`)}
-									{view === "windows" ? <Badge className="h-4 px-1.5 text-2xs font-normal">{t("usage.windows.experimental")}</Badge> : null}
+									{view === "windows" ? <Badge className="h-4 px-1.5 text-caption font-normal">{t("usage.windows.experimental")}</Badge> : null}
 								</Button>
 							))}
 						</div>

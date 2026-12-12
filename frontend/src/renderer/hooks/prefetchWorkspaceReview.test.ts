@@ -1,3 +1,4 @@
+
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceFilesResponse, WorkspaceFileSummary } from "./useSessionWorkspaceFiles";
@@ -10,6 +11,8 @@ import {
 import { CHECKED_OUT_BRANCH, DEFAULT_FILES_SELECTION, buildReviewTarget, isLegacyManifest, normalizeChanges } from "../lib/files-review-selection";
 
 const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
+
+vi.mock("../lib/workspace-file-events", () => ({ subscribeWorkspaceFileChanges: () => () => {} }));
 
 vi.mock("../lib/api-client", () => ({
 	apiClient: { POST: postMock, GET: getMock },

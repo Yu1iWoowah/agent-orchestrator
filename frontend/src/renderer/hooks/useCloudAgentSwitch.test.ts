@@ -5,6 +5,8 @@ import { agentSwitchTarget, useCloudAgentSwitch } from "./useCloudAgentSwitch";
 
 const mocks = vi.hoisted(() => ({
 	agentSwitchHarnesses: [] as string[],
+	chatHarnesses: ["claude-code", "codex", "cursor"] as string[],
+	agyValidation: undefined as string | undefined,
 	start: vi.fn(),
 	transition: undefined as unknown,
 	starting: false,
@@ -18,13 +20,14 @@ vi.mock("./useCloudCp", () => ({
 
 vi.mock("./useCloudMeUserId", () => ({ useCloudMeUserId: () => mocks.meUserId }));
 vi.mock("./useCloudOffering", () => ({
-	useCloudOffering: () => ({ agentSwitchHarnesses: mocks.agentSwitchHarnesses, chatHarnesses: ["claude-code", "codex", "cursor"] }),
+	useCloudOffering: () => ({ agentSwitchHarnesses: mocks.agentSwitchHarnesses, chatHarnesses: mocks.chatHarnesses }),
 }));
 vi.mock("./useProviderConnections", () => ({
 	useProviderConnections: () => ({ data: [
 		{ provider: "claude-code", label: "default", validationState: "valid" },
 		{ provider: "opencode", label: "default", validationState: "valid" },
 		{ provider: "cursor", label: "default", validationState: "invalid" },
+		...(mocks.agyValidation ? [{ provider: "agy", label: "default", validationState: mocks.agyValidation }] : []),
 	] }),
 }));
 vi.mock("./useSessionInterfaceTransition", async (original) => ({
@@ -40,6 +43,8 @@ const session: WorkspaceSession = {
 describe("useCloudAgentSwitch", () => {
 	beforeEach(() => {
 		mocks.agentSwitchHarnesses = ["claude-code", "codex", "cursor", "opencode"];
+		mocks.chatHarnesses = ["claude-code", "codex", "cursor"];
+		mocks.agyValidation = undefined;
 		mocks.start.mockReset().mockResolvedValue({});
 		mocks.transition = undefined;
 		mocks.starting = false;

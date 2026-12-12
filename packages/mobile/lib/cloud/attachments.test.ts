@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { cloudConversationSnapshot } from "./conversation";
 import { createCloudClient } from "./client";
-import { attachmentSizeLabel, cloudAttachmentLimit, cloudAttachmentName, hexDigest, uploadCloudFile } from "./attachments";
+import { attachmentSizeLabel, cloudAttachmentLimit, cloudAttachmentName, hexDigest, sessionAttachmentLimit, uploadCloudFile } from "./attachments";
 import type { CloudClientEvent, CloudSession } from "./types";
 
 const session: CloudSession = {
@@ -12,6 +12,7 @@ const session: CloudSession = {
 const event = (sequence: number, type: string, payload: Record<string, unknown>): CloudClientEvent => ({ sessionId: "s1", sequence, type, payload, createdAt: "2026-11-05T00:00:00Z" });
 
 describe("cloud attachments", () => {
+
 	it("are offered only where the organization's control plane takes them", () => {
 		expect(cloudAttachmentLimit({ offering: { providers: [], defaultProvider: "", billingMode: "off", kind: "b2b", features: ["attachments"], maxAttachmentBytes: 25 << 20 } })).toBe(25 << 20);
 		expect(cloudAttachmentLimit({ offering: { providers: [], defaultProvider: "", billingMode: "off", kind: "b2b", features: [] } })).toBeUndefined();

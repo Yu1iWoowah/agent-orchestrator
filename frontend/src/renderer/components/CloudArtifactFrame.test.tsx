@@ -10,7 +10,7 @@ vi.mock("../lib/cloud-cp/renderer-client", () => ({ cloudCpFetch: async () => ne
 const ROOT = "https://cp.test/api/cloud/v1/artifact-files/token/";
 
 describe("CloudArtifactFrame", () => {
-	let navigate: (navigation: { url: string; status: number }) => void = () => {};
+	let navigate: (navigation: { url: string; status: number; frameName?: string }) => void = () => {};
 
 	beforeEach(() => {
 		mocks.status = 200;
@@ -87,6 +87,7 @@ describe("CloudArtifactFrame", () => {
 		const framed: string[] = [];
 		const first = renderThumbnail((state) => framed.push(state));
 		const frame = await screen.findByTitle("index.html");
+		expect(frame.getAttribute("name")).toMatch(/^ao-cloud-frame-/);
 		// Framed but not loaded yet: the card keeps waiting.
 		expect(framed.at(-1)).toBe("loading");
 		fireEvent.load(frame);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampZoom, MAX_FRAME_ZOOM, pinchZoom, unzoomed, unzoomPoint } from "./frameZoom";
+import { boundToImage, clampZoom, doubleTapTo, liftAboveKeyboard, pinchTo, readingTopCentre, MAX_FRAME_ZOOM, panZoom, pinchZoom, readingZoom, toggleZoom, unzoomed, unzoomPoint } from "./frameZoom";
 
 const size = { width: 400, height: 600 };
 

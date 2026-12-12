@@ -24,9 +24,8 @@ beforeEach(() => resetAgentLoginLifecycle());
 // instance. Register the matchers on the active test runtime as well.
 expect.extend(jestDomMatchers);
 
-// Guard: src/main/** tests run in the Node.js environment (no DOM). vitest still
-// routes setupFiles here, so only install the DOM stubs when a DOM exists.
-// ponytail: single guard; node env has no DOM to stub.
+// Guard: Node-environment tests have no DOM, so skip loading jest-dom,
+// i18n catalogs, and DOM stubs unless a window exists.
 if (typeof window !== "undefined") {
 	const { cleanup } = await import("@testing-library/react/pure");
 
@@ -138,10 +137,9 @@ if (typeof window !== "undefined") {
 		});
 	};
 	installLocalStorage();
-	// Interface v2 is on by default. Existing tests expect the classic UI unless
-	// they opt in, so start with it off; a test that wants it sets
-	// `newDesktopUi: true` on the store (or clears localStorage before booting).
-	localStorageStub.setItem("ao.newDesktopUi", "false");
+	// Modular sidebar is on by default in Developer mode. Existing tests expect the
+	// classic right sidebar unless they set `modularSidebar: true` on the store.
+	localStorageStub.setItem("ao.modularSidebar", "false");
 	// A test can spy on the getter and return a Storage that has no clear().
 	// The next file's beforeEach calls clear(). Put the stub back first.
 	beforeEach(() => {
@@ -233,6 +231,8 @@ if (typeof window !== "undefined") {
 			onMaximized: () => () => undefined,
 			isFullScreen: async () => false,
 			onFullScreen: () => () => undefined,
+			isFocused: async () => true,
+			onFocused: () => () => undefined,
 		},
 		theme: {
 			set: async () => undefined,
@@ -240,7 +240,6 @@ if (typeof window !== "undefined") {
 			persistTerminal: async () => undefined,
 			setWindowBackground: async () => undefined,
 			setWindowTranslucent: async () => undefined,
-			setInterfaceV2: async () => undefined,
 		},
 		menu: {
 			action: async () => undefined,
@@ -278,6 +277,7 @@ if (typeof window !== "undefined") {
 		},
 		cloudArtifact: {
 			fetch: async () => new Uint8Array(),
+			fetchShared: async () => ({ bytes: new Uint8Array(), name: "", contentType: "" }),
 			openFolder: async () => undefined,
 			onFrameNavigated: () => () => undefined,
 		},
@@ -342,6 +342,10 @@ if (typeof window !== "undefined") {
 			openArtifactInBrowser: async () => undefined,
 			copyWorkspacePath: async () => undefined,
 		},
+		localFile: {
+			inspect: async () => { throw new Error("That file no longer exists."); },
+			openInDefaultApp: async () => ({ outcome: "opened" as const }),
+		},
 		telemetry: {
 			getBootstrap: async () => null,
 			getAnalyticsOptOut: async () => false,
@@ -350,10 +354,13 @@ if (typeof window !== "undefined") {
 			setCloudUser: async () => false,
 			getGithubLogin: async () => null,
 			getLifetimeSessions: async () => null,
+			getDaemonVersion: async () => null,
+			getSessionStates: async () => null,
 			takeLaunchStart: async () => null,
 			takeResourceSummary: async () => null,
 			launchSteps: async () => null,
 			claimFirstOpen: async () => "ineligible" as const,
+			claimWebDownload: async () => null,
 			sendExitFeedbackEvent: () => undefined,
 			getPolicy: async () => ({ eventsEnabled: false, consentGeneration: "test", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false }),
 			setEventsEnabled: async () => ({ eventsEnabled: false, consentGeneration: "test", updatedAt: new Date(0).toISOString(), acknowledged: false, state: "applied", environmentVeto: true, durabilitySupported: false }),
@@ -452,6 +459,7 @@ if (typeof window !== "undefined") {
 			selectProfile: async () => undefined,
 			notifyPanelUsed: () => undefined,
 			notifyPanelBlur: () => undefined,
+			onUsage: () => () => undefined,
 			onFocusLocation: () => () => undefined,
 			onFindOpen: () => () => undefined,
 			onReopenClosedTab: () => () => undefined,
@@ -506,6 +514,10 @@ if (typeof window !== "undefined") {
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
 		},
+		attention: {
+			get: async () => false,
+			onChange: () => () => undefined,
+		},
 		notifications: {
 			show: async () => undefined,
 			setBadge: async () => undefined,
@@ -520,6 +532,7 @@ if (typeof window !== "undefined") {
 			onOpenSession: () => () => undefined,
 		},
 		appState: {
+			firstRunLaunch: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -597,6 +610,9 @@ if (typeof window !== "undefined") {
 				throw new Error("not available in tests");
 			},
 			onSessionChanged: () => () => undefined,
+			onSignInState: () => () => undefined,
+			completeSignInLink: async () => ({ ok: false as const, reason: "invalid_link" as const }),
+			setSignInLinkPromptOpen: () => undefined,
 			onOpenShareLink: () => () => undefined,
 			takePendingShareLink: async () => null,
 			pushFolderToRepository: async () => ({ status: "error", code: "invalid_request", message: "not available in tests" }),

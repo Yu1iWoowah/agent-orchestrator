@@ -7,7 +7,6 @@ import { ArrowLeft, Bell, Check, ChevronRight, CircleAlert, Coffee, Loader2, Sma
 import { effectiveShortcutBindings, shortcutBindingKeys, type AppShortcutId } from "../../shared/shortcuts";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type AnimationEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { useCommandPaletteEnabled } from "../hooks/useCommandPaletteEnabled";
 import { useCloudCp } from "../hooks/useCloudCp";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { cloudSessionsQueryKey, useWorkspaceQuery, workspaceQueryKey } from "../hooks/useWorkspaceQuery";
@@ -151,8 +150,89 @@ function isRowNavigationKey(event: { key: string; ctrlKey: boolean }): boolean {
 // Memoized: it takes no props, so the shell's re-renders (several per route
 // change) skip the closed palette.
 export const CommandPalette = memo(function CommandPalette() {
+	const isOpen = useUiStore((s) => s.isCommandPaletteOpen);
+	const setOpen = useUiStore((s) => s.setCommandPaletteOpen);
+	const [mounted, setMounted] = useState(isOpen);
+	const [keepMounted, setKeepMounted] = useState(false);
+	const [quickOpenNonce, setQuickOpenNonce] = useState(0);
+	const pendingQuickOpenRef = useRef(false);
+	const keepMountedRef = useRef(false);
+	keepMountedRef.current = keepMounted;
+	const dismissRef = useRef<(() => void) | null>(null);
+	const returnFocusRef = useRef<Element | null>(null);
+
+	useEffect(() => {
+		if (isOpen) {
+			if (!mounted) returnFocusRef.current = document.activeElement;
+			setMounted(true);
+			return;
+		}
+		if (!mounted || keepMounted) return;
+		const timer = window.setTimeout(() => {
+			if (!useUiStore.getState().isCommandPaletteOpen && !keepMountedRef.current) {
+				setMounted(false);
+			}
+		}, 300);
+		return () => window.clearTimeout(timer);
+	}, [isOpen, keepMounted, mounted]);
+
+	useAppShortcut(
+		"command-palette",
+		() => {
+			if (isOpen) {
+				dismissRef.current?.();
+				return;
+			}
+			if (isDialogOrMenuOpen()) return;
+			pendingQuickOpenRef.current = false;
+			returnFocusRef.current = document.activeElement;
+			setMounted(true);
+			setOpen(true);
+		},
+	);
+
+	useAppShortcut(
+		"quick-open-file",
+		() => {
+			if (isOpen) {
+				dismissRef.current?.();
+				return;
+			}
+			if (isDialogOrMenuOpen()) return;
+			returnFocusRef.current = document.activeElement;
+			pendingQuickOpenRef.current = true;
+			setQuickOpenNonce((n) => n + 1);
+			setMounted(true);
+			setOpen(true);
+		},
+	);
+
+	if (!mounted) return null;
+	return (
+		<CommandPaletteBody
+			dismissRef={dismissRef}
+			onKeepMountedChange={setKeepMounted}
+			pendingQuickOpenRef={pendingQuickOpenRef}
+			quickOpenNonce={quickOpenNonce}
+			returnFocusRef={returnFocusRef}
+		/>
+	);
+});
+
+const CommandPaletteBody = memo(function CommandPaletteBody({
+	dismissRef,
+	onKeepMountedChange,
+	pendingQuickOpenRef,
+	quickOpenNonce,
+	returnFocusRef,
+}: {
+	dismissRef: { current: (() => void) | null };
+	onKeepMountedChange: (keep: boolean) => void;
+	pendingQuickOpenRef: { current: boolean };
+	quickOpenNonce: number;
+	returnFocusRef: { current: Element | null };
+}) {
 	const { i18n, t } = useTranslation();
-	const enabled = useCommandPaletteEnabled();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const cloud = useCloudCp();
@@ -178,11 +258,12 @@ export const CommandPalette = memo(function CommandPalette() {
 	const [selectedValue, setSelectedValue] = useState("");
 	const [error, setError] = useState<string | null>(null);
 	const [pendingId, setPendingId] = useState<string | null>(null);
-	const [reviewStatesSnapshot, setReviewStatesSnapshot] = useState<Readonly<Record<string, PRReviewState[]>>>();
+	const [reviewStatesSnapshot, setReviewStatesSnapshot] = useState<Readonly<Record<string, PRReviewState[]>>>(EMPTY_REVIEW_STATES);
 	const [reviewActionsReady, setReviewActionsReady] = useState(false);
-	const [createProjectFlowMounted, setCreateProjectFlowMounted] = useState(false);
+	const [createProjectFlowStatus, setCreateProjectFlowStatus] = useState<"idle" | "opening" | "open">("idle");
 	const [createProjectFlowOpenSignal, setCreateProjectFlowOpenSignal] = useState(0);
 	const [createProjectFlowPendingOpen, setCreateProjectFlowPendingOpen] = useState(false);
+	const createProjectFlowMounted = createProjectFlowStatus !== "idle";
 	// The action that holds the palette, so a finished older one can't release a
 	// newer one that is still running.
 	const pendingRef = useRef<symbol | null>(null);
@@ -198,11 +279,9 @@ export const CommandPalette = memo(function CommandPalette() {
 	viewRef.current = view;
 	const closeResetTimerRef = useRef<number | null>(null);
 	const inputRef = useRef<HTMLInputElement>(null);
-	// Where focus was when the palette opened, so closing hands it back.
-	const returnFocusRef = useRef<Element | null>(null);
 	useEffect(() => useUiStore.subscribe((state, previous) => {
 		if (state.isCommandPaletteOpen && !previous.isCommandPaletteOpen) returnFocusRef.current = document.activeElement;
-	}), []);
+	}), [returnFocusRef]);
 	// Every list view types into the search field: on open, after Back and
 	// after leaving New task. The dialog's focus trap would otherwise pick
 	// its first button.
@@ -231,7 +310,7 @@ export const CommandPalette = memo(function CommandPalette() {
 	const headingAvatars = useProjectAvatars(avatarProjects);
 	const actionsHeading = currentProject ? (
 		<span className="inline-flex min-w-0 items-center gap-2.5">
-			<span className="flex size-icon-base shrink-0 items-center justify-center" aria-hidden="true">
+			<span className="flex size-icon-md shrink-0 items-center justify-center" aria-hidden="true">
 				<ProjectIcon avatarUrl={headingAvatars.get(projectAvatarKey(currentProject))} className="size-icon-sm" expanded={false} name={currentProject.name} seed={currentProject.path || currentProject.id} />
 			</span>
 			<span className="truncate">{currentProject.name}</span>
@@ -240,7 +319,7 @@ export const CommandPalette = memo(function CommandPalette() {
 	// The session's own sidebar mark: spinner, alert, PR state or read dot.
 	const sessionHeading = currentSession ? (
 		<span className="inline-flex min-w-0 items-center gap-2.5">
-			<span className="flex size-icon-base shrink-0 items-center justify-center" aria-hidden="true">
+			<span className="flex size-icon-md shrink-0 items-center justify-center" aria-hidden="true">
 				<SessionStatusDot indicator={getSessionRowIndicator(currentSession)} session={currentSession} />
 			</span>
 			<span className="truncate">{currentSession.title}</span>
@@ -360,7 +439,7 @@ export const CommandPalette = memo(function CommandPalette() {
 			const reviewStatesBySessionId: Record<string, PRReviewState[]> = {};
 			results.forEach((result, index) => {
 				const session = sessionsWithOpenPRs[index];
-				if (session && result.data && !result.isFetching && !result.isError) {
+				if (session && result.data && !result.isFetching && !result.isStale && !result.isError) {
 					reviewStatesBySessionId[session.id] = result.data.reviews ?? [];
 				}
 			});
@@ -398,8 +477,9 @@ export const CommandPalette = memo(function CommandPalette() {
 	const locale = useLocaleStore((s) => s.locale);
 	const terminalClickMode = useUiStore((s) => s.terminalClickMode);
 	const chatSendKeyMode = useUiStore((s) => s.chatSendKeyMode);
+	const chatFollowUpMode = useUiStore((s) => s.chatFollowUpMode);
 	const windowTranslucency = useUiStore((s) => s.windowTranslucency);
-	const newDesktopUi = useUiStore((s) => s.newDesktopUi);
+	const pointerCursor = useUiStore((s) => s.pointerCursor);
 	const projectAvatars = useUiStore((s) => s.projectAvatars);
 	const renderMath = useUiStore((s) => s.renderMath);
 	const navigationGestures = useUiStore((s) => s.navigationGestures);
@@ -420,7 +500,7 @@ export const CommandPalette = memo(function CommandPalette() {
 			id: "session-switch-interface",
 			group: "current",
 			title: menu.switchTarget === "chat" ? t("agentSwitch.switchToChat") : t("agentSwitch.switchToTerminal"),
-			icon: <RoundedInterfaceIcon className="size-icon-base" target={menu.switchTarget} />,
+			icon: <RoundedInterfaceIcon className="size-icon-md" target={menu.switchTarget} />,
 			keywords: ["tui", "terminal", "chat", "interface", "ui", "mode"],
 			disabled: action.disabled,
 			...(action.reason ? { disabledReason: action.reason } : {}),
@@ -434,9 +514,10 @@ export const CommandPalette = memo(function CommandPalette() {
 		locale,
 		terminalClickMode,
 		chatSendKeyMode,
+		chatFollowUpMode,
 		toggles: {
 			transparency: windowTranslucency,
-			"interface-v2": newDesktopUi,
+			"pointer-cursor": pointerCursor,
 			"project-avatars": projectAvatars,
 			"render-math": renderMath,
 			"navigation-gestures": navigationGestures,
@@ -446,7 +527,7 @@ export const CommandPalette = memo(function CommandPalette() {
 			"side-chats": sideChats,
 			"split-panes": splitPanes,
 		},
-	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, windowTranslucency, newDesktopUi, projectAvatars, renderMath, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, sideChats, splitPanes]);
+	}), [themePreference, themeStyle, locale, terminalClickMode, chatSendKeyMode, windowTranslucency, projectAvatars, renderMath, navigationGestures, terminalCopyOnSelect, soundNotifications, developerMode, sideChats, splitPanes]);
 
 	const rootItems = useMemo(
 		() => [
@@ -748,9 +829,15 @@ export const CommandPalette = memo(function CommandPalette() {
 	}, [createProjectFlowMounted, createProjectFlowPendingOpen]);
 	const openNewProject = useCallback(() => {
 		closePalette();
-		setCreateProjectFlowMounted(true);
+		setCreateProjectFlowStatus("opening");
 		setCreateProjectFlowPendingOpen(true);
 	}, [closePalette]);
+	const handleCreateProjectFlowActiveChange = useCallback((active: boolean) => {
+		setCreateProjectFlowStatus((current) => {
+			if (active) return "open";
+			return current === "open" ? "idle" : current;
+		});
+	}, []);
 	const openExistingProject = useCallback(
 		(path: string) => {
 			const workspace = workspaces.find((candidate) => candidate.path === path);
@@ -983,6 +1070,10 @@ export const CommandPalette = memo(function CommandPalette() {
 						closePalette();
 						break;
 					}
+				case "open-artifact":
+					void navigate({ to: "/artifacts" });
+					closePalette();
+					break;
 				case "open-pr":
 					await aoBridge.app.openExternal(action.url);
 					if (!isCurrentRun()) break;
@@ -1142,41 +1233,25 @@ export const CommandPalette = memo(function CommandPalette() {
 		[runAction],
 	);
 
-	// ⌘K / ⌘⇧P and ⌘P arrive from the main process (it also yields plain Ctrl+K and
-	// Ctrl+P to a focused terminal on Windows/Linux), so they work from xterm and
-	// the Browser view alike.
-	useAppShortcut(
-		"command-palette",
-		() => {
-			if (isOpen) {
-				requestDismiss("close");
-				return;
-			}
-			if (isDialogOrMenuOpen()) return;
-			setOpen(true);
-		},
-		enabled,
-	);
-	// Quick open: the palette's file search for the session on screen. Pressed
-	// again while it is showing, it closes, like ⌘K.
-	useAppShortcut(
-		"quick-open-file",
-		() => {
-			if (isOpen) {
-				requestDismiss("close");
-				return;
-			}
-			if (isDialogOrMenuOpen()) return;
-			resetTransient();
-			setView(currentFileTarget ? { mode: "file-search", target: currentFileTarget, parent: "root" } : { mode: "root" });
-			setOpen(true);
-		},
-		enabled,
-	);
+	const hasChildModalOpen = createProjectFlowStatus !== "idle" || archiveTarget !== null || removeTarget !== null;
+	useEffect(() => {
+		onKeepMountedChange(hasChildModalOpen);
+		return () => onKeepMountedChange(false);
+	}, [hasChildModalOpen, onKeepMountedChange]);
+
+	dismissRef.current = () => requestDismiss("close");
+	useEffect(() => () => { dismissRef.current = null; }, [dismissRef]);
+
+	useEffect(() => {
+		if (!pendingQuickOpenRef.current) return;
+		pendingQuickOpenRef.current = false;
+		resetTransient();
+		setView(currentFileTarget ? { mode: "file-search", target: currentFileTarget, parent: "root" } : { mode: "root" });
+	}, [quickOpenNonce, pendingQuickOpenRef, currentFileTarget, resetTransient]);
 
 	// Digits belong to the palette's own list while it is open.
 	useEffect(() => {
-		if (!enabled || !isOpen) return;
+		if (!isOpen) return;
 		const swallowIndexedChords = (event: KeyboardEvent) => {
 			if ((event.metaKey || event.ctrlKey) && /^[1-9]$/.test(event.key)) {
 				event.preventDefault();
@@ -1185,7 +1260,7 @@ export const CommandPalette = memo(function CommandPalette() {
 		};
 		window.addEventListener("keydown", swallowIndexedChords, true);
 		return () => window.removeEventListener("keydown", swallowIndexedChords, true);
-	}, [enabled, isOpen]);
+	}, [isOpen]);
 
 
 	const keybindingOverrides = useKeybindingsStore((store) => store.overrides);
@@ -1193,8 +1268,6 @@ export const CommandPalette = memo(function CommandPalette() {
 		const binding = effectiveShortcutBindings(id, isMac, keybindingOverrides)[0];
 		return binding ? shortcutBindingKeys(binding, isMac) : undefined;
 	}, [keybindingOverrides]);
-
-	if (!enabled) return null;
 
 	const fileSearchSession = view.mode === "file-search"
 		? workspaces
@@ -1258,7 +1331,7 @@ export const CommandPalette = memo(function CommandPalette() {
 			size="icon-xs"
 			variant="quiet"
 		>
-			<ArrowLeft className="size-icon-base" aria-hidden="true" />
+			<ArrowLeft className="size-icon-md" aria-hidden="true" />
 		</Button>
 	);
 
@@ -1316,7 +1389,7 @@ export const CommandPalette = memo(function CommandPalette() {
 							}}
 							leading={backButton}
 							trailing={searching
-								? <Loader2 className="size-icon-md shrink-0 animate-spin text-muted-foreground" role="status" aria-label={t("command.searching")} />
+								? <Loader2 className="size-icon-sm shrink-0 animate-spin text-muted-foreground" role="status" aria-label={t("command.searching")} />
 								: null}
 							placeholder={
 								view.mode === "session-actions" || view.mode === "project-actions" || view.mode === "menu-submenu" || view.mode === "choices" || view.mode === "go-to"
@@ -1377,7 +1450,7 @@ export const CommandPalette = memo(function CommandPalette() {
 								role="alert"
 								className="mx-[var(--size-command-item-inset)] mt-2 flex items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-control leading-5 wrap-break-word text-destructive"
 							>
-								<CircleAlert className="mt-0.75 size-icon-md shrink-0" aria-hidden="true" />
+								<CircleAlert className="mt-0.75 size-icon-sm shrink-0" aria-hidden="true" />
 								<span className="min-w-0">{notices.join(" ")}</span>
 							</div>
 						)}
@@ -1475,6 +1548,7 @@ export const CommandPalette = memo(function CommandPalette() {
 				<CreateProjectFlow
 					mode="choose"
 					openSignal={createProjectFlowOpenSignal}
+					onActiveChange={handleCreateProjectFlowActiveChange}
 					onCloneProject={cloneProject}
 					onCreateProject={createProject}
 					onCreateStandaloneAgent={() => useUiStore.getState().requestNewTask(STANDALONE_WORKSPACE_ID)}
@@ -1552,7 +1626,7 @@ function PaletteRow({
 			onSelect={onSelect}
 			className={item.snippet ? "items-start" : undefined}
 		>
-			<span className={cn("flex size-icon-base shrink-0 items-center justify-center", item.snippet && "mt-0.75")} aria-hidden="true">
+			<span className={cn("flex size-icon-md shrink-0 items-center justify-center", item.snippet && "mt-0.75")} aria-hidden="true">
 				{item.status ? (
 					<span className={cn("size-2 rounded-full", item.status.className, item.status.breathe && "animate-status-pulse")} />
 				) : item.icon ? (
@@ -1577,20 +1651,20 @@ function PaletteRow({
 						pathSubtitle ? (
 							// Right-to-left layout puts the ellipsis at the start of a long
 							// path; <bdi> keeps the path itself reading left to right.
-							<span dir="rtl" className="min-w-0 truncate text-left text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">
+							<span dir="rtl" className="min-w-0 truncate text-left text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">
 								<bdi>{item.subtitle}</bdi>
 							</span>
 						) : (
-							<span className="min-w-0 truncate text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">{item.subtitle}</span>
+							<span className="min-w-0 truncate text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">{item.subtitle}</span>
 						)
 					) : null}
 				</span>
 				{item.snippet ? <HighlightedSnippet snippet={item.snippet} /> : null}
 			</span>
 			{pending ? (
-				<Loader2 className="size-icon-md animate-spin" aria-hidden="true" />
+				<Loader2 className="size-icon-sm animate-spin" aria-hidden="true" />
 			) : item.disabled && item.disabledReason ? (
-				<span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">{item.disabledReason}</span>
+				<span className="max-w-[45%] shrink-0 truncate text-caption text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">{item.disabledReason}</span>
 			) : item.toggled !== undefined ? (
 				// Shows the state only; the row itself is what flips it.
 				<span className="flex shrink-0 items-center">
@@ -1598,15 +1672,15 @@ function PaletteRow({
 					<Switch checked={item.toggled} tabIndex={-1} aria-hidden="true" className="pointer-events-none" />
 				</span>
 			) : item.checked ? (
-				<Check className="size-icon-md" aria-label={t("command.on")} />
+				<Check className="size-icon-sm" aria-label={t("command.on")} />
 			) : keys ? (
 				<CommandShortcut keys={keys} />
 			) : item.state && !opensPicker ? (
-				<span className="shrink-0 text-caption tabular-nums text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">{item.state}</span>
+				<span className="shrink-0 text-caption tabular-nums text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">{item.state}</span>
 			) : opensPicker ? (
-				<span className="flex shrink-0 items-center gap-1 text-caption text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75">
+				<span className="flex shrink-0 items-center gap-1 text-caption text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground">
 					{item.state}
-					<ChevronRight className="size-icon-md" aria-hidden="true" />
+					<ChevronRight className="size-icon-sm" aria-hidden="true" />
 				</span>
 			) : null}
 		</CommandItem>
@@ -1668,10 +1742,11 @@ function HighlightedSnippet({ snippet }: { snippet: NonNullable<CommandItemModel
 	}
 	if (cursor < snippet.text.length) parts.push({ text: snippet.text.slice(cursor), hit: false });
 	return (
-		<span className={cn("truncate text-caption leading-body text-muted-foreground group-data-[selected=true]/command-item:text-foreground/75", snippet.code && "font-mono")}>
+		<span className={cn("truncate text-caption leading-body text-muted-foreground group-data-[selected=true]/command-item:text-muted-foreground", snippet.code && "font-mono")}>
 			{parts.map((part, index) => part.hit
 				? <span key={index} className="font-medium text-foreground">{part.text}</span>
 				: <span key={index}>{part.text}</span>)}
 		</span>
 	);
 }
+

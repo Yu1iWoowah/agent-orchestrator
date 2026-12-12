@@ -115,11 +115,13 @@ vi.mock("../../lib/api-client", () => ({
 }));
 
 // Every agent's permission modes are known, as once the daemon has answered, unless a test says not.
-const permissionModesState = vi.hoisted(() => ({ known: true }));
+const permissionModesState = vi.hoisted(() => ({ known: true, failure: undefined as string | undefined }));
 const conversationCommandArgs = vi.hoisted(() => [] as unknown[][]);
 vi.mock("../../hooks/useChatPermissionModes", () => ({
 	useChatPermissionModes: (_hostId: string | undefined, harness: string | undefined) =>
-		harness && permissionModesState.known ? new Map([[harness, ["default", "accept-edits", "bypass-permissions"]]]) : undefined,
+		!harness ? undefined
+			: permissionModesState.failure ? { modes: new Map(), unavailable: new Map([[harness, permissionModesState.failure]]) }
+			: permissionModesState.known ? { modes: new Map([[harness, ["default", "accept-edits", "bypass-permissions"]]]), unavailable: new Map() } : undefined,
 }));
 
 vi.mock("../../hooks/useConversation", () => ({
@@ -297,6 +299,7 @@ beforeEach(() => {
 	configState.loaded = false;
 	configState.error = undefined;
 	permissionModesState.known = true;
+	permissionModesState.failure = undefined;
 	getMock.mockReset().mockImplementation(async () => ({
 		data: {},
 		error: undefined,
@@ -426,10 +429,12 @@ describe("SessionChatSurface pending switch effort", () => {
 		expect(sideMocks.agentSwitch?.pending).toBeUndefined();
 	});
 
-	it("drops the outgoing agent's cached models when the chat's agent changes elsewhere", () => {
+	it("drops the outgoing agent's cached models when the chat's agent changes elsewhere", async () => {
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "claude-code" };
-		const client = new QueryClient();
+		// The chat stays open past the time the cache keeps what nothing observes.
+		const client = new QueryClient({ defaultOptions: { queries: { gcTime: 0 } } });
 		const view = render(<Wrapper client={client}><SessionChatSurface session={session} /></Wrapper>);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 5)); });
 		expect(clearCatalogsMock).not.toHaveBeenCalled();
 		// Switched from another window: this one only sees the new agent.
 		conversationState.snapshot = { ...snapshotFor(session.id), harness: "codex" };

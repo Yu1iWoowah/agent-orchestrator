@@ -9,7 +9,8 @@ import { cloudInterfaceTransitionBackend, cloudSwitchCovers, cloudSwitchNoticeSh
 import { interfaceModeName, switchNotice, switchPhaseLabel, switchPhaseShortLabel } from "./interfaceSwitchCopy";
 
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
-vi.mock("../telemetry/runtime", () => ({ trackFeature: (_name: string, run: () => unknown) => run() }));
+const telemetry = vi.hoisted(() => ({ tracked: [] as string[] }));
+vi.mock("../telemetry/runtime", () => ({ trackFeature: (name: string, run: () => unknown) => { telemetry.tracked.push(name); return run(); } }));
 // A machine's backend reads the paired machine's config, which needs the phone's keychain.
 vi.mock("../session/interfaceTransitionBackend", () => ({ daemonInterfaceTransitionBackend: () => null }));
 

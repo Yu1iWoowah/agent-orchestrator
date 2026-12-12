@@ -6,7 +6,7 @@ vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import {   agentAccountLabel, agentAccountOptions,  agentAccountProvider,   getAgentAccounts, getSessionAgentAccount, moveSessionAgentAccount,  useAgentAccounts } from "./agentAccounts";
+import { agentAccountLabel, agentAccountOptions, forgetAgentAccountHarnesses, getAgentAccounts, getSessionAgentAccount, moveSessionAgentAccount, useAgentAccounts } from "./agentAccounts";
 import { delegateTask, spawnSession } from "./api";
 import type { ServerConfig } from "./config";
 
@@ -16,7 +16,7 @@ const cfg: ServerConfig = { host: "ao.test", httpPort: "3011", muxPort: "3011", 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 describe("agent accounts on mobile", () => {
-	beforeEach(() => vi.stubGlobal("fetch", vi.fn()));
+	beforeEach(() => { forgetAgentAccountHarnesses(); vi.stubGlobal("fetch", vi.fn()); });
 	afterEach(() => vi.unstubAllGlobals());
 
 	it("lists one provider's accounts and the one a session runs on", async () => {
@@ -27,7 +27,7 @@ describe("agent accounts on mobile", () => {
 				{ id: "c2", provider: "claude", signedIn: false, default: false },
 			] }))
 			.mockResolvedValueOnce(json({ claude: "c2", codex: "x1" }));
-		const accounts = await getAgentAccounts(cfg, agentAccountProvider("claude-code")!);
+		const accounts = await getAgentAccounts(cfg, "claude-code");
 		expect(agentAccountOptions(accounts)).toEqual([
 			{ id: "c1", title: "a@x.dev", detail: "Default", disabled: false },
 			{ id: "c2", title: "OAuth token", detail: "Signed out", disabled: true },
@@ -71,7 +71,7 @@ describe("agent accounts on mobile", () => {
 });
 
 describe("useAgentAccounts", () => {
-	beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal("fetch", vi.fn()); });
+	beforeEach(() => { forgetAgentAccountHarnesses(); vi.useFakeTimers(); vi.stubGlobal("fetch", vi.fn()); });
 	afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 	const mount = () => {

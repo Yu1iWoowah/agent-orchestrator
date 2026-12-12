@@ -56,7 +56,7 @@ export function SettingsSection({
 }) {
 	const pageTitle = useContext(SettingsPageTitleContext);
 	const showTitle = !titleHidden && !repeatsPageTitle(title, pageTitle);
-	const heading = <h2 className="min-w-0 text-sm font-medium leading-5 text-foreground">{title}</h2>;
+	const heading = <h2 className="min-w-0 text-sm font-medium leading-5 text-foreground" data-telemetry-zone="settings.section_heading">{title}</h2>;
 	const body = (
 		<div
 			className={cn(
@@ -89,7 +89,7 @@ export function SettingsSection({
 					{action ? <div className="flex shrink-0 items-center">{action}</div> : null}
 				</div>
 			) : showTitle ? (
-				<h2 className="px-(--settings-row-inset) text-sm font-medium leading-5 text-foreground">{title}</h2>
+				<h2 className="px-(--settings-row-inset) text-sm font-medium leading-5 text-foreground" data-telemetry-zone="settings.section_heading">{title}</h2>
 			) : null}
 			{toolbar !== undefined ? (
 				// The wrapper stays whenever the prop is passed, even as null, so a toolbar

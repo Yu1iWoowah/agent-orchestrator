@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { agentConnectionState, cloudTaskTitle, connectedAgents, defaultCloudAgent, isAgentConnected } from "./agents";
-import { cloudLifecycleStage, cloudSessionStatus, cloudStartupProblem } from "./lifecycle";
+import { cloudLifecycleStage, cloudSessionStatus, cloudStartupProblem, cloudWakeOnOpen } from "./lifecycle";
 import { defaultOrganizationName, resolveOrganization, selectActiveOrganization } from "./org";
 import type { CloudMe, CloudOrganization, CloudProviderConnection, CloudSession } from "./types";
 

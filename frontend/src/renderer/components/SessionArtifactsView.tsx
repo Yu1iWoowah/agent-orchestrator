@@ -1,3 +1,4 @@
+import { recordArtifactOpened } from "../lib/opened-artifacts";
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,7 +20,7 @@ import { ArtifactZoomContext, ArtifactZoomController, MAX_ARTIFACT_ZOOM, MIN_ART
 import { aoBridge } from "../lib/bridge";
 import { fileMediaKind } from "../lib/file-media";
 import { isMacPlatform, isWindowsPlatform } from "../lib/platform";
-import { artifactChangeError, canChangeSessionArtifacts, findHostShareLink, type ArtifactRow } from "../lib/artifacts";
+import { artifactChangeError, artifactKey, canChangeSessionArtifacts, findHostShareLink, type ArtifactRow } from "../lib/artifacts";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
 import { cn } from "../lib/utils";
 import type { SessionArtifact, WorkspaceSession } from "../types/workspace";
@@ -38,6 +39,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { BrowserIcon } from "./icons";
 import { FileAnnotationComposer, PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { GridSpacer, useVirtualGridRows } from "../hooks/useVirtualGridRows";
+import { commitArtifactFramesInside, moveElement, parkArtifactFramesInside } from "../lib/artifact-frame-cache";
 
 export type ArtifactOpenRequest = { feedback?: boolean; key: number; path: string };
 
@@ -325,7 +327,10 @@ function ArtifactViewerFrame({
 	});
 	const slotRef = useRef<HTMLDivElement>(null);
 	const switchedRef = useRef(false);
-	useLayoutEffect(() => () => frame.remove(), [frame]);
+	useLayoutEffect(() => () => {
+		parkArtifactFramesInside(frame);
+		frame.remove();
+	}, [frame]);
 	useEffect(() => {
 		if (!onKeyDown) return;
 		frame.addEventListener("keydown", onKeyDown);
@@ -375,11 +380,12 @@ function ArtifactViewerFrame({
 			frame.setAttribute("aria-modal", "true");
 			frame.setAttribute("aria-label", label);
 			frame.dataset.state = "open";
-			document.body.append(frame);
+			moveElement(document.body, frame);
 		} else {
 			for (const name of ["role", "aria-modal", "aria-label", "data-state"]) frame.removeAttribute(name);
-			slotRef.current?.append(frame);
+			if (slotRef.current) moveElement(slotRef.current, frame);
 		}
+		commitArtifactFramesInside(frame);
 		// Moving the node drops focus; after a switch it lands on the frame.
 		if (switchedRef.current || fullscreen) frame.focus({ preventScroll: true });
 		switchedRef.current = true;
@@ -515,9 +521,9 @@ function ArtifactViewerBody({
 							sessionId={sessionId}
 						>
 							{remotePage ? (
-								<HostArtifactPageFrame key={`${page}:${artifact.updatedAt}`} title={artifact.name} url={page} />
+								<HostArtifactPageFrame cacheGroup={`host:${hostId}:${sessionId}:${artifact.path}`} cacheKey={`host:${hostId}:${sessionId}:${artifact.path}:${artifact.updatedAt}`} hostId={hostId} key={`${page}:${artifact.updatedAt}`} path={artifact.path} sessionId={sessionId} title={artifact.name} url={page} />
 							) : (
-								<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} src={page} title={artifact.name} />
+								<ArtifactPageFrame key={`${page}:${artifact.updatedAt}`} owner={{ sessionId, path: artifact.path }} revision={artifact.updatedAt} src={page} title={artifact.name} />
 							)}
 						</ArtifactPageFeedback>
 					</ArtifactZoomContext.Provider>
@@ -598,9 +604,9 @@ function ArtifactPageFeedback({
  * A remote host's HTML artifact, framed from its loopback proxy's artifact origin in an opaque
  * sandbox, as a Cloud page is. The frame zooms itself, from the viewer's buttons and shortcuts.
  */
-function HostArtifactPageFrame({ title, url }: { title: string; url: string }) {
+function HostArtifactPageFrame({ cacheGroup, cacheKey, hostId, path, sessionId, title, url }: { cacheGroup: string; cacheKey: string; hostId?: string; path: string; sessionId: string; title: string; url: string }) {
 	const { zoom } = useArtifactZoomTarget();
-	return <CloudArtifactFrame source="host" title={title} url={url} zoom={zoom} />;
+	return <CloudArtifactFrame cacheGroup={cacheGroup} cacheKey={cacheKey} owner={{ sessionId, path, hostId }} source="host" title={title} url={url} zoom={zoom} />;
 }
 
 /** A cloud session's HTML artifact, framed from the control plane. */
@@ -640,7 +646,7 @@ function CloudHtmlArtifactView({
 			sendMessage={sendMessage}
 			sessionId={sessionId}
 		>
-			<CloudArtifactFrame onAccessRefused={onAccessRefused} onNavigate={onNavigate} title={artifact.name} url={url} zoom={zoom} />
+			<CloudArtifactFrame cacheGroup={`cloud:${sessionId}:${artifact.path}`} cacheKey={`cloud:${sessionId}:${artifact.path}:${artifact.updatedAt}`} onAccessRefused={onAccessRefused} onNavigate={onNavigate} owner={{ sessionId, path: artifact.path, cloud: true }} title={artifact.name} url={url} zoom={zoom} />
 		</ArtifactPageFeedback>
 	);
 }
@@ -651,11 +657,14 @@ function CloudHtmlArtifactView({
  * with isolated inline HTML previews and an optional full-screen view.
  */
 export function SessionArtifactsView({
+	active = true,
 	hostId,
 	onRequestConsumed,
 	request,
 	session,
 }: {
+	/** False while the inspector is closed or on another tab: a video pauses then. */
+	active?: boolean;
 	hostId?: string;
 	onRequestConsumed?: (key: number) => void;
 	request?: ArtifactOpenRequest | null;
@@ -681,7 +690,8 @@ export function SessionArtifactsView({
 	const livePreviewPaths = useMemo(() => new Set(
 		listedArtifacts.filter((artifact) =>
 			(artifact.kind === "html" && (cloud || (artifact.rawUrl && (artifact.inlineUrl || remote))))
-			|| (/\.pdf$/i.test(artifact.path) && (cloud || artifact.rawUrl)),
+			|| (/\.pdf$/i.test(artifact.path) && (cloud || artifact.rawUrl))
+			|| (!cloud && fileMediaKind(artifact.path) === "video" && Boolean(artifact.rawUrl)),
 		).slice(0, 4).map((artifact) => artifact.path),
 	), [listedArtifacts, cloud, remote]);
 	const [selectedPath, setSelectedPath] = useState<string | null>(null);
@@ -812,6 +822,10 @@ export function SessionArtifactsView({
 		setHtmlSourcePath(null);
 		setSelectedPath(artifact.path);
 	};
+	// Each file shown counts as an open, for the composer's and palette's Recently opened.
+	useEffect(() => {
+		if (selectedPath) recordArtifactOpened(artifactKey({ sessionId: session.id, path: selectedPath, hostId: hostId && hostId !== LOCAL_HOST ? hostId : undefined }));
+	}, [selectedPath, session.id, hostId]);
 	// A file the agent rewrites while it is open shows the new content.
 	useArtifactFileChanges(session, Boolean(selected) && !hostId);
 	// Versions are read back as text or, from a daemon that can, by the media
@@ -897,7 +911,7 @@ export function SessionArtifactsView({
 					</ArtifactActionsMenu>
 					{/* The name sizes to its text; the rest of the row stays empty. */}
 					<div aria-hidden="true" className="min-w-0 flex-1" />
-					<div className="flex shrink-0 items-center gap-0.5">
+					<div className={cn("flex shrink-0 items-center gap-0.5", fullscreen && "gap-1")}>
 						<div className="flex shrink-0 items-center" ref={setToolbarHost} />
 						{/* The artifact's public link. Only the person who started a cloud
 						    session publishes its files. */}
@@ -1017,8 +1031,9 @@ export function SessionArtifactsView({
 						return (
 							<ArtifactGalleryCard
 								key={artifact.path}
+								panelVisible={active}
 								row={row}
-								previewLive={livePreviewPaths.has(artifact.path)}
+								previewLive={active && livePreviewPaths.has(artifact.path)}
 								// Every card here belongs to this session, so only its time shows.
 								context=""
 								onPreview={() => openArtifact(artifact)}

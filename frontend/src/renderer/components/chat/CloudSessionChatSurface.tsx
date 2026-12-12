@@ -19,7 +19,9 @@ import { cloudSessionsQueryKey, refreshCloudSessionLifecycle, sharedCloudWorkspa
 import { useUiStore } from "../../stores/ui-store";
 import { sessionArtifactPath } from "../../lib/session-links";
 import { appI18n } from "../../i18n";
-import { CLOUD_AGENT_PROVIDERS } from "../../lib/cloud-agents";
+import { describeCloudError } from "../../lib/cloud-error-copy";
+import { CLOUD_AGENT_PROVIDERS, isCloudHarnessConnected } from "../../lib/cloud-agents";
+import { providerConnectionsQueryKey, useProviderConnections } from "../../hooks/useProviderConnections";
 import type { CloudCpAgentProvider, CloudCpClientEvent, CloudCpSessionChatSettings } from "../../lib/cloud-cp";
 import { cloudStartupProblem, isWorkspaceStartupError, resumeCloudSession, type CloudStartupProblem } from "../../lib/cloud-lifecycle";
 import { forgetCloudOpening, useCloudOpening } from "../../lib/cloud-opening";
@@ -49,6 +51,7 @@ import { cloudAttachmentReference, cloudMessageAttachments, uploadCloudAttachmen
 import type { ApprovalModeLimits } from "./TurnSettingsBar";
 import { SharedComposerNotice } from "./SharedComposerNotice";
 import { artifactAtPath } from "../../../../../packages/shared/artifacts/deliverables";
+import { useSessionRestoreInFlight } from "../SessionRestoreComposerRow";
 
 type EventPayload = {
 	attempt?: unknown;
@@ -921,6 +924,20 @@ function eventContent(payload: EventPayload): ConversationContentSummary[] | und
  * newest part of the history (older pages load on demand), so the first of
  * them is not the session's first.
  */
+/**
+ * Marks the chat's latest turn refused for its login when it failed while the
+ * agent has no working Cloud connection, so the chat offers the login once and
+ * holds new messages until it takes, as a local chat does. The control plane
+ * reports a refused login only as the agent's error text, and the connection
+ * it invalidates on that refusal is what says the login is the cause.
+ */
+export function withCloudLoginRefusal(snapshot: ConversationSnapshot, agentSignedOut: boolean): ConversationSnapshot {
+	if (!agentSignedOut) return snapshot;
+	const latest = snapshot.turns.findLast((turn) => !turn.rolledBack && turn.state !== "queued" && turn.state !== "cancelled");
+	if (latest?.state !== "failed" || latest.failureCode || latest.usageLimit) return snapshot;
+	return { ...snapshot, turns: snapshot.turns.map((turn) => turn === latest ? { ...turn, failureCode: "auth_required" } : turn) };
+}
+
 export function toSnapshot(session: WorkspaceSession, events: CloudCpClientEvent[], viewerUserId?: string, { partial = false }: { partial?: boolean } = {}): ConversationSnapshot {
 	const turns = new Map<string, ConversationTurn>();
 	const assistant = new Map<string, ConversationMessage>();
@@ -1387,6 +1404,8 @@ export function CloudSessionChatSurface({
 	onOpenArtifact,
 	controllerTransitioning,
 	newWorkDisabled,
+	accountMoving,
+	accountMoveQueues,
 	onConversationWorkChange,
 	reviewerTerminal,
 	onOpenReviewerTerminal,
@@ -1449,6 +1468,9 @@ export function CloudSessionChatSurface({
 	onOpenArtifact?: (target: { path: string }) => void;
 	controllerTransitioning?: boolean;
 	newWorkDisabled?: boolean;
+	/** The handoff is an account move; see ChatWorkspace. */
+	accountMoving?: boolean;
+	accountMoveQueues?: boolean;
 	onConversationWorkChange?: (state: {
 		controllerBusy: boolean;
 		hasRunningTurn: boolean;
@@ -1633,7 +1655,8 @@ export function CloudSessionChatSurface({
 	const catalogAgent = (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(session.provider);
 	const catalogQuery = useQuery({
 		queryKey: ["cloud-agent-models", baseUrl, userId, cloud?.orgId ?? "", session.provider],
-		enabled: Boolean(cloud && ready && catalogAgent && session.isTerminated !== true && !modelsQuery.data),
+		enabled: Boolean(cloud && ready && catalogAgent && session.isTerminated !== true &&
+			(!modelsQuery.data || (session.provider === "agy" && !modelsQuery.data.accountListed))),
 		staleTime: 5 * 60_000,
 		refetchOnWindowFocus: false,
 		refetchOnReconnect: false,
@@ -1656,11 +1679,12 @@ export function CloudSessionChatSurface({
 		(!eventsQuery.data || (!lastChosen && catalogQuery.isPending && catalogQuery.fetchStatus !== "idle"));
 	// Named from the session's own list, as New Task names Cloud's catalog: Claude's
 	// "haiku" is the model its description names, which this worker's CLI runs.
-	const listedModels = useMemo(() => (modelsQuery.data?.models ?? catalogQuery.data?.models ?? []).map((model) => ({
+	const agyFallbackCatalog = session.provider === "agy" && modelsQuery.data && !modelsQuery.data.accountListed && (catalogQuery.data?.models.length ?? 0) > 0;
+	const listedModels = useMemo(() => ((agyFallbackCatalog ? catalogQuery.data?.models : modelsQuery.data?.models) ?? catalogQuery.data?.models ?? []).map((model) => ({
 		...model,
 		displayName: cloudModelLabel(session.provider, model),
 		...(catalogDefaultUnknown && model.default ? { default: false } : {}),
-	})), [catalogDefaultUnknown, catalogQuery.data, modelsQuery.data, session.provider]);
+	})), [agyFallbackCatalog, catalogDefaultUnknown, catalogQuery.data, modelsQuery.data, session.provider]);
 	const pendingSettings: Pick<CloudTurnSettings, "model" | "reasoningEffort"> | undefined =
 		modelsQuery.data || !eventsQuery.data ? undefined
 			: lastChosen ?? (catalogQuery.data && { model: catalogQuery.data.models.find((model) => model.default)?.id });
@@ -1695,16 +1719,21 @@ export function CloudSessionChatSurface({
 		});
 		return () => { active = false; };
 	}, [client, cloud?.orgId, ready, session.id]);
+	const awaitingAgyCatalog = session.provider === "agy" && Boolean(modelsQuery.data && !modelsQuery.data.accountListed) &&
+		catalogQuery.isPending && catalogQuery.fetchStatus !== "idle";
 	useEffect(() => {
 		const native = modelsQuery.data;
-		if (!modelsQuery.isFetchedAfterMount || !native) return;
+		if (!modelsQuery.isFetchedAfterMount || !native || awaitingAgyCatalog) return;
 		const chosenSince = native.selectionVersionAtFetch !== manualSelectionRef.current.version;
 		catalogSyncRef.current = { key: settingsKey, version: manualSelectionRef.current.version };
 		const current = settingsRef.current.key === settingsKey ? settingsRef.current.settings : readSettings();
 		// A model picked from the local list before the catalog arrived is kept
 		// only if this worker can run it; otherwise the worker's own model applies.
 		const catalog = native.models ?? [];
-		const runnable = !current.model || catalog.length === 0 || catalog.some((model) => model.id === current.model);
+		const accountCatalog = catalogQuery.data?.models ?? [];
+		const runnable = !current.model || catalog.length === 0 ||
+			catalog.some((model) => model.id === current.model) ||
+			(session.provider === "agy" && !native.accountListed && accountCatalog.some((model) => model.id === current.model));
 		// The worker's own model applies where nothing is picked, and when it
 		// changed since it was last seen (the TUI's /model); a refetch that
 		// reports the same one again leaves a pick made since then alone.
@@ -1728,7 +1757,7 @@ export function CloudSessionChatSurface({
 		// The native model and effort are saved; the approval mode stays the one
 		// the user picked in this session, if any.
 		try { writeCloudTurnSettings(settingsKey, { ...next, approvalMode: readCloudTurnSettings(settingsKey).approvalMode }); } catch { /* keep the mounted choice */ }
-	}, [modelsQuery.dataUpdatedAt, settingsKey]);
+	}, [awaitingAgyCatalog, catalogQuery.dataUpdatedAt, modelsQuery.dataUpdatedAt, settingsKey]);
 	// A waking session's worker connects in these events, polled every second,
 	// before the sessions list's slower poll says so: refresh the session then,
 	// so Chat stops waiting for a worker that is already back.
@@ -1955,6 +1984,14 @@ export function CloudSessionChatSurface({
 	}, [chatInFront, chosenSwitch, session.provider]);
 	const [switchError, setSwitchError] = useState<unknown>();
 	const runningSwitch = cloudSwitch.running;
+	// The agent runs on its creator's login, so only the creator can fix a refused
+	// one from here; a teammate in a shared session sees the failure as it is.
+	const ownSession = session.cloud?.shared !== true && (!session.cloud?.createdByUserId || session.cloud.createdByUserId === me);
+	const providerConnections = useProviderConnections(ownSession && (CLOUD_AGENT_PROVIDERS as readonly string[]).includes(session.provider));
+	const restoreInFlight = useSessionRestoreInFlight(session);
+	const agentSignedOut = ownSession && providerConnections.isSuccess &&
+		(CLOUD_AGENT_PROVIDERS as readonly string[]).includes(session.provider) &&
+		!isCloudHarnessConnected(providerConnections.data, session.provider);
 	const snapshot = useMemo(() => {
 		const projected = toSnapshot(session, eventsQuery.data ?? [], me, { partial: history?.hasOlder });
 		// A failed Setup is reported by the checklist while the start is failed, as a
@@ -1963,8 +2000,17 @@ export function CloudSessionChatSurface({
 		const items = withRunningAgentSwitch(failedSetupDropped, runningSwitch);
 		// No agent runs until a retry prepares the workspace, as a failed local start reports.
 		const controller = startStopped ? { ...projected.controller, state: "stopped" as const } : projected.controller;
-		return { ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } };
-	}, [eventsQuery.data, history?.hasOlder, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
+		return withCloudLoginRefusal({ ...projected, items, controller, settings: { ...shownSettings, approvalMode: shownApprovalMode } }, agentSignedOut);
+	}, [agentSignedOut, eventsQuery.data, history?.hasOlder, me, runningSwitch, session, shownSettings, shownApprovalMode, startFailed, startStopped]);
+	// A turn that just failed may be the control plane refusing the agent's login,
+	// which it records on the connection: read the connections again to know.
+	const latestFailedTurn = snapshot.turns.findLast((turn) => turn.state === "failed")?.id;
+	const seenFailedTurn = useRef(latestFailedTurn);
+	useEffect(() => {
+		if (!ownSession || seenFailedTurn.current === latestFailedTurn) return;
+		seenFailedTurn.current = latestFailedTurn;
+		if (latestFailedTurn) void queryClient.invalidateQueries({ queryKey: providerConnectionsQueryKey });
+	}, [latestFailedTurn, ownSession, queryClient]);
 	// The brief this device started the session with: shown from the first frame,
 	// until the control plane's chat holds the session's first human message, and
 	// timed from when it was sent, so the start reads as one conversation.
@@ -2173,26 +2219,39 @@ export function CloudSessionChatSurface({
 	}, [client, cloud, onOpenFile, queryClient, requestWorkspaceFileOpen, session.artifactFiles, session.id]);
 	// "@" offers the workspace's files as a local chat does. A Cloud workspace is
 	// searched rather than listed, so what follows "@" is asked of the worker
-	// (shortly after typing stops), and an empty query lists its top level.
-	const [fileQuery, setFileQuery] = useState<string>();
-	const [debouncedFileQuery, setDebouncedFileQuery] = useState<string>();
+	// (shortly after typing stops). An empty query lists the folder the `@` menu
+	// has open, its top level at first, folders included so the menu can open them.
+	type FileQuery = { query: string; folder?: string };
+	const [fileQuery, setFileQuery] = useState<FileQuery>();
+	const [debouncedFileQuery, setDebouncedFileQuery] = useState<FileQuery>();
+	const onFileQuery = useCallback((query: string, folder?: string) => setFileQuery({ query, folder }), []);
 	useEffect(() => {
 		if (fileQuery === undefined) return;
-		const timer = window.setTimeout(() => setDebouncedFileQuery(fileQuery.trim()), fileQuery ? 150 : 0);
+		const timer = window.setTimeout(() => setDebouncedFileQuery({ query: fileQuery.query.trim(), folder: fileQuery.folder }), fileQuery.query ? 150 : 0);
 		return () => window.clearTimeout(timer);
 	}, [fileQuery]);
+	const listedFolder = debouncedFileQuery?.query ? undefined : debouncedFileQuery?.folder || undefined;
 	const filesQuery = useQuery<{ paths: string[]; truncated: boolean }>({
-		queryKey: ["cloud-composer-files", cloud?.orgId ?? "", session.id, debouncedFileQuery ?? ""],
+		queryKey: ["cloud-composer-files", cloud?.orgId ?? "", session.id, debouncedFileQuery?.query ?? "", ...(listedFolder ? [listedFolder] : [])],
 		enabled: Boolean(cloud && ready && workerConnected && session.isTerminated !== true && debouncedFileQuery !== undefined),
 		staleTime: 30_000,
 		retry: false,
 		placeholderData: (previous) => previous,
 		queryFn: async ({ signal }) => {
-			if (!debouncedFileQuery) {
-				const tree = await client.getWorkspaceReviewTree(cloud!.orgId, session.id, undefined, { signal });
-				return { paths: tree.entries.filter((entry) => entry.type === "file").map((entry) => entry.path), truncated: true };
+			const query = debouncedFileQuery?.query ?? "";
+			if (!query) {
+				const folder = listedFolder ?? "";
+				const tree = await client.getWorkspaceReviewTree(cloud!.orgId, session.id, folder ? folder.replace(/\/$/, "") : undefined, { signal });
+				// A folder ends in a slash, as the menu's folder rows do.
+				return {
+					paths: tree.entries.map((entry) => {
+						const path = folder && !entry.path.startsWith(folder) ? `${folder}${entry.path}` : entry.path;
+						return entry.type === "dir" ? `${path.replace(/\/$/, "")}/` : path;
+					}),
+					truncated: true,
+				};
 			}
-			const found = await client.searchWorkspaceReview(cloud!.orgId, session.id, { query: debouncedFileQuery, limit: 100 }, { signal });
+			const found = await client.searchWorkspaceReview(cloud!.orgId, session.id, { query, limit: 100 }, { signal });
 			return { paths: found.results.filter((result) => !result.binary).map((result) => result.path), truncated: found.truncated || Boolean(found.nextCursor) };
 		},
 	});
@@ -2221,6 +2280,25 @@ export function CloudSessionChatSurface({
 		() => catalogDefaultUnknown ? choiceModels.map((model) => model.default ? { ...model, default: false } : model) : choiceModels,
 		[catalogDefaultUnknown, choiceModels],
 	);
+	const failedCommand =
+		shareSettings.error instanceof Error
+			? shareSettings.error
+			: interrupt.error instanceof Error
+			? interrupt.error
+			: decide.error instanceof Error
+				? decide.error
+				: steer.error instanceof Error
+					? steer.error
+				// A delete the agent beat: the row left with the steer, so the chat says it.
+				: cancelQueued.error instanceof AlreadyDeliveredError
+					? cancelQueued.error
+			: eventsQuery.error instanceof Error
+					? eventsQuery.error
+				: send.error instanceof Error
+					? send.error
+					: undefined;
+	// A control-plane failure says what to do next; its raw text stays one click away.
+	const commandFailure = failedCommand ? describeCloudError(failedCommand, appI18n.t, failedCommand.message) : undefined;
 	return (
 		<CloudAttachmentSourceProvider source={attachmentSource}>
 		{/* Replies pace their reveal to how the stream arrives (a poll at a time while it is down). */}
@@ -2285,24 +2363,10 @@ export function CloudSessionChatSurface({
 			busy={send.isPending}
 			controllerTransitioning={controllerTransitioning}
 			newWorkDisabled={newWorkDisabled}
-			commandError={
-				shareSettings.error instanceof Error
-					? shareSettings.error.message
-					: interrupt.error instanceof Error
-					? interrupt.error.message
-					: decide.error instanceof Error
-						? decide.error.message
-						: steer.error instanceof Error
-							? steer.error.message
-						// A delete the agent beat: the row left with the steer, so the chat says it.
-						: cancelQueued.error instanceof AlreadyDeliveredError
-							? cancelQueued.error.message
-					: eventsQuery.error instanceof Error
-							? eventsQuery.error.message
-						: send.error instanceof Error
-							? send.error.message
-							: modelsError
-			}
+			accountMoving={accountMoving}
+			accountMoveQueues={accountMoveQueues}
+			commandError={commandFailure ? commandFailure.summary : modelsError}
+			commandErrorDetail={commandFailure?.detail}
 			headerActions={headerActions}
 			composerNotice={switchError ? (
 				<ComposerErrorNotice
@@ -2311,7 +2375,9 @@ export function CloudSessionChatSurface({
 					onDismiss={() => setSwitchError(undefined)}
 				/>
 			) : live ? <SharedComposerNotice live={live} lease={lease} userId={me} /> : undefined}
-			composerLockedPlaceholder={readOnly
+			composerLockedPlaceholder={session.isTerminated === true && restoreInFlight
+				? appI18n.t("shell.restoringSession")
+				: readOnly
 				? appI18n.t(myRole === "viewer" ? "chat.shared.viewOnly" : "chat.shared.checkingAccess")
 				// The attached notice already names the writer and the place in line.
 				// An empty placeholder keeps the input locked without repeating it.
@@ -2342,7 +2408,7 @@ export function CloudSessionChatSurface({
 			fileReferencesEnabled
 			filePaths={filesQuery.data?.paths}
 			filePathsTruncated={filesQuery.data?.truncated}
-			onFileQuery={setFileQuery}
+			onFileQuery={onFileQuery}
 			fileReferenceDelivery="text"
 			messageByteLimit={CLOUD_CHAT_MESSAGE_BYTES}
 			onStageAttachments={stageAttachments}

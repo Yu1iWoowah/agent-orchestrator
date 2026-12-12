@@ -17,9 +17,9 @@ describe("cloud model catalogs", () => {
 	});
 
 	it("keeps a worker's answer for that worker only", () => {
-		rememberSessionCatalog(sessionCatalogKey("o1", "s1", 2), { models: [] });
-		expect(cachedSessionCatalog(sessionCatalogKey("o1", "s1", 2))).toEqual({ models: [] });
-		expect(cachedSessionCatalog(sessionCatalogKey("o1", "s1", 3))).toBeUndefined();
+		rememberSessionCatalog(sessionCatalogKey("o1", "s1", 2, "codex"), { models: [] });
+		expect(cachedSessionCatalog(sessionCatalogKey("o1", "s1", 2, "codex"))).toEqual({ models: [] });
+		expect(cachedSessionCatalog(sessionCatalogKey("o1", "s1", 3, "codex"))).toBeUndefined();
 	});
 
 	it("asks a connecting worker again quickly, and gives up on what will not clear", () => {

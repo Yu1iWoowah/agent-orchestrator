@@ -1,11 +1,9 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { createRef } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { INSPECTOR_SPRING_MS, SessionInspectorRail, inspectorSizing } from "./SessionInspectorRail";
+import { SessionInspectorRail, inspectorSizing } from "./SessionInspectorRail";
 
-vi.mock("motion/react", () => ({ useReducedMotion: () => false }));
-
-describe("SessionInspectorRail session navigation", () => {
+describe("SessionInspectorRail", () => {
 	const splitRef = createRef<HTMLDivElement>();
 	const rail = (sessionKey: string, isOpen: boolean) => <SessionInspectorRail
 		sessionKey={sessionKey}
@@ -25,7 +23,6 @@ describe("SessionInspectorRail session navigation", () => {
 			expect(container.querySelector('[data-slot="inspector-gap"]')).toHaveAttribute("data-motion", "instant");
 			expect(screen.getByLabelText("Inspector draft")).toBe(draft);
 			expect(draft).toHaveValue("preserved");
-			// Background updates must not re-enable the route transition.
 			rerender(rail("second", to));
 			expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "instant");
 		},
@@ -44,20 +41,30 @@ describe("SessionInspectorRail session navigation", () => {
 		expect(document.body).not.toHaveClass("is-resizing-x");
 	});
 
-	it("animates explicit toggles in the current session, then snaps on navigation", () => {
+	it("toggles open and closed instantly within the current session and across navigation", () => {
 		const { rerender, container } = render(rail("first", false));
+		const gap = container.querySelector<HTMLElement>('[data-slot="inspector-gap"]')!;
+		const panel = screen.getByTestId("panel-inspector");
+		expect(gap.style.width).toBe("0px");
+		expect(panel).toHaveAttribute("data-motion", "instant");
+
 		rerender(rail("first", true));
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "animated");
-		expect(container.querySelector('[data-slot="inspector-gap"]')).toHaveAttribute("data-motion", "animated");
+		expect(panel).toHaveAttribute("data-motion", "instant");
+		expect(gap).toHaveAttribute("data-motion", "instant");
+		expect(gap.style.width).toBe("var(--ao-inspector-w, 500px)");
+		expect(panel.style.clipPath).toBe("");
+		expect(panel.style.transform).toBe("");
+
 		rerender(rail("first", false));
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "animated");
+		expect(panel).toHaveAttribute("data-motion", "instant");
+		expect(gap.style.width).toBe("0px");
+
 		rerender(rail("second", true));
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "instant");
-		rerender(rail("second", false));
-		expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "animated");
+		expect(panel).toHaveAttribute("data-motion", "instant");
+		expect(gap.style.width).toBe("var(--ao-inspector-w, 500px)");
 	});
 
-	it("settles a close from session navigation before paint", () => {
+	it("settles a close before paint for both navigation and in-session toggles", () => {
 		const onClose = vi.fn();
 		const closing = (sessionKey: string, isOpen: boolean) => <SessionInspectorRail
 			sessionKey={sessionKey}
@@ -68,34 +75,12 @@ describe("SessionInspectorRail session navigation", () => {
 			splitRef={splitRef}
 		>content</SessionInspectorRail>;
 		const { rerender } = render(closing("first", true));
-		rerender(closing("second", false));
+		rerender(closing("first", false));
 		expect(onClose).toHaveBeenCalledTimes(1);
-	});
-	it("settles an in-session close when its slide never reports an end", () => {
-		vi.useFakeTimers();
-		try {
-			const onClose = vi.fn();
-			const closing = (isOpen: boolean) => <SessionInspectorRail
-				sessionKey="first"
-				isOpen={isOpen}
-				settledClosed={false}
-				onCloseAnimationComplete={onClose}
-				sizing={inspectorSizing("summary")}
-				splitRef={splitRef}
-			><span data-testid="inspector-child">content</span></SessionInspectorRail>;
-			const { rerender } = render(closing(true));
-			rerender(closing(false));
-			// A child's transition is not the panel's slide.
-			const childEnd = new Event("transitionend", { bubbles: true });
-			Object.defineProperty(childEnd, "propertyName", { value: "transform" });
-			fireEvent(screen.getByTestId("inspector-child"), childEnd);
-			expect(onClose).not.toHaveBeenCalled();
-			act(() => vi.advanceTimersByTime(INSPECTOR_SPRING_MS + 100));
-			expect(onClose).toHaveBeenCalledTimes(1);
-			expect(screen.getByTestId("panel-inspector")).toHaveAttribute("data-motion", "instant");
-		} finally {
-			vi.useRealTimers();
-		}
+
+		rerender(closing("second", true));
+		rerender(closing("third", false));
+		expect(onClose).toHaveBeenCalledTimes(2);
 	});
 
 });

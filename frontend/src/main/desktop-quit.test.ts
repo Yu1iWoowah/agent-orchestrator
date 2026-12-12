@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import { createDesktopQuitController } from "./desktop-quit";
 
@@ -18,6 +19,7 @@ function setup(overrides: Partial<QuitOptions> = {}) {
 }
 
 describe("desktop quit", () => {
+
 	it("closes the macOS window without quitting the tray or daemon owner", () => {
 		const { options, controller, event } = setup();
 		expect(controller.handleBeforeQuit(event)).toBe(true);

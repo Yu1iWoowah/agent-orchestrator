@@ -2,7 +2,7 @@ import { Editor, type EditorFactory } from "@pierre/diffs/edit";
 import { EditProvider } from "@pierre/diffs/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoaderCircle, MessageSquarePlus, Pencil, Save, X } from "@/components/app-icons";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { cloudWorkspaceReviewFileQueryOptions, cloudWorkspaceReviewQueryKey, cloudWorkspaceReviewRevisionQueryOptions } from "../../hooks/useCloudWorkspaceReview";
 import type { WorkspaceFileDetail } from "../../hooks/useSessionWorkspaceFiles";
@@ -13,6 +13,8 @@ import { ReadOnlyFileView } from "../ReadOnlyFileView";
 import { MarkdownFileView } from "../markdown/MarkdownFileView";
 import { MarkdownEditor } from "../MarkdownEditor";
 import { Button } from "../ui/button";
+import { CloudErrorDetails } from "../CloudErrorDetails";
+import { describeCloudError, type CloudErrorCopy } from "../../lib/cloud-error-copy";
 import { CloudDiffFile } from "./CloudDiffFile";
 
 export type CloudFileViewMode = "diff" | "file" | "rendered";
@@ -24,7 +26,7 @@ function localDetail(detail: CloudCpWorkspaceReviewFileResponse): WorkspaceFileD
 
 export function CloudFileContentPane({
 	active = true, annotation, baseUrl, client, commitSha, initialEditing = false, initialLine, initialMode = "diff", initialRequestKey = 0,
-	onDirtyChange, orgId, path, scope = "combined", sessionId, split,
+	onDirtyChange, onSaveReady, orgId, path, scope = "combined", sessionId, split,
 }: {
 	/** False while the view is kept mounted behind another tab: its save shortcut stays off. */
 	active?: boolean;
@@ -37,6 +39,7 @@ export function CloudFileContentPane({
 	initialMode?: CloudFileViewMode;
 	initialRequestKey?: number;
 	onDirtyChange?: (dirty: boolean) => void;
+	onSaveReady?: (save: (() => Promise<true | CloudErrorCopy>) | null) => void;
 	orgId: string;
 	path: string | null;
 	scope?: CloudCpWorkspaceReviewScope;
@@ -50,6 +53,7 @@ export function CloudFileContentPane({
 	const [draft, setDraft] = useState("");
 	const [saving, setSaving] = useState(false);
 	const [saveError, setSaveError] = useState("");
+	const inFlightSaveRef = useRef<Promise<true | CloudErrorCopy> | null>(null);
 	const query = useQuery({ ...cloudWorkspaceReviewFileQueryOptions({ client, baseUrl, orgId, sessionId, path: path ?? "", scope, commitSha }), enabled: Boolean(path) });
 	const detail = query.data;
 	const hasUnsavedChanges = Boolean(editing && detail && draft !== detail.content);
@@ -57,17 +61,33 @@ export function CloudFileContentPane({
 	useEffect(() => { if (initialEditing && detail) setDraft(detail.content); }, [detail, initialEditing, initialRequestKey]);
 	useEffect(() => { onDirtyChange?.(hasUnsavedChanges); }, [hasUnsavedChanges, onDirtyChange]);
 	useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
-	const save = useCallback(async () => {
-		if (!path || !detail?.fileFingerprint || saving) return;
-		setSaving(true); setSaveError("");
-		try {
-			const result = await client.updateWorkspaceReviewFile(orgId, sessionId, { path, content: draft, expectedFileFingerprint: detail.fileFingerprint });
-			queryClient.setQueryData(cloudWorkspaceReviewFileQueryOptions({ client, baseUrl, orgId, sessionId, path, scope, commitSha }).queryKey, { ...detail, ...result });
-			await queryClient.invalidateQueries({ queryKey: cloudWorkspaceReviewQueryKey(baseUrl, orgId, sessionId) });
-			setEditing(false); setDraft("");
-		} catch (error) { setSaveError(error instanceof Error ? error.message : t("files.saveError")); }
-		finally { setSaving(false); }
-	}, [baseUrl, client, commitSha, detail, draft, orgId, path, queryClient, saving, scope, sessionId, t]);
+	const save = useCallback(() => {
+		if (inFlightSaveRef.current) return inFlightSaveRef.current;
+		if (!hasUnsavedChanges) return Promise.resolve(true as const);
+		if (!path || !detail?.fileFingerprint) return Promise.resolve<CloudErrorCopy>({ summary: t("files.saveUnavailable"), retryable: false });
+		const expectedFileFingerprint = detail.fileFingerprint;
+		const run = (async (): Promise<true | CloudErrorCopy> => {
+			setSaving(true); setSaveError("");
+			try {
+				const result = await client.updateWorkspaceReviewFile(orgId, sessionId, { path, content: draft, expectedFileFingerprint });
+				queryClient.setQueryData(cloudWorkspaceReviewFileQueryOptions({ client, baseUrl, orgId, sessionId, path, scope, commitSha }).queryKey, { ...detail, ...result });
+				await queryClient.invalidateQueries({ queryKey: cloudWorkspaceReviewQueryKey(baseUrl, orgId, sessionId) });
+				setEditing(false); setDraft("");
+				return true;
+			} catch (error) {
+				const reason = describeCloudError(error, t, t("files.saveError"));
+				setSaveError(reason.summary);
+				return reason;
+			}
+			finally { setSaving(false); inFlightSaveRef.current = null; }
+		})();
+		inFlightSaveRef.current = run;
+		return run;
+	}, [baseUrl, client, commitSha, detail, draft, hasUnsavedChanges, orgId, path, queryClient, scope, sessionId, t]);
+	useEffect(() => {
+		onSaveReady?.(save);
+		return () => onSaveReady?.(null);
+	}, [onSaveReady, save]);
 	useEffect(() => {
 		if (!active || !editing) return;
 		const shortcut = (event: KeyboardEvent) => { if (event.key.toLowerCase() === "s" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) { event.preventDefault(); if (hasUnsavedChanges) void save(); } };
@@ -76,7 +96,10 @@ export function CloudFileContentPane({
 
 	if (!path) return <PanelMessage>{t("files.explorer.selectFile")}</PanelMessage>;
 	if (query.isPending) return <PanelMessage>{t("files.loading")}</PanelMessage>;
-	if (query.error || !detail) return <PanelMessage action={<RetryButton onClick={() => void query.refetch()} />}>{query.error?.message ?? t("files.error.loadFile")}</PanelMessage>;
+	if (query.error || !detail) {
+		const loadError = describeCloudError(query.error, t, t("files.error.loadFile"));
+		return <PanelMessage action={<><RetryButton onClick={() => void query.refetch()} /><CloudErrorDetails detail={loadError.detail} /></>}>{loadError.summary}</PanelMessage>;
+	}
 	const renderedAvailable = !detail.deleted && !detail.binary && !detail.contentTruncated && /\.(md|markdown)$/i.test(path);
 	const effectiveMode = detail.status === "unmodified" && mode === "diff" ? "file" : mode === "rendered" && !renderedAvailable ? "file" : mode;
 	const wholeFileAnnotationTarget = annotation.targets.find((target) => target.surface !== "review" && target.path === path && target.side === "file" && target.line == null);

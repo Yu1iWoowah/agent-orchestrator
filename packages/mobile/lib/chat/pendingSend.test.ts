@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("expo-crypto", async () => { const { createHash } = await import("node:crypto"); return { CryptoDigestAlgorithm: { SHA256: "SHA-256" }, digestStringAsync: async (_algorithm: string, data: string) => createHash("sha256").update(data).digest("hex") }; });
 const saved = new Map<string, string>();
 vi.mock("@react-native-async-storage/async-storage", () => ({
 	default: {
@@ -9,7 +10,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 	},
 }));
 
-import { afterDraftWrites, clearPendingSend, needsAttachmentRecovery, pendingSendKey, readPendingSend, reservePendingSend } from "./pendingSend";
+import { afterDraftWrites, attachmentFingerprint, clearPendingSend, failedSendBanner, needsAttachmentRecovery, pendingSendKey, readPendingSend, receivedAsSameMessage, reservePendingSend } from "./pendingSend";
 
 beforeEach(() => saved.clear());
 

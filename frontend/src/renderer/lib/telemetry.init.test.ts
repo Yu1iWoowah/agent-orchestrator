@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // initTelemetry memoizes its result in a module-scoped promise, so each test
 // resets the module registry and re-mocks the heavy boundaries (posthog, the
@@ -27,6 +27,9 @@ function mockPosthog() {
 	}));
 }
 
+beforeEach(() => vi.stubEnv("VITE_AO_POSTHOG_KEY", "phc_test"));
+afterEach(() => vi.unstubAllEnvs());
+
 describe("initTelemetry recovery", () => {
 	beforeEach(() => {
 		vi.resetModules();
@@ -47,6 +50,8 @@ describe("initTelemetry recovery", () => {
 		}));
 		const { captureRendererEvent, initTelemetry } = await import("./telemetry");
 		expect(await initTelemetry()).toBe(true);
+		// Let the launch heartbeat (which reads session counts first) land.
+		await new Promise((resolve) => setTimeout(resolve, 0));
 		posthogStub.capture.mockClear();
 		return captureRendererEvent;
 	}
@@ -249,12 +254,12 @@ describe("initTelemetry recovery", () => {
 describe("PostHog identity and opt-out", () => {
 	const bootstrap = { appVersion: "1.2.3", platform: "darwin", distinctId: "ins_test", installId: "ins_test", disabledEvents: [], eventsEnabled: true, consentGeneration: "g" };
 
-	function mockBridge(getBootstrap: () => Promise<unknown>, claimFirstOpen: () => Promise<string> = async () => "ineligible") {
+	function mockBridge(getBootstrap: () => Promise<unknown>, claimFirstOpen: () => Promise<string> = async () => "ineligible", claimWebDownload: () => Promise<unknown> = async () => null) {
 		mockPosthog();
 		const capture = vi.fn(async () => true);
 		vi.doMock("./bridge", () => ({
 			aoBridge: {
-				telemetry: { getBootstrap, getGithubLogin: vi.fn(async () => null), getLifetimeSessions: vi.fn(async () => null), claimFirstOpen, capture },
+				telemetry: { getBootstrap, getGithubLogin: vi.fn(async () => null), getLifetimeSessions: vi.fn(async () => null), getAnalyticsOptOut: vi.fn(async () => false), claimFirstOpen, claimWebDownload, capture },
 				updateSettings: { get: vi.fn(async () => ({})) },
 			},
 		}));

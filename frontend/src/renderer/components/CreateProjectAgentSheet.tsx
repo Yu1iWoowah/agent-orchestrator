@@ -260,7 +260,7 @@ export function CreateProjectAgentSheet({
 						CloseButton={ProjectSheetCloseButton}
 						Description={Dialog.Description}
 						Title={Dialog.Title}
-						closeIcon={<X className="size-icon-base" aria-hidden="true" />}
+						closeIcon={<X className="size-icon-md" aria-hidden="true" />}
 						closeLabel={t("createProject.closeAgents")}
 						disabled={isBusy}
 						leadingAction={
@@ -569,7 +569,7 @@ export const RequiredAgentField = memo(function RequiredAgentField({
 				renderTrigger={() => (
 					<span className="flex min-w-0 items-center gap-2">
 						{selectedOption ? (
-							<AgentAvatar provider={selectedOption.id} className="size-icon-base" decorative />
+							<AgentAvatar provider={selectedOption.id} className="size-icon-md" decorative />
 						) : null}
 						<span className="min-w-0 truncate text-control text-foreground" title={selectedOption?.label ?? placeholder}>
 							{selectedOption?.label ?? placeholder}

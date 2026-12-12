@@ -3,9 +3,9 @@ import { boardZoneOf, isArchived } from "../agentsView";
 import { rankAgents } from "../agentPicker";
 import { hostedProjectSections } from "../hostedRows";
 import { workerContextActions } from "../worker-action-model";
-import { archiveCloudSession, launchCloudOrchestrator, renameCloudSession, resumeCloudAgent, setCloudSessionPinned, spawnCloudWorker, unsupportedCloudAction, type CloudActionContext } from "./actions";
+import { archiveCloudSession, CloudTaskFilesUncertainError, launchCloudOrchestrator, transientCloudFailure, type CloudFileStartAttempt, type CloudFileStartDeps, type CloudFileStartStore, renameCloudSession, resumeCloudAgent, setCloudSessionPinned, spawnCloudWorker, unsupportedCloudAction, type CloudActionContext } from "./actions";
 import type { CloudClient } from "./client";
-import { CloudError } from "./errors";
+import { CloudAuthError, CloudError } from "./errors";
 import { CLOUD_HOST_ID, cloudPullRequest, cloudSessionRow, createCloudEnvironment, isCloudHost } from "./mapping";
 import { cloudAgentCatalog, cloudModelCatalog, cloudProjectDetail } from "./spawnSource";
 import type { CloudProject, CloudProviderConnection, CloudSession } from "./types";
@@ -118,7 +118,6 @@ describe("board actions on cloud rows", () => {
 	});
 
 	it("refuses what a cloud task cannot take, in words a person can act on", async () => {
-		await expect(spawnCloudWorker(context(), { projectId: "p1", attachments: [{}] })).rejects.toThrow(/attachments/);
 		await expect(spawnCloudWorker(context(), {})).rejects.toThrow(/cloud project/);
 		await expect(spawnCloudWorker(context({ connections: [] }), { projectId: "p1" })).rejects.toThrow(/Connect a coding agent/);
 		await expect(spawnCloudWorker(context({ org: null }), { projectId: "p1" })).rejects.toThrow(/Sign in/);

@@ -57,6 +57,8 @@ const { cloudCpMock, getMock, sessionHostMock, navigateMock, patchMock, putMock,
       installSessionReviewerHarness: vi.fn(),
       listChatEvents: vi.fn(),
       listSessionPullRequests: vi.fn(),
+      listUserAgentModels: vi.fn(),
+      listUserProviderConnections: vi.fn(),
       mergePullRequest: vi.fn(),
       sendSessionMessage: vi.fn(),
       sendSessionReviewToWorker: vi.fn(),
@@ -353,6 +355,8 @@ beforeEach(() => {
   cloudCpMock.sendSessionReviewToWorker.mockReset();
   cloudCpMock.triggerSessionReviews.mockReset();
   cloudCpMock.updateSessionPreferences.mockReset();
+  cloudCpMock.listUserAgentModels.mockReset();
+  cloudCpMock.listUserProviderConnections.mockReset();
   cloudCpMock.listSessionPullRequests.mockResolvedValue({
     sessionId: "sess-1",
     pullRequests: [],
@@ -949,11 +953,13 @@ describe("SessionInspector PR section", () => {
     );
   };
   // The PR's own tab, where its conversation lives.
-  const servePRTab = (summary: SessionPRSummary, props: Partial<ComponentProps<typeof PRTabPane>> = {}) => {
+  // gets answers a test's own reads ahead of the defaults, from the first
+  // render on: the pane reads its PR's files as soon as it shows the PR.
+  const servePRTab = (summary: SessionPRSummary, props: Partial<ComponentProps<typeof PRTabPane>> = {}, gets?: (path: string) => unknown) => {
     const respond = commonGetsResponder();
-    getMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/pr"
+    getMock.mockImplementation(async (path: string) => gets?.(path) ?? (path === "/api/v1/sessions/{sessionId}/pr"
       ? { data: { prs: [summary], linkedPrs: [] } }
-      : respond(path));
+      : respond(path)));
     return renderWithQuery(
       <PRTabPane session={session([pr(summary.number, summary.state, { url: summary.url })])} url={summary.url} {...props} />,
       undefined,
@@ -1080,7 +1086,7 @@ describe("SessionInspector PR section", () => {
     const pane = within(await screen.findByTestId("pr-tab-pane"));
     expect(pane.getByRole("heading", { level: 2 })).toHaveTextContent(summary.title);
     expect(pane.getByText(/#7$/)).toBeInTheDocument();
-    expect(pane.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Comments4"]);
+    expect(pane.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Summary", "Comments4", "Files2"]);
     expect(pane.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
     const panel = (text: HTMLElement) => text.closest("[role='tabpanel']");
     expect(panel(pane.getByText("Adds the search box."))).toHaveAttribute("data-state", "active");
@@ -1194,11 +1200,11 @@ describe("SessionInspector PR section", () => {
     it("marks the provider link with the GitHub logo only on a GitHub PR", async () => {
       const { unmount } = serveStack({});
       const github = await screen.findByRole("link", { name: "Open on GitHub" });
-      expect(github.querySelector(".lucide-arrow-up-right")).toBeNull();
+      expect(github.querySelector(".icon-arrow-up-right")).toBeNull();
       unmount();
 
       serveStack({}, { provider: "gitlab" });
-      expect((await screen.findByRole("link", { name: "Open on GitHub" })).querySelector(".lucide-arrow-up-right")).not.toBeNull();
+      expect((await screen.findByRole("link", { name: "Open on GitHub" })).querySelector(".icon-arrow-up-right")).not.toBeNull();
     });
 
     it("shows no stack for a GitLab PR, or ask for one", async () => {
@@ -1308,18 +1314,16 @@ describe("SessionInspector PR section", () => {
     expect(side.getByText("linus")).toBeInTheDocument();
     expect(side.getByText("grace")).toBeInTheDocument();
     expect(side.queryByText("ada")).not.toBeInTheDocument();
-    // Each check by name, failures first.
-    expect(within(side.getByRole("list", { name: "Checks" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["lintfailed"]);
+    expect(within(side.getByRole("list", { name: "Failing" })).getAllByRole("listitem").map((row) => row.textContent)).toEqual(["lintfailed"]);
     expect(side.getByText("Merge conflict")).toBeInTheDocument();
   });
 
-  it("names a PR's checks in the side column, failures first, with the rest behind a link", async () => {
-    const names = ["a", "b", "c", "d", "e", "f", "g"];
-    servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "failing", failingChecks: [], checks: [...names.map((name) => ({ name, status: "passed" as const })), { name: "z", status: "failed" as const }] } });
-    const rows = within(within(await screen.findByTestId("pr-tab-side")).getByRole("list", { name: "Checks" })).getAllByRole("listitem");
-    expect(rows[0]).toHaveTextContent("z");
-    expect(rows).toHaveLength(7);
-    expect(rows[6]).toHaveTextContent("+2 more");
+  it("draws a green run with no list under it", async () => {
+    servePRTab({ ...conversationPR(), ci: { autoInjectCI: true, state: "passing", failingChecks: [], checks: [{ name: "lint", status: "passed" }, { name: "unit", status: "passed" }] } });
+    const side = within(await screen.findByTestId("pr-tab-side"));
+    expect(side.getByRole("progressbar", { name: "Checks" })).toHaveAttribute("aria-valuenow", "2");
+    expect(side.getByTestId("pr-tab-checks-progress")).toHaveTextContent("2 passed");
+    expect(side.queryByRole("list", { name: "Failing" })).not.toBeInTheDocument();
   });
 
   it("stays quiet until a PR's merge state is known, and shows a shape while its details load", async () => {
@@ -2422,10 +2426,10 @@ describe("SessionInspector completion controls", () => {
   });
 
   it("keeps the confirmation dismissed after a termination failure", async () => {
-    postMock.mockResolvedValueOnce({
-      error: new Error("runtime teardown failed"),
-      response: { status: 500 },
-    });
+    // Only the kill fails; the PR card's one-time details read is not the termination.
+    postMock.mockImplementation(async (path: string) => path === "/api/v1/sessions/{sessionId}/kill"
+      ? { error: new Error("runtime teardown failed"), response: { status: 500 } }
+      : { data: { ok: true }, error: undefined });
     renderWithQuery(
       <SessionInspector
         session={session([pr(7, "merged")], { status: "merged" })}
@@ -2441,7 +2445,7 @@ describe("SessionInspector completion controls", () => {
       }),
     );
 
-    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(postCallsFor("/api/v1/sessions/{sessionId}/kill")).toHaveLength(1));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(navigateMock).toHaveBeenCalledWith({
       to: "/projects/$projectId",
@@ -5197,6 +5201,10 @@ describe("SessionInspector branch summary", () => {
     });
   }
   const pushed = (commits: number) => ({ behind: 0, commits, remoteBranch: "origin/feat/ns", unpushed: 0 });
+  // Provider details for the session branch's PR. Without them the branch only
+  // has a placeholder summary, which must not name-match the checkout.
+  const branchPR = (state: SessionPRSummary["state"] = "open", overrides: Partial<SessionPRSummary> = {}) =>
+    prSummary(7, state, { sourceBranch: "feat/ns", url: "https://example.com/pr/7", ...overrides });
 
   const sendCalls = () => postCallsFor("/api/v1/sessions/{sessionId}/send");
   const branch = () => within(screen.getByRole("region", { name: "Branch" }));
@@ -5350,7 +5358,11 @@ describe("SessionInspector branch summary", () => {
   });
 
   it("offers to update a clean, pushed branch from its base once the base moves", async () => {
-    mockGitState({ committed: [changedFile("src/a.ts", 5, 0)] });
+    mockGitState({
+      committed: [changedFile("src/a.ts", 5, 0)],
+      // A review still required keeps merge off the button, so the update leads.
+      prs: [branchPR("open", { review: { decision: "review_required", hasUnresolvedHumanComments: false, unresolvedBy: [] } })],
+    });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: { ...pushed(2), base: "main", behind: 3 } })} />);
 
     await userEvent.click(await screen.findByRole("button", { name: "Update from main" }));
@@ -5502,7 +5514,7 @@ describe("SessionInspector branch summary", () => {
   });
 
   it("keeps committing first and puts the update in the menu while work is uncommitted", async () => {
-    mockGitState({ uncommitted: [changedFile("src/c.ts", 1, 0)], committed: [changedFile("src/a.ts", 5, 0)] });
+    mockGitState({ uncommitted: [changedFile("src/c.ts", 1, 0)], committed: [changedFile("src/a.ts", 5, 0)], prs: [branchPR()] });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: { ...pushed(2), base: "main", behind: 3 } })} />);
 
     expect(await screen.findByRole("button", { name: "Commit & push to #7" })).toBeInTheDocument();
@@ -5511,7 +5523,7 @@ describe("SessionInspector branch summary", () => {
   });
 
   it("gives the PR card one action button at its foot: the branch's next step first, with the PR's actions in the same menu", async () => {
-    mockGitState({ uncommitted: [changedFile("src/c.ts", 1, 0)], committed: [changedFile("src/a.ts", 5, 0)] });
+    mockGitState({ uncommitted: [changedFile("src/c.ts", 1, 0)], committed: [changedFile("src/a.ts", 5, 0)], prs: [branchPR()] });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: pushed(2) })} />);
 
     const card = within(await screen.findByTestId("pr-card"));
@@ -5532,7 +5544,7 @@ describe("SessionInspector branch summary", () => {
   });
 
   it("puts Ready for review in the menu when branch work holds the button on a draft", async () => {
-    mockGitState({ uncommitted: [changedFile("src/c.ts", 1, 0)], committed: [changedFile("src/a.ts", 5, 0)] });
+    mockGitState({ uncommitted: [changedFile("src/c.ts", 1, 0)], committed: [changedFile("src/a.ts", 5, 0)], prs: [branchPR("draft")] });
     renderWithQuery(<SessionInspector session={session([pr(7, "draft")], { branchState: pushed(2) })} />);
     const card = within(await screen.findByTestId("pr-card"));
     expect(await card.findByRole("button", { name: "Commit & push to #7" })).toBeInTheDocument();
@@ -5554,7 +5566,7 @@ describe("SessionInspector branch summary", () => {
   });
 
   it("keeps merge's blocked reason off the button while a git step holds it", async () => {
-    mockGitState({ uncommitted: [changedFile("src/c.ts", 1, 0)], committed: [changedFile("src/a.ts", 5, 0)] });
+    mockGitState({ uncommitted: [changedFile("src/c.ts", 1, 0)], committed: [changedFile("src/a.ts", 5, 0)], prs: [branchPR()] });
     renderWithQuery(<SessionInspector session={session([pr(7, "open", { ci: "failing" })], { branchState: pushed(2) })} />);
     const card = within(await screen.findByTestId("pr-card"));
     expect(await card.findByRole("button", { name: "Commit & push to #7" })).not.toHaveAttribute("title");
@@ -5583,7 +5595,7 @@ describe("SessionInspector branch summary", () => {
   });
 
   it("updates the open PR when new work is uncommitted", async () => {
-    mockGitState({ uncommitted: [changedFile("src/c.ts", 4, 0)], committed: [changedFile("src/a.ts", 5, 0)] });
+    mockGitState({ uncommitted: [changedFile("src/c.ts", 4, 0)], committed: [changedFile("src/a.ts", 5, 0)], prs: [branchPR()] });
     renderWithQuery(<SessionInspector session={session([pr(7, "open")], { branchState: pushed(3) })} />);
 
     expect(await screen.findByText("1 uncommitted file")).toBeInTheDocument();
@@ -5598,7 +5610,11 @@ describe("SessionInspector branch summary", () => {
   });
 
   it("puts the branch rows inside the PR new commits update, and says where they are from another PR", async () => {
-    mockGitState({ uncommitted: [changedFile("src/c.ts", 4, 0)], committed: [changedFile("src/a.ts", 5, 0)] });
+    mockGitState({
+      uncommitted: [changedFile("src/c.ts", 4, 0)],
+      committed: [changedFile("src/a.ts", 5, 0)],
+      prs: [branchPR(), prSummary(9, "open", { sourceBranch: "feat/other", url: "https://example.com/pr/9" })],
+    });
     renderWithQuery(<SessionInspector session={session([pr(7, "open"), pr(9, "open")], { branchState: pushed(3) })} />);
 
     const card = () => within(screen.getByTestId("pr-card"));
@@ -5696,7 +5712,7 @@ describe("SessionInspector branch summary", () => {
     expect(label("Conflicts")).toHaveClass("text-muted-foreground");
     const tally = screen.getByTestId("pr-checks-tally");
     expect(tally.querySelector("[data-state='failed']")).toHaveClass("text-error");
-    expect(tally.querySelector("[data-state='failed']")).not.toHaveClass("text-micro");
+    expect(tally.querySelector("[data-state='failed']")).not.toHaveClass("text-caption");
   });
 
   it("lists the passed checks once they all pass, with the skipped folded away", async () => {
@@ -5758,6 +5774,8 @@ describe("SessionInspector branch summary", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Create PR" }));
     expect(await screen.findByRole("button", { name: "Creating PR…" })).toBeInTheDocument();
 
+    // The PR appears as a fact, and its provider details let the branch claim it.
+    seedPRSummaries(queryClient, [branchPR()]);
     rerender(
       <QueryClientProvider client={queryClient}>
         <TooltipProvider>
@@ -5771,13 +5789,15 @@ describe("SessionInspector branch summary", () => {
   });
 
   it("finishes Pushing when the daemon reports the branch pushed", async () => {
-    mockGitState({ committed: [changedFile("src/a.ts", 5, 0)] });
+    mockGitState({ committed: [changedFile("src/a.ts", 5, 0)], prs: [branchPR()] });
     const { queryClient, rerender } = renderWithQuery(
       <SessionInspector session={session([pr(7, "open")], { branchState: { behind: 0, commits: 3, remoteBranch: "origin/feat/ns", unpushed: 1 } })} />,
     );
 
-    expect(await screen.findByText("1 not pushed")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Push to #7" }));
+
+    // The push target settles once the PR's provider details load.
+    await userEvent.click(await screen.findByRole("button", { name: "Push to #7" }));
+    expect(screen.getByText("1 not pushed")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Pushing…" })).toBeDisabled();
 
     rerender(

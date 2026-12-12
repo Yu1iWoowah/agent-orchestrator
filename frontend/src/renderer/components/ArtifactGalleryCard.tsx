@@ -38,6 +38,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, thumbnai
 	onPreview: () => void;
 	actions: ReactNode;
 	previewLive?: boolean;
+	panelVisible?: boolean;
 	selection?: ArtifactCardSelection;
 }) {
 	const { t } = useTranslation();
@@ -50,7 +51,8 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, thumbnai
 				{thumbnail ?? ("rawUrl" in row ? <ArtifactSnapshotThumbnail key={`${row.rawUrl}:${row.inlineUrl}:${row.updatedAt}`} row={row} previewLive={previewLive} />: <span className="grid h-full place-items-center bg-muted text-muted-foreground"><KindIcon className="size-7" aria-hidden="true" /></span>)}
 			</span>
 			<Pressable
-				className={cn("block w-full overflow-hidden rounded-md hover:bg-accent", selection?.disabledReason && "cursor-not-allowed hover:bg-transparent")}
+				aria-disabled={Boolean(selection?.disabledReason) || undefined}
+				className={cn("block w-full overflow-hidden rounded-md hover:bg-accent", selection?.disabledReason && "hover:bg-transparent")}
 				onClick={selection ? toggle : onPreview}
 				title={selection?.disabledReason ?? `${context} · ${row.path}`}
 				{...(selection ? { tabIndex: -1, "aria-hidden": true } : {})}
@@ -93,7 +95,7 @@ export function ArtifactGalleryCard({ row, context, onPreview, actions, thumbnai
 					aria-describedby={descriptionId}
 					aria-label={selection.label}
 					checked={selection.selected}
-					className="absolute left-3 top-3 z-[2] size-5 rounded-[5px] border-foreground/40 bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] shadow-sm transition-none duration-0 hover:border-foreground/70 data-[state=checked]:border-primary [&_svg]:size-3.5"
+					className="absolute left-3 top-3 z-[2] size-5 rounded-sm border-foreground/40 bg-[var(--solid-bg-secondary,var(--color-bg-secondary))] shadow-sm transition-none duration-0 hover:border-foreground/70 data-[state=checked]:border-primary [&_svg]:size-icon-sm"
 					disabled={Boolean(selection.disabledReason)}
 					onCheckedChange={toggle}
 					title={selection.disabledReason}

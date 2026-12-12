@@ -46,6 +46,8 @@ vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => h.navigate,
 	useRouter: () => ({ preloadRoute: async () => undefined, history: { canGoBack: () => false, back: vi.fn() } }),
 }));
+// In-app link navigation is tested on its own (app-links, chat-app-links e2e).
+vi.mock("../lib/use-session-link-navigation", () => ({ useSessionLinkNavigation: () => () => true }));
 // What the settings bar's agent and model picker is given; the picker is tested on its own.
 const modelPicker = vi.hoisted(() => ({ current: undefined as PickerSource | undefined, agentSwitch: undefined as AgentSwitchProps | undefined, autoCompact: undefined as { kind?: string; value?: string; title?: string; onChange: (value?: "200k" | "1m" | "off") => void } | undefined }));
 vi.mock("./chat/AgentSwitchPicker", async (original) => ({
@@ -112,9 +114,14 @@ const draftScope = { sessionId: "new-chat:local", incarnation: "new-chat:local" 
 
 function renderPage() {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-	const page = (projectId: string) => <QueryClientProvider client={queryClient}><NewChatPage projectId={projectId} /></QueryClientProvider>;
+	let mount = 0;
+	const page = (projectId: string) => <QueryClientProvider client={queryClient}><NewChatPage key={mount} projectId={projectId} /></QueryClientProvider>;
 	const { rerender } = render(page("proj-1"));
-	return Object.assign(queryClient, { showProject: (projectId: string) => rerender(page(projectId)), refresh: () => rerender(page("proj-1")) });
+	return Object.assign(queryClient, {
+		showProject: (projectId: string) => rerender(page(projectId)),
+		refresh: () => rerender(page("proj-1")),
+		remount: () => { mount += 1; rerender(page("proj-1")); },
+	});
 }
 
 beforeEach(() => {
@@ -151,6 +158,7 @@ beforeEach(() => {
 });
 
 describe("NewChatPage", () => {
+
 	it("moves off a Cloud standalone agent's project once it knows it: a shared one to the Scratchpad, the person's own to a new agent", () => {
 		h.workspaces = [
 			{ id: "proj-1", name: "Project", kind: "project", sessions: [] },

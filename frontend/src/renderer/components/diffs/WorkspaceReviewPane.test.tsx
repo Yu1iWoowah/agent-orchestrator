@@ -1,3 +1,4 @@
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as codeSelection from "./useCodeSelection";
 import { subscribeChatComposerReferences } from "../../lib/chat-context-bus";
@@ -22,6 +23,7 @@ const { getMock, postMock, scrollToMock } = vi.hoisted(() => ({ getMock: vi.fn()
 
 vi.mock("../../lib/api-client", () => ({
 	apiClient: { POST: postMock, GET: getMock },
+	apiErrorCode: (error: unknown) => (error as { code?: string } | undefined)?.code,
 	apiErrorMessage: (error: unknown, fallback = "Request failed") => error instanceof Error ? error.message : fallback,
 	getApiBaseUrl: () => "",
 }));
@@ -36,7 +38,7 @@ vi.mock("../../lib/host-clients", async (importOriginal) => ({
 // keeps three lines of trailing context (the file may continue).
 vi.mock("@pierre/diffs", () => ({
 	hydratePartialDiff: (_mode: string, fileDiff: object) => ({ ...fileDiff, isPartial: false }),
-	parsePatchFiles: (patch: string) => patch ? [{ files: [{
+	parsePatchFiles: vi.fn((patch: string) => patch ? [{ files: [{
 		name: patch.includes("package-lock.json") ? "package-lock.json" : patch.includes("README.md") ? "README.md" : "src/App.tsx",
 		type: "change",
 		isPartial: true,
@@ -53,7 +55,7 @@ vi.mock("@pierre/diffs", () => ({
 				? [{ type: "context", lines: 3 }, { type: "change", additions: 1, deletions: 0 }]
 				: [{ type: "change", additions: 1, deletions: 0 }, { type: "context", lines: 3 }],
 		}],
-	}] }] : [],
+	}] }] : []),
 }));
 
 vi.mock("@pierre/diffs/react", () => ({

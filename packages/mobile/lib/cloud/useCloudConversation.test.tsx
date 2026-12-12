@@ -3,16 +3,27 @@ import { afterEach, beforeEach,  expect, it, vi } from "vitest";
 import { forgetCloudAccountCaches } from "./accountCaches";
 import { CLOUD_CHAT_NEWEST } from "./chatHistory";
 import type { CloudClient } from "./client";
+import { cachedAgentCatalog } from "./modelCatalog";
 import type { CloudChatEventsPage, CloudClientEvent, CloudSession } from "./types";
-import { useCloudConversation, type CloudConversation } from "./useCloudConversation";
+import { SETTINGS_SHARE_RETRY_MS, useCloudConversation, type CloudConversation } from "./useCloudConversation";
 
-vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: async () => null, setItem: async () => undefined } }));
+const storage = vi.hoisted(() => ({
+	getItem: (async (_key: string) => null) as (key: string) => Promise<string | null>,
+	setItem: (async (_key: string, _value: string) => undefined) as (key: string, value: string) => Promise<void>,
+	removeItem: (async (_key: string) => undefined) as (key: string) => Promise<void>,
+}));
+vi.mock("@react-native-async-storage/async-storage", () => ({ default: {
+	getItem: (key: string) => storage.getItem(key),
+	setItem: (key: string, value: string) => storage.setItem(key, value),
+	removeItem: (key: string) => storage.removeItem(key),
+} }));
 vi.mock("react-native", () => ({ AppState: { currentState: "active", addEventListener: () => ({ remove() {} }) } }));
-const streams = vi.hoisted(() => ({ onEvents: undefined as undefined | ((events: unknown[]) => void) }));
+const streams = vi.hoisted(() => ({ onEvents: undefined as undefined | ((events: unknown[]) => void), onLive: undefined as undefined | ((live: unknown) => void) }));
 vi.mock("./eventStream", () => ({
-	followCloudSessionEvents: (input: { onEvents(events: unknown[]): void }) => {
+	followCloudSessionEvents: (input: { onEvents(events: unknown[]): void; onLive?(live: unknown): void }) => {
 		streams.onEvents = input.onEvents;
-		return () => { streams.onEvents = undefined; };
+		streams.onLive = input.onLive;
+		return () => { streams.onEvents = undefined; streams.onLive = undefined; };
 	},
 }));
 
@@ -50,6 +61,7 @@ function cloud(newest = 450) {
 		listChatEvents,
 		getSession: vi.fn(async () => ({ session: SESSION })),
 		touchPresence: vi.fn(async () => undefined),
+		listAgentModels: vi.fn(async () => ({ models: [] })),
 	} as unknown as CloudClient & { listChatEvents: typeof listChatEvents };
 }
 
@@ -69,7 +81,12 @@ beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	forgetCloudAccountCaches();
 });
-afterEach(() => { close(); vi.unstubAllGlobals(); });
+afterEach(() => {
+	close(); vi.unstubAllGlobals(); vi.useRealTimers();
+	storage.getItem = async () => null;
+	storage.setItem = async () => undefined;
+	storage.removeItem = async () => undefined;
+});
 
 // Seen on the desktop: a long Cloud chat showed nothing for seconds while its
 // whole history was read from the start, though each read took milliseconds.
