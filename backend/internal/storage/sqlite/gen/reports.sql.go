@@ -111,18 +111,19 @@ func (q *Queries) AcknowledgeReportBatch(ctx context.Context, arg AcknowledgeRep
 const assignPendingReportsToBatch = `-- name: AssignPendingReportsToBatch :exec
 UPDATE reports
 SET delivery_batch_id = ?1
-WHERE reports.project_id = ?2 AND delivery_state = 'pending'
-  AND delivery_batch_id = ''
+WHERE reports.project_id = ?2 AND target_session_id = ?3
+  AND delivery_state = 'pending' AND delivery_batch_id = ''
   AND NOT EXISTS (SELECT 1 FROM owner_inbox_sources s WHERE s.report_id = reports.id)
 `
 
 type AssignPendingReportsToBatchParams struct {
 	DeliveryBatchID string
 	ProjectID       string
+	TargetSessionID string
 }
 
 func (q *Queries) AssignPendingReportsToBatch(ctx context.Context, arg AssignPendingReportsToBatchParams) error {
-	_, err := q.db.ExecContext(ctx, assignPendingReportsToBatch, arg.DeliveryBatchID, arg.ProjectID)
+	_, err := q.db.ExecContext(ctx, assignPendingReportsToBatch, arg.DeliveryBatchID, arg.ProjectID, arg.TargetSessionID)
 	return err
 }
 
@@ -238,9 +239,9 @@ func (q *Queries) ClaimReport(ctx context.Context, arg ClaimReportParams) (Repor
 const createReport = `-- name: CreateReport :one
 INSERT INTO reports (
     id, session_id, project_id, state, note, message, created_at, available_at,
-    settlement_deadline, repeat_count
+    settlement_deadline, repeat_count, target_session_id
 )
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id
 `
 
@@ -255,6 +256,7 @@ type CreateReportParams struct {
 	AvailableAt        time.Time
 	SettlementDeadline sql.NullTime
 	RepeatCount        int64
+	TargetSessionID    string
 }
 
 func (q *Queries) CreateReport(ctx context.Context, arg CreateReportParams) (Report, error) {
@@ -269,6 +271,7 @@ func (q *Queries) CreateReport(ctx context.Context, arg CreateReportParams) (Rep
 		arg.AvailableAt,
 		arg.SettlementDeadline,
 		arg.RepeatCount,
+		arg.TargetSessionID,
 	)
 	var i Report
 	err := row.Scan(
@@ -627,19 +630,20 @@ func (q *Queries) ListPendingReports(ctx context.Context, arg ListPendingReports
 
 const listPendingReportsByProjectSchedule = `-- name: ListPendingReportsByProjectSchedule :many
 SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id FROM reports
-WHERE reports.project_id = ? AND delivery_state = 'pending'
+WHERE reports.project_id = ? AND target_session_id = ? AND delivery_state = 'pending'
   AND NOT EXISTS (SELECT 1 FROM owner_inbox_sources s WHERE s.report_id = reports.id)
 ORDER BY available_at, created_at, id
 LIMIT ?
 `
 
 type ListPendingReportsByProjectScheduleParams struct {
-	ProjectID string
-	Limit     int64
+	ProjectID       string
+	TargetSessionID string
+	Limit           int64
 }
 
 func (q *Queries) ListPendingReportsByProjectSchedule(ctx context.Context, arg ListPendingReportsByProjectScheduleParams) ([]Report, error) {
-	rows, err := q.db.QueryContext(ctx, listPendingReportsByProjectSchedule, arg.ProjectID, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, listPendingReportsByProjectSchedule, arg.ProjectID, arg.TargetSessionID, arg.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -683,10 +687,10 @@ func (q *Queries) ListPendingReportsByProjectSchedule(ctx context.Context, arg L
 
 const listPendingReportsOfDoneProjects = `-- name: ListPendingReportsOfDoneProjects :many
 SELECT id, session_id, project_id, state, note, message, created_at, delivery_state, available_at, settlement_deadline, repeat_count, claim_token, claimed_at, delivery_attempts, acknowledged_at, last_error, delivery_batch_id, unacknowledged_attempts, target_session_id FROM reports
-WHERE delivery_state = 'pending' AND project_id IN (
-  SELECT project_id FROM reports WHERE delivery_state = 'pending' AND state = 'done'
+WHERE delivery_state = 'pending' AND (project_id, target_session_id) IN (
+  SELECT project_id, target_session_id FROM reports WHERE delivery_state = 'pending' AND state = 'done'
 )
-ORDER BY project_id, available_at, created_at, id
+ORDER BY project_id, target_session_id, available_at, created_at, id
 `
 
 func (q *Queries) ListPendingReportsOfDoneProjects(ctx context.Context) ([]Report, error) {

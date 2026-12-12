@@ -423,7 +423,7 @@ func TestHOwnerInboxLegacyReportCoexistence(t *testing.T) {
 			coordinator := reportsvc.NewCoordinator(reportsvc.CoordinatorDeps{Store: f.s, Delivery: delivery, Now: func() time.Time { return now }, NewToken: func() string { return "legacy-token" }})
 			switch path {
 			case "batch":
-				claimed, err := f.s.ClaimPendingReportBatch(t.Context(), f.worker.ProjectID, "legacy-token", now)
+				claimed, err := f.s.ClaimPendingReportBatch(t.Context(), domain.ReportLane{ProjectID: f.worker.ProjectID}, "legacy-token", now)
 				if err != nil || len(claimed) != 1 || claimed[0].ID != "ordinary" {
 					t.Fatalf("batch blocked by H source: %+v %v", claimed, err)
 				}

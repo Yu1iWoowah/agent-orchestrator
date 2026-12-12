@@ -98,6 +98,20 @@ func (q *Queries) SetBotsExperience(ctx context.Context, arg SetBotsExperiencePa
 	return err
 }
 
+const setCanvas = `-- name: SetCanvas :exec
+UPDATE app_settings SET canvas = ?, updated_at = ? WHERE id = 1
+`
+
+type SetCanvasParams struct {
+	Canvas    bool
+	UpdatedAt time.Time
+}
+
+func (q *Queries) SetCanvas(ctx context.Context, arg SetCanvasParams) error {
+	_, err := q.db.ExecContext(ctx, setCanvas, arg.Canvas, arg.UpdatedAt)
+	return err
+}
+
 const setCommitAttribution = `-- name: SetCommitAttribution :exec
 UPDATE app_settings SET commit_attribution = ?, updated_at = ? WHERE id = 1
 `

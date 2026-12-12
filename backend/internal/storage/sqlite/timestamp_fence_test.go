@@ -137,7 +137,7 @@ func TestTimestampRepairTriggerInventory(t *testing.T) {
 	// to rewrite there; a stray event would only be a harmless invalidation.
 	// usage_bindings_cdc_update fires only on state or last_error_code changes,
 	// which repair never writes.
-	const reviewed = "a450834c9206fbe6656148237b02c5a2bd12f1f774efc4794b65d5c595b0454b"
+	const reviewed = "4fcfd1fe00ebbf558e97eef5b01dd3ee1eedce6b577794a22f807f3f56833cbb"
 	if got := fmt.Sprintf("%x", hash.Sum(nil)); got != reviewed {
 		t.Fatalf("timestamp trigger inventory changed; review preservation logic before updating fingerprint: %s", got)
 	}

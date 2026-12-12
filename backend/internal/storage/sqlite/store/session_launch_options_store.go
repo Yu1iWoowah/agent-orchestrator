@@ -3,10 +3,10 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
 
@@ -18,7 +18,7 @@ func (s *Store) SessionLaunchOptions(ctx context.Context, id domain.SessionID) (
 	}
 	var options domain.AgentLaunchOptions
 	if err := json.Unmarshal([]byte(raw), &options); err != nil {
-		return domain.AgentLaunchOptions{}, fmt.Errorf("decode launch options for %s: %w", id, err)
+		return domain.AgentLaunchOptions{}, errors.Errorf("decode launch options for %s: %w", id, err)
 	}
 	return options, nil
 }

@@ -3,11 +3,11 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 )
@@ -18,7 +18,7 @@ var _ ports.AgentAccountStore = (*Store)(nil)
 func (s *Store) ListAgentAccounts(ctx context.Context) ([]domain.AgentAccount, error) {
 	rows, err := s.qr.ListAgentAccounts(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list agent accounts: %w", err)
+		return nil, errors.Errorf("list agent accounts: %w", err)
 	}
 	out := make([]domain.AgentAccount, 0, len(rows))
 	for _, row := range rows {
@@ -41,7 +41,7 @@ func (s *Store) CreateAgentAccount(ctx context.Context, a domain.AgentAccount) e
 	if err := s.qw.CreateAgentAccount(ctx, gen.CreateAgentAccountParams{
 		ID: a.ID, Provider: string(a.Provider), Home: a.Home, Email: a.Email, Plan: a.Plan, CreatedAt: a.CreatedAt.UTC(), ProfileKind: string(a.ProfileKind), Label: a.Label, DisabledAt: timePtrToNullTime(a.DisabledAt), RetiredAt: timePtrToNullTime(a.RetiredAt),
 	}); err != nil {
-		return fmt.Errorf("create agent account %s: %w", a.ID, err)
+		return errors.Errorf("create agent account %s: %w", a.ID, err)
 	}
 	return nil
 }
@@ -57,7 +57,7 @@ func (s *Store) UpdateAgentAccountIdentity(ctx context.Context, id, name, color 
 	defer s.writeMu.Unlock()
 	n, err := s.qw.UpdateAgentAccountIdentity(ctx, gen.UpdateAgentAccountIdentityParams{Label: name, Color: nullColor(color), ID: id})
 	if err != nil {
-		return fmt.Errorf("update agent account %s identity: %w", id, err)
+		return errors.Errorf("update agent account %s identity: %w", id, err)
 	}
 	if n == 0 {
 		return ports.ErrAgentAccountUnknown
@@ -84,7 +84,7 @@ func (s *Store) UpdateAgentAccountKeyHint(ctx context.Context, id, hint string) 
 func (s *Store) ListDeviceAgentAccountIdentities(ctx context.Context) (map[string]domain.AgentAccountLabel, error) {
 	rows, err := s.qr.ListDeviceAgentAccountIdentities(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list device agent account identities: %w", err)
+		return nil, errors.Errorf("list device agent account identities: %w", err)
 	}
 	out := make(map[string]domain.AgentAccountLabel, len(rows))
 	for _, row := range rows {
@@ -99,7 +99,7 @@ func (s *Store) SetDeviceAgentAccountIdentity(ctx context.Context, id, name, col
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetDeviceAgentAccountIdentity(ctx, gen.SetDeviceAgentAccountIdentityParams{AccountID: id, Name: name, Color: nullColor(color)}); err != nil {
-		return fmt.Errorf("set device agent account %s identity: %w", id, err)
+		return errors.Errorf("set device agent account %s identity: %w", id, err)
 	}
 	return nil
 }
@@ -124,7 +124,7 @@ func (s *Store) GetAgentAccountDefault(ctx context.Context, p domain.AgentAccoun
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("read %s account default: %w", p, err)
+		return "", false, errors.Errorf("read %s account default: %w", p, err)
 	}
 	return id, true, nil
 }
@@ -134,7 +134,7 @@ func (s *Store) SetAgentAccountDefault(ctx context.Context, p domain.AgentAccoun
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetAgentAccountDefault(ctx, gen.SetAgentAccountDefaultParams{Provider: string(p), AccountID: accountID}); err != nil {
-		return fmt.Errorf("set %s account default: %w", p, err)
+		return errors.Errorf("set %s account default: %w", p, err)
 	}
 	return nil
 }
@@ -244,7 +244,7 @@ func (s *Store) GetSessionAgentAccount(ctx context.Context, id domain.SessionID,
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, fmt.Errorf("read session %s %s account: %w", id, p, err)
+		return "", false, errors.Errorf("read session %s %s account: %w", id, p, err)
 	}
 	return accountID, true, nil
 }
@@ -261,7 +261,7 @@ func (s *Store) AgentAccountUsageSince(ctx context.Context, since time.Time) ([]
 	}
 	deleted, err := s.qr.DeletedSessionAccountUsageSince(ctx, since.Format(time.DateOnly))
 	if err != nil {
-		return nil, fmt.Errorf("read deleted sessions' agent account usage: %w", err)
+		return nil, errors.Errorf("read deleted sessions' agent account usage: %w", err)
 	}
 	out := make([]domain.AgentAccountUsage, 0, len(rows)+len(deleted))
 	for _, row := range rows {

@@ -39,6 +39,19 @@ func AgentAccountProviderFor(h AgentHarness) (AgentAccountProvider, bool) {
 	return "", false
 }
 
+// AgentHarnessFor is the harness that runs a provider's accounts.
+func AgentHarnessFor(p AgentAccountProvider) (AgentHarness, bool) {
+	switch p {
+	case AgentAccountProviderClaude:
+		return HarnessClaudeCode, true
+	case AgentAccountProviderCodex:
+		return HarnessCodex, true
+	case AgentAccountProviderAgy:
+		return HarnessAgy, true
+	}
+	return "", false
+}
+
 // AgentAccountLabel is the name and color the user gave an account.
 type AgentAccountLabel struct {
 	Name  string
