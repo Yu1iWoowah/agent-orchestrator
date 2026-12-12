@@ -2,10 +2,11 @@ package preview
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -151,7 +152,7 @@ func (p *Poller) Poll(ctx context.Context) error {
 	}
 	sessions, err := p.source.ListAllSessions(ctx)
 	if err != nil {
-		return fmt.Errorf("preview poller list sessions: %w", err)
+		return errors.Errorf("preview poller list sessions: %w", err)
 	}
 	activeIDs := make(map[domain.SessionID]struct{}, len(sessions))
 	for _, sess := range sessions {
@@ -207,7 +208,7 @@ func (p *Poller) Poll(ctx context.Context) error {
 			continue
 		}
 		if _, err := p.setter.SetPreview(ctx, sess.ID, target); err != nil {
-			return fmt.Errorf("preview poller set preview %s: %w", sess.ID, err)
+			return errors.Errorf("preview poller set preview %s: %w", sess.ID, err)
 		}
 		p.seen[sess.ID] = state
 	}

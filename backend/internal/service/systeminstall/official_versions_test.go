@@ -223,7 +223,7 @@ func TestOfficialGitHubVersionFallsBackToAPIWithoutReleaseRedirect(t *testing.T)
 	}{
 		{name: "no releases", redirect: func() *http.Response {
 			response := managerHTTPResponse(http.StatusFound, "")
-			response.Header.Set("Location", "https://github.com/aaif-goose/goose/releases")
+			response.Header.Set("Location", "https://github.com/getkimchi/kimchi/releases")
 			return response
 		}},
 		{name: "blocked", redirect: func() *http.Response { return managerHTTPResponse(http.StatusTooManyRequests, "") }},
@@ -233,12 +233,12 @@ func TestOfficialGitHubVersionFallsBackToAPIWithoutReleaseRedirect(t *testing.T)
 				if request.URL.Host == "github.com" {
 					return tt.redirect(), nil
 				}
-				if request.URL.String() != "https://api.github.com/repos/aaif-goose/goose/releases/latest" {
+				if request.URL.String() != "https://api.github.com/repos/getkimchi/kimchi/releases/latest" {
 					t.Fatalf("URL = %s", request.URL)
 				}
 				return managerHTTPResponse(http.StatusOK, `{"tag_name":"v1.9.0"}`), nil
 			})}
-			got, err := officialReleaseVersionWith(client, "darwin", "arm64")(context.Background(), TargetGoose)
+			got, err := officialReleaseVersionWith(client, "darwin", "arm64")(context.Background(), TargetKimchi)
 			if err != nil || got != "1.9.0" {
 				t.Fatalf("version=%q err=%v", got, err)
 			}

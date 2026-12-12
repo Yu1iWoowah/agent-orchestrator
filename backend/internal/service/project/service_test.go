@@ -238,6 +238,9 @@ func TestManager_AddDerivesValidIDFromSpecialCharacterFolderName(t *testing.T) {
 	if proj.ID != "cafe-v2-web" {
 		t.Fatalf("derived id = %q, want cafe-v2-web", proj.ID)
 	}
+	if proj.Name != "Café (v2)+web" {
+		t.Fatalf("display name = %q, want the folder name", proj.Name)
+	}
 }
 
 func TestManager_CloneRegistersRepositoryAndPreservesOrigin(t *testing.T) {

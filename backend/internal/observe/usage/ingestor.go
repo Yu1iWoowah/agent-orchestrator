@@ -5,12 +5,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/pricing"
@@ -139,7 +140,7 @@ func (i *Ingestor) Ingest(ctx context.Context, sourceID int64) (IngestResult, er
 			source.Source,
 			domain.UsageErrorInvalidParserState,
 			now,
-			fmt.Errorf("decode parser state: %w", err),
+			errors.Errorf("decode parser state: %w", err),
 		)
 	}
 	if sqliteUsageSource(source.Source.Kind) {
@@ -372,7 +373,7 @@ func (i *Ingestor) applyParsedChunk(
 					estimate, estimateErr := snapshot.Estimate(parsed.Events[index])
 					if estimateErr != nil {
 						parsed.Events[index].Costs.PricingVersion = snapshot.ProviderVersion(parsed.Events[index].BillingProviderID)
-						i.onPricingError(fmt.Errorf("estimate usage event %q: %w", parsed.Events[index].SourceEventKey, estimateErr))
+						i.onPricingError(errors.Errorf("estimate usage event %q: %w", parsed.Events[index].SourceEventKey, estimateErr))
 						continue
 					}
 					parsed.Events[index].Costs = domain.UsageEventCosts{
@@ -430,7 +431,7 @@ func (i *Ingestor) applyParsedChunk(
 			}
 			return true, nil
 		}
-		return true, fmt.Errorf("apply usage source %d: %w", source.Source.ID, err)
+		return true, errors.Errorf("apply usage source %d: %w", source.Source.ID, err)
 	}
 	return false, nil
 }
@@ -743,7 +744,7 @@ func (i *Ingestor) retrySource(
 	if cause == nil {
 		cause = errors.New(code)
 	}
-	return result, fmt.Errorf("usage source %d: %w", source.ID, cause)
+	return result, errors.Errorf("usage source %d: %w", source.ID, cause)
 }
 
 func (i *Ingestor) completeBinding(ctx context.Context, bindingID int64, now time.Time) error {
