@@ -3230,9 +3230,9 @@ function ReviewPanel({
 						<TooltipTrigger asChild>
 							<Pressable
 								aria-label={notice}
-								className="flex max-w-full shrink-0 items-start gap-1 self-start rounded-sm text-2xs font-medium leading-normal text-muted-foreground transition-colors hover:text-foreground"
+								className="flex max-w-full shrink-0 items-start gap-1 self-start rounded-sm text-caption font-medium leading-normal text-muted-foreground transition-colors hover:text-foreground"
 							>
-								<Info aria-hidden="true" className="mt-px size-icon-2xs shrink-0" />
+								<Info aria-hidden="true" className="mt-px size-icon-xs shrink-0" />
 								<span className="min-w-0 text-xs">{t("inspector.reviewAlreadyRanShort")}</span>
 							</Pressable>
 						</TooltipTrigger>

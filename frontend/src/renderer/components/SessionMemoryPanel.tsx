@@ -716,7 +716,7 @@ function SessionRow({
 					<div className="flex items-center gap-1.5">
 						<ChevronRight
 							aria-hidden="true"
-							className={cn("size-icon-2xs shrink-0 text-passive transition-transform", canExpand ? "opacity-100" : "opacity-0", isExpanded && "rotate-90")}
+							className={cn("size-icon-xs shrink-0 text-passive transition-transform", canExpand ? "opacity-100" : "opacity-0", isExpanded && "rotate-90")}
 						/>
 						<div className="min-w-0">
 							<div className="truncate text-sm font-medium text-settings-label" title={session.title}>{session.title}</div>

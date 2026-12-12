@@ -632,7 +632,7 @@ function ProjectSettingsModal({ layer, covered }: { layer: SettingsLayerState; c
 					<SwipeNavigation containerRef={contentRef} navigation={layer.navigation} />
 					<div className="flex h-full min-h-0">
 						<aside className="flex w-48 shrink-0 flex-col border-r border-(--color-border-settings-dialog-header) bg-card">
-							<p className="px-3 pb-1 pt-1.5 text-2xs font-medium tracking-normal text-muted-foreground/60">{t("shell.projectSettings")}</p>
+							<p className="px-3 pb-1 pt-1.5 text-caption font-medium tracking-normal text-muted-foreground/60">{t("shell.projectSettings")}</p>
 							<nav aria-label={t("settings.navSectionsAria")} className="flex flex-col gap-0.5 p-2 pt-0">
 								{layer.navItems.map(({ id, label, icon: Icon, active, disabled, onSelect }) => (
 									<Pressable

@@ -114,7 +114,7 @@ export function UsageView() {
 							{views.map((view) => (
 								<Button key={view} type="button" size="sm" variant="ghost" aria-pressed={tab === view} onClick={() => setTab(view)} className={view === "windows" ? "gap-1.5" : undefined}>
 									{t(`usage.view.${view}`)}
-									{view === "windows" ? <Badge className="h-4 px-1.5 text-2xs font-normal">{t("usage.windows.experimental")}</Badge> : null}
+									{view === "windows" ? <Badge className="h-4 px-1.5 text-caption font-normal">{t("usage.windows.experimental")}</Badge> : null}
 								</Button>
 							))}
 						</div>
