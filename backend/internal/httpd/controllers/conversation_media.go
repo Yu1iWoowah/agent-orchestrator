@@ -62,8 +62,12 @@ func (c *ConversationsController) publishMedia(w http.ResponseWriter, r *http.Re
 		}
 		raw = decoded
 	}
+	uploadID := req.UploadID
+	if uploadID != "" {
+		uploadID = attachmentstore.ScopedUploadID(attachmentUploadScope(r, sessionID(r), ""), uploadID)
+	}
 	result, err := svc.PublishMedia(r.Context(), sessionID(r), chatsvc.MediaInput{
-		UploadID: req.UploadID,
+		UploadID: uploadID,
 		Data:     raw,
 		Title:    req.Title,
 		Caption:  req.Caption,

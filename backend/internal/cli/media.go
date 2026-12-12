@@ -61,7 +61,7 @@ func (c *commandContext) publishMedia(cmd *cobra.Command, rawPath, title, captio
 	defer func() { _ = file.Close() }()
 
 	var upload mcpserver.AttachmentUploadResponse
-	if err := c.postStream(cmd.Context(), "attachment-uploads", file, "application/octet-stream", &upload); err != nil {
+	if err := c.postStream(cmd.Context(), "attachment-uploads?sessionId="+url.QueryEscape(sessionID), file, "application/octet-stream", &upload); err != nil {
 		return err
 	}
 	var resp mcpserver.MediaResponse

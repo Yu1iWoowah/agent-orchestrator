@@ -153,7 +153,7 @@ func (s *server) callMediaPost(ctx context.Context, req *mcp.CallToolRequest) (*
 	defer func() { _ = file.Close() }()
 
 	var upload AttachmentUploadResponse
-	if err := uploader.PostStream(ctx, "attachment-uploads", file, "application/octet-stream", &upload); err != nil {
+	if err := uploader.PostStream(ctx, "attachment-uploads?sessionId="+url.QueryEscape(sessionID), file, "application/octet-stream", &upload); err != nil {
 		return mcpToolError(err), nil
 	}
 	var resp MediaResponse
