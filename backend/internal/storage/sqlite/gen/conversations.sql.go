@@ -2780,6 +2780,7 @@ WHERE id = ?2
   AND conversation_id = ?3
   AND state = 'queued'
   AND promotion_started_at IS NULL
+  AND provider_switch_json = ''
 `
 
 type ReserveQueuedConversationTurnForPromotionParams struct {
