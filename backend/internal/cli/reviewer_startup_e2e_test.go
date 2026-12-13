@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -131,9 +133,16 @@ func runReviewerStartupProvider() bool {
 		fmt.Println("Logged in using a synthetic test account")
 		return true
 	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(os.Args[0]), "provider-pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(2)
+	// Only the reviewer's hosted app-server carries the reviewer launch settings.
+	// Daemon probes such as generate-json-schema must not stand in for it.
+	hosted := slices.ContainsFunc(os.Args, func(arg string) bool {
+		return strings.HasPrefix(arg, "shell_environment_policy.set.AO_REVIEW_HARNESS=")
+	})
+	if hosted {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(os.Args[0]), "provider-pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
 	}
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {

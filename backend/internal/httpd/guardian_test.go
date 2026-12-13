@@ -106,8 +106,12 @@ func TestA10GuardianTunnelBlocksMetadataEvenWithLoopbackHost(t *testing.T) {
 	protocols := new(http.Protocols)
 	protocols.SetUnencryptedHTTP2(true)
 	transport := &http.Transport{Protocols: protocols, DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil }}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport}
+	clientConn, err := transport.NewClientConn(context.Background(), "http", "127.0.0.1:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clientConn.Close()
+	client := &http.Client{Transport: clientConn}
 	for _, method := range []string{http.MethodGet, http.MethodDelete} {
 		req, err := http.NewRequest(method, "http://127.0.0.1/api/v1/sessions/session/guardian-observability", nil)
 		if err != nil {
