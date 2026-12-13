@@ -1127,7 +1127,9 @@ var sessionDeleteDrains = []string{
 // never reuses its id (or its branch name). Its usage events cascade away with
 // their usage_bindings, so their spend is first folded into
 // deleted_session_account_usage, which keeps it in the agent account usage
-// view. Its change_log rows are dropped
+// view. Its reports are deleted before its change_log rows, because the
+// attention_report_deleted trigger writes a change_log row for each report
+// it deletes. Its change_log rows are dropped
 // because change_log references sessions without ON DELETE CASCADE; the
 // sessions_cdc_delete trigger adds one project-level session_updated event in
 // their place so every client refetches the list the session left.
@@ -1182,6 +1184,9 @@ WHERE conversation_id IN (SELECT id FROM conversations WHERE session_id = ?1)
 		return false, errors.Errorf("delete session %s: unlink retries: %w", id, err)
 	}
 	// Raw ExecContext for the same sqlc DELETE-parsing reason as DeleteSession.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM reports WHERE session_id = ?`, id); err != nil {
+		return false, errors.Errorf("delete session %s: clear reports: %w", id, err)
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM change_log WHERE session_id = ?`, id); err != nil {
 		return false, errors.Errorf("delete session %s: clear change log: %w", id, err)
 	}
