@@ -1556,7 +1556,8 @@ SET promotion_started_at = sqlc.arg(promotion_started_at)
 WHERE id = sqlc.arg(id)
   AND conversation_id = sqlc.arg(conversation_id)
   AND state = 'queued'
-  AND promotion_started_at IS NULL;
+  AND promotion_started_at IS NULL
+  AND provider_switch_json = '';
 
 -- The content is loaded after the compare-and-set, from AO's durable message
 -- rather than from a client request that could be stale or substituted.
