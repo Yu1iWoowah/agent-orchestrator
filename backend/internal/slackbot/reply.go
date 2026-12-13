@@ -4,28 +4,22 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
-
-// slackTurns maps each turn this serve sent to its Slack channel, so a reply that
-// answers a batch is posted only when every Slack input came from one channel.
-// Entries are never removed: a member still waiting on the same batch reads them
-// after the others have posted. A turn sent before a restart is unknown here.
-var slackTurns sync.Map
 
 // postReply polls the conversation after the sequence it had before the send
 // until turnID settles. There is no time limit: a queued turn waits for the
 // orchestrator's current one, and every turn ends. The wait lives in memory
 // only, so a restarted serve loses it and the user mentions AO again.
 func (b *Bot) postReply(ctx context.Context, project, conversation, channel, turnID string, after int64, say func(string)) {
-	slackTurns.Store(turnID, channel)
 	path := conversation + "?limit=500"
 	if after > 0 {
 		path = fmt.Sprintf("%s?afterSequence=%d&limit=500", conversation, after)
 	}
+	answer := turnID // the turn whose outcome is posted; a batch moves it
 	for {
 		select {
 		case <-ctx.Done():
@@ -53,10 +47,10 @@ func (b *Bot) postReply(ctx context.Context, project, conversation, channel, tur
 		state, found, next := "", false, ""
 		var inputs []string
 		for _, turn := range snapshot.Turns {
-			if turn.ID == turnID {
+			if turn.ID == answer {
 				state, found, inputs = turn.State, true, turn.BatchInputTurnIDs
 			}
-			if slices.Contains(turn.BatchInputTurnIDs, turnID) {
+			if slices.Contains(turn.BatchInputTurnIDs, answer) {
 				next = turn.ID
 			}
 		}
@@ -65,7 +59,7 @@ func (b *Bot) postReply(ctx context.Context, project, conversation, channel, tur
 			// turn list; follow the turn that consumed it. Without one there is
 			// no outcome to wait for, so say the turn did not finish.
 			if next != "" {
-				turnID = next
+				answer = next
 				continue
 			}
 		} else if !domain.TurnState(state).Terminal() {
@@ -73,17 +67,39 @@ func (b *Bot) postReply(ctx context.Context, project, conversation, channel, tur
 		}
 		text := ""
 		for _, m := range snapshot.Messages {
-			if m.TurnID == turnID && m.Role == string(domain.MessageRoleAssistant) {
+			if m.TurnID == answer && m.Role == string(domain.MessageRoleAssistant) {
 				text = m.Text
 			}
 		}
 		if (state == string(domain.TurnStateCompleted) || state == string(domain.TurnStateRecovered)) && text != "" {
-			// The reply answers every input of the turn; keep it out of a channel
-			// when another channel's Slack message is among them.
-			for _, id := range append(inputs, turnID) {
-				if other, ok := slackTurns.Load(id); ok && other != channel {
-					say(fmt.Sprintf("AO：%s 主控這一輪已與其他訊息合併處理，請到 Orchestrator 查看", project))
-					return
+			// The reply answers the turn and every input batched into it; keep it
+			// out of this channel unless each other turn's Slack message came from
+			// here. The daemon keeps each message's clientMessageId, so this holds
+			// across a serve restart. A turn missing from the newest page cannot be
+			// shown to share the channel; a failed read shows none.
+			others := slices.DeleteFunc(append(inputs, answer), func(id string) bool { return id == turnID })
+			if len(others) > 0 {
+				var latest struct {
+					Messages []struct {
+						TurnID          string `json:"turnId"`
+						Role            string `json:"role"`
+						ClientMessageID string `json:"clientMessageId"`
+					} `json:"messages"`
+				}
+				_ = b.daemon.GetJSON(ctx, conversation+"?limit=500", &latest)
+				for _, id := range others {
+					same := false
+					for _, m := range latest.Messages {
+						if m.TurnID == id && m.Role == string(domain.MessageRoleUser) {
+							rest, slack := strings.CutPrefix(m.ClientMessageID, "slack:")
+							from, _, _ := strings.Cut(rest, ":")
+							same = !slack || from == channel
+						}
+					}
+					if !same {
+						say(fmt.Sprintf("AO：%s 主控這一輪已與其他訊息合併處理，請到 Orchestrator 查看", project))
+						return
+					}
 				}
 			}
 			say(replyPrefix(project) + " " + text)
