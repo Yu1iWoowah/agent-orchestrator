@@ -47,17 +47,16 @@ func TestLANTunnelAuthorizesTheUpgradeAndEveryRequestInside(t *testing.T) {
 	defer conn.Close()
 	protocols := new(http.Protocols)
 	protocols.SetUnencryptedHTTP2(true)
-	dialed := false
-	client := &http.Client{Transport: &http.Transport{
-		Protocols: protocols,
-		DialContext: func(context.Context, string, string) (net.Conn, error) {
-			if dialed {
-				return nil, fmt.Errorf("tunnel already in use")
-			}
-			dialed = true
-			return conn, nil
-		},
-	}}
+	transport := &http.Transport{
+		Protocols:   protocols,
+		DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil },
+	}
+	clientConn, err := transport.NewClientConn(context.Background(), "http", "tunnel:80")
+	if err != nil {
+		t.Fatalf("connect through the tunnel: %v", err)
+	}
+	defer clientConn.Close()
+	client := &http.Client{Transport: clientConn}
 	get := func(auth string) (int, string) {
 		req, _ := http.NewRequest(http.MethodGet, "http://tunnel/anything", nil)
 		if auth != "" {
@@ -105,10 +104,16 @@ func TestLANTunnelLocksOutTheTunnelsClient(t *testing.T) {
 		t.Cleanup(func() { conn.Close() })
 		protocols := new(http.Protocols)
 		protocols.SetUnencryptedHTTP2(true)
-		client := &http.Client{Transport: &http.Transport{
+		transport := &http.Transport{
 			Protocols:   protocols,
 			DialContext: func(context.Context, string, string) (net.Conn, error) { return conn, nil },
-		}}
+		}
+		clientConn, err := transport.NewClientConn(context.Background(), "http", "tunnel:80")
+		if err != nil {
+			t.Fatalf("connect through the tunnel: %v", err)
+		}
+		t.Cleanup(func() { clientConn.Close() })
+		client := &http.Client{Transport: clientConn}
 		return func(password, claimed string) int {
 			req, _ := http.NewRequest(http.MethodGet, "http://tunnel/anything", nil)
 			req.Header.Set("Authorization", "Bearer "+password)

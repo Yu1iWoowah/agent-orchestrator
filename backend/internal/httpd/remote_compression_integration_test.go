@@ -160,8 +160,12 @@ func TestLANManagerCompressionThroughTunnel(t *testing.T) {
 			return conn, nil
 		},
 	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport}
+	clientConn, err := transport.NewClientConn(ctx, "http", "tunnel:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clientConn.Close()
+	client := &http.Client{Transport: clientConn}
 	for _, tc := range []struct {
 		auth, accept, encoding string
 		status                 int
