@@ -75,8 +75,8 @@ func (b *Bot) postReply(ctx context.Context, project, conversation, channel, tur
 			// The reply answers the turn and every input batched into it; keep it
 			// out of this channel unless each other turn's Slack message came from
 			// here. The daemon keeps each message's clientMessageId, so this holds
-			// across a serve restart. A turn missing from the newest page cannot be
-			// shown to share the channel; a failed read shows none.
+			// across a serve restart. A turn missing from the newest page, or a page
+			// that could not be read, cannot show the channel is shared.
 			others := slices.DeleteFunc(append(inputs, answer), func(id string) bool { return id == turnID })
 			if len(others) > 0 {
 				var latest struct {
@@ -86,7 +86,10 @@ func (b *Bot) postReply(ctx context.Context, project, conversation, channel, tur
 						ClientMessageID string `json:"clientMessageId"`
 					} `json:"messages"`
 				}
-				_ = b.daemon.GetJSON(ctx, conversation+"?limit=500", &latest)
+				if err := b.daemon.GetJSON(ctx, conversation+"?limit=500", &latest); err != nil {
+					say(fmt.Sprintf("AO：%s 主控這一輪已與其他訊息合併處理，請到 Orchestrator 查看", project))
+					return
+				}
 				for _, id := range others {
 					same := false
 					for _, m := range latest.Messages {
