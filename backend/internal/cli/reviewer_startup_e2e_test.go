@@ -138,12 +138,6 @@ func runReviewerStartupProvider() bool {
 	hosted := slices.ContainsFunc(os.Args, func(arg string) bool {
 		return strings.HasPrefix(arg, "shell_environment_policy.set.AO_REVIEW_HARNESS=")
 	})
-	if hosted {
-		if err := os.WriteFile(filepath.Join(filepath.Dir(os.Args[0]), "provider-pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(2)
-		}
-	}
 	scanner := bufio.NewScanner(os.Stdin)
 	for scanner.Scan() {
 		var request struct {
@@ -154,6 +148,14 @@ func runReviewerStartupProvider() bool {
 			continue
 		}
 		if request.Method == "initialize" {
+			// initialize arrives only through a client attached to the published
+			// host, so the descriptor exists before the test sees this PID.
+			if hosted {
+				if err := os.WriteFile(filepath.Join(filepath.Dir(os.Args[0]), "provider-pid"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+					fmt.Fprintln(os.Stderr, err)
+					os.Exit(2)
+				}
+			}
 			fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"userAgent":"recovery-fixture"}}`+"\n", request.ID)
 		} else {
 			fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32600,"message":"synthetic missing thread"}}`+"\n", request.ID)
