@@ -485,6 +485,9 @@ func (c *Control) ValidateAgentSettings(ctx context.Context, op domain.AgentSett
 	var fingerprint string
 	if inheritedClaudeEffortChange(rec, op.Source, selection) {
 		fingerprint, err = c.effortSelectionProof(ctx, current, selection.Effort)
+	} else if restoring && rec.Mode == domain.SessionModeChat && op.Phase == domain.AgentSettingsApplied {
+		// Cold Chat replay of a committed preference is gated by the provider's live options, not a fresh catalog.
+		fingerprint = "committed_chat_replay"
 	} else {
 		fingerprint, err = c.selectionProof(ctx, op.SessionID, selection, rec.Harness == domain.HarnessClaudeCode)
 	}
