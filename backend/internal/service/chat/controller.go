@@ -2458,6 +2458,15 @@ func (c *Controller) Settings() domain.ConversationSettings {
 // The row is written first: if that fails, the in-memory copy must not move, or a
 // restart would silently revert a choice the user watched take effect.
 func (c *Controller) SetSettings(ctx context.Context, settings domain.ConversationSettings) error {
+	return c.setSettings(ctx, settings, true)
+}
+
+// setSettingsSendHeld is SetSettings for a caller that already holds sendMu.
+func (c *Controller) setSettingsSendHeld(ctx context.Context, settings domain.ConversationSettings) error {
+	return c.setSettings(ctx, settings, false)
+}
+
+func (c *Controller) setSettings(ctx context.Context, settings domain.ConversationSettings, lockSend bool) error {
 	if c.reviewID != "" {
 		return ports.ErrAgentSettingsUnsupported
 	}
@@ -2467,8 +2476,10 @@ func (c *Controller) SetSettings(ctx context.Context, settings domain.Conversati
 	if settingsIdentityPresent(ctx) {
 		return apierr.Forbidden("AGENT_SETTINGS_TARGET_DENIED", "This target has no managed settings scheduler")
 	}
-	c.sendMu.Lock()
-	defer c.sendMu.Unlock()
+	if lockSend {
+		c.sendMu.Lock()
+		defer c.sendMu.Unlock()
+	}
 	if err := c.rejectPendingAgentSettings(ctx); err != nil {
 		return err
 	}

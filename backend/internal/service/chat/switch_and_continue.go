@@ -57,6 +57,11 @@ func (s *Service) SwitchAndContinue(
 	if key == "" {
 		return SwitchAndContinueResult{}, apierr.Invalid("INVALID_IDEMPOTENCY_KEY", "idempotencyKey is required", nil)
 	}
+	ctx, releaseMutation, err := s.beginReplacementMutation(ctx, id)
+	if err != nil {
+		return SwitchAndContinueResult{}, err
+	}
+	defer releaseMutation()
 
 	unlock, err := s.lockProviderSwitch(ctx, id)
 	if err != nil {
@@ -420,6 +425,21 @@ func (s *Service) switchModelAndContinueSameAgent(
 	}
 	controller.sendMu.Lock()
 	defer controller.sendMu.Unlock()
+	if controller.agentSettingsMutator() != nil {
+		// The settings scheduler applies the model, effort and fast mode. It runs
+		// under sendMu once no provider work is held, so let go of both while the
+		// switch pause keeps the queue held, and continue only once it applied.
+		controller.sendMu.Unlock()
+		release()
+		_, err := s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(record.ID), nextSettings, false)
+		controller.sendMu.Lock()
+		if err != nil {
+			return SwitchAndContinueResult{}, err
+		}
+		if err := controller.rejectPendingAgentSettings(ctx); err != nil {
+			return SwitchAndContinueResult{}, err
+		}
+	}
 	if controller.busy() {
 		return SwitchAndContinueResult{}, ErrTurnRunning
 	}
@@ -592,7 +612,7 @@ func (s *Service) applySameAgentSwitchSettings(
 	next domain.ConversationSettings,
 ) (domain.ConversationSettings, []ports.ChatConfigOption, error) {
 	owner := domain.SessionConversationOwner(record.ID)
-	updated, err := s.setTurnSettingsLocked(ctx, controller, owner, next)
+	updated, err := s.setTurnSettingsLocked(ctx, controller, owner, next, true)
 	if err != nil {
 		return domain.ConversationSettings{}, nil, err
 	}
@@ -710,7 +730,7 @@ func (s *Service) applySameAgentSwitchSettings(
 				current := controller.Settings()
 				if current.ApprovalMode != req.PermissionMode {
 					current.ApprovalMode = req.PermissionMode
-					restored, restoreErr := s.setTurnSettingsLocked(ctx, controller, owner, current)
+					restored, restoreErr := s.setTurnSettingsLocked(ctx, controller, owner, current, true)
 					if restoreErr != nil {
 						return domain.ConversationSettings{}, nil, restoreErr
 					}
