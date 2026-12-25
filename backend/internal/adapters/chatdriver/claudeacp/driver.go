@@ -634,6 +634,9 @@ func claudeSessionMeta(cfg acpdriver.LaunchConfig) map[string]any {
 			// those inside the orchestrator's artifacts folder.
 			options["disallowedTools"] = claudecode.WorkspaceEditDenials(cfg.WorkspacePath)
 		}
+		if chrome := claudecode.ClaudeInChromeArgs(cfg.Env, cfg.WorkspacePath); chrome != nil {
+			options["extraArgs"] = chrome
+		}
 	}
 	if len(env) > 0 {
 		options["env"] = env
