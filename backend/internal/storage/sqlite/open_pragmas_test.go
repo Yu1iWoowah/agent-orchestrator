@@ -76,8 +76,12 @@ func TestOpenWriterTrimsAnInflatedWALAtTheNextReset(t *testing.T) {
 		t.Fatalf("checkpoint before reset: busy=%d, frames=%d, checkpointed=%d, err=%v", busy, frames, checkpointed, err)
 	}
 
-	if err := store.UpsertProject(context.Background(), domain.ProjectRecord{ID: "after-burst", Path: filepath.Join(dir, "repo")}); err != nil {
-		t.Fatalf("write after burst: %v", err)
+	// A background checkpoint running during the burst leaves the log for the
+	// first write to checkpoint and the second to reset.
+	for range 2 {
+		if err := store.UpsertProject(context.Background(), domain.ProjectRecord{ID: "after-burst", Path: filepath.Join(dir, "repo")}); err != nil {
+			t.Fatalf("write after burst: %v", err)
+		}
 	}
 	trimmed, err := os.Stat(wal)
 	if err != nil {

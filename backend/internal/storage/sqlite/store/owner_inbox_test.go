@@ -392,9 +392,9 @@ func TestHOwnerInboxRejectsMismatchedPiggybackPlan(t *testing.T) {
 
 type inboxLegacyDelivery struct{ submissions int }
 
-func (d *inboxLegacyDelivery) Submit(context.Context, domain.SessionID, string, string) error {
+func (d *inboxLegacyDelivery) Submit(context.Context, domain.SessionID, string, string) (string, error) {
 	d.submissions++
-	return nil
+	return "", nil
 }
 func (*inboxLegacyDelivery) Interrupt(context.Context, domain.SessionID) error { return nil }
 
@@ -427,7 +427,7 @@ func TestHOwnerInboxLegacyReportCoexistence(t *testing.T) {
 				if err != nil || len(claimed) != 1 || claimed[0].ID != "ordinary" {
 					t.Fatalf("batch blocked by H source: %+v %v", claimed, err)
 				}
-				if n, err := f.s.AcknowledgeReportBatch(t.Context(), f.worker.ProjectID, "legacy-token", now); err != nil || n != 1 {
+				if n, err := f.s.AcknowledgeReportBatch(t.Context(), f.worker.ProjectID, "legacy-token", now, ""); err != nil || n != 1 {
 					t.Fatalf("legacy batch ACK: %d %v", n, err)
 				}
 			case "single":
@@ -442,7 +442,7 @@ func TestHOwnerInboxLegacyReportCoexistence(t *testing.T) {
 				if err != nil || len(batch.Reports) != 1 || batch.Reports[0].ID != "ordinary" {
 					t.Fatalf("piggyback blocked by H source: %+v %v", batch, err)
 				}
-				if err := coordinator.AcceptPiggyback(t.Context(), batch); err != nil {
+				if err := coordinator.AcceptPiggyback(t.Context(), batch, ""); err != nil {
 					t.Fatal(err)
 				}
 			case "due":
