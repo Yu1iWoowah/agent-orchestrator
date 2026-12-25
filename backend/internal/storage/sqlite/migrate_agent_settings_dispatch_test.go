@@ -46,8 +46,8 @@ func TestMigrateDispatchSnapshotsPreservesEveryLegacyFact(t *testing.T) {
 	db := openMigratedDatabaseCopy(t, 20261029011627701)
 	if _, err := db.Exec(`
 INSERT INTO projects(id,path,registered_at) VALUES('dispatch','/fake',CURRENT_TIMESTAMP);
-INSERT INTO sessions(id,project_id,num,harness,session_mode,activity_last_at,created_at,updated_at)
-VALUES('legacy','dispatch',1,'codex','chat',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+INSERT INTO sessions(id,project_id,num,harness,session_mode,activity_last_at,created_at,updated_at,terminate_on_pr_merge)
+VALUES('legacy','dispatch',1,'codex','chat',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1);
 INSERT INTO conversations(id,scope,project_id,session_id,current_session_id,created_at,updated_at)
 VALUES('conversation','session','dispatch','legacy','legacy',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
 INSERT INTO conversation_turns(id,conversation_id,handled_by_session_id,state,requested_at)
@@ -88,8 +88,8 @@ func TestMigrateExecutionPreimagesPreservesExistingJournalAndSessionFacts(t *tes
 	db := openMigratedDatabaseCopy(t, 20261029043347587)
 	if _, err := db.Exec(`
 INSERT INTO projects(id,path,registered_at) VALUES('execution','/fake',CURRENT_TIMESTAMP);
-INSERT INTO sessions(id,project_id,num,harness,session_mode,activity_last_at,created_at,updated_at)
-VALUES('legacy','execution',1,'codex','chat',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+INSERT INTO sessions(id,project_id,num,harness,session_mode,activity_last_at,created_at,updated_at,terminate_on_pr_merge)
+VALUES('legacy','execution',1,'codex','chat',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1);
 INSERT INTO session_agent_settings_operations(id,session_id,idempotency_key,request_json,phase,created_at,updated_at)
 VALUES('operation','legacy','key','{"baseRevision":0,"source":{"model":"","effort":"","fastMode":"default"},"target":{"model":"next","effort":"low","fastMode":"off"}}','pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
 INSERT INTO session_agent_settings_audit(operation_id,phase,recorded_at) VALUES('operation','pending',CURRENT_TIMESTAMP);
