@@ -405,13 +405,14 @@ type SessionInterfaceTransitionIDParam struct {
 
 // ListSessionsQuery is the query string accepted by GET /api/v1/sessions.
 type ListSessionsQuery struct {
-	Project          string `query:"project,omitempty" description:"Project id filter."`
-	Active           *bool  `query:"active,omitempty" description:"When true, return non-terminated sessions; when false, return terminated sessions."`
-	OrchestratorOnly *bool  `query:"orchestratorOnly,omitempty" description:"When true, return only orchestrator sessions."`
-	Fresh            *bool  `query:"fresh,omitempty" description:"When true, return only fresh non-terminated sessions."`
-	Kind             string `query:"kind,omitempty" enum:"worker,orchestrator" description:"Session kind filter. worker keeps every session that is not an orchestrator."`
-	Limit            int    `query:"limit,omitempty" minimum:"1" maximum:"200" description:"Page size. When set, sessions are ordered pinned first, then most recently updated, and nextCursor resumes the list. When omitted, every match is returned."`
-	Cursor           string `query:"cursor,omitempty" description:"Opaque cursor returned by the previous page. Requires limit."`
+	Project             string `query:"project,omitempty" description:"Project id filter."`
+	Active              *bool  `query:"active,omitempty" description:"When true, return non-terminated sessions; when false, return terminated sessions."`
+	OrchestratorOnly    *bool  `query:"orchestratorOnly,omitempty" description:"When true, return only orchestrator sessions."`
+	Fresh               *bool  `query:"fresh,omitempty" description:"When true, return only fresh non-terminated sessions."`
+	Kind                string `query:"kind,omitempty" enum:"worker,orchestrator" description:"Session kind filter. worker keeps every session that is not an orchestrator."`
+	Limit               int    `query:"limit,omitempty" minimum:"1" maximum:"200" description:"Page size. When set, sessions are ordered pinned first, then most recently updated, and nextCursor resumes the list. When omitted, every match is returned."`
+	Cursor              string `query:"cursor,omitempty" description:"Opaque cursor returned by the previous page. Requires limit."`
+	TerminatedArtifacts string `query:"terminatedArtifacts,omitempty" enum:"count" description:"When count, terminated sessions omit artifactFiles and carry artifactCount, and the response carries terminatedArtifactsVersion."`
 }
 
 // CleanupSessionsQuery is the query string accepted by POST /api/v1/sessions/cleanup.
@@ -640,6 +641,7 @@ type SessionView struct {
 	LastEventAt   time.Time             `json:"lastEventAt"`
 	PRs           []SessionPRFacts      `json:"prs"`
 	ArtifactFiles []SessionArtifactView `json:"artifactFiles,omitempty"`
+	ArtifactCount int                   `json:"artifactCount,omitempty" description:"How many artifact files a terminated session has, sent instead of artifactFiles when the list is read with terminatedArtifacts=count."`
 }
 
 // SessionArtifactView is one inferred file artifact for a session.
@@ -698,7 +700,8 @@ type ListSessionsResponse struct {
 	// Archived is present when active=true: how many terminated sessions the
 	// same project and kind filters would have matched, so a client can show
 	// the archive's size without downloading it.
-	Archived *SessionArchiveSummary `json:"archived,omitempty"`
+	Archived                   *SessionArchiveSummary `json:"archived,omitempty"`
+	TerminatedArtifactsVersion string                 `json:"terminatedArtifactsVersion,omitempty" description:"Changes whenever any terminated session's artifact files change. Set only when the list is read with terminatedArtifacts=count."`
 }
 
 // SessionArchiveSummary sizes the archive behind an active-only session list.
