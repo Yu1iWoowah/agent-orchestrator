@@ -10,7 +10,7 @@ import (
 // RetryAgentSettings is an explicitly authorized retry of observation/work,
 // never a second settings intent, input replay, or uncertain native effect.
 func (s *Service) RetryAgentSettings(ctx context.Context, id domain.SessionID, operationID, attemptID string, version, revision int64) (domain.AgentSettingsReconciliation, error) {
-	c, release, err := s.admitControllerWork(ctx, id, false, controllerIntake)
+	c, release, err := s.admitControllerWork(ctx, id, queueIfAsleep, controllerIntake)
 	if err != nil {
 		return domain.AgentSettingsReconciliation{}, err
 	}

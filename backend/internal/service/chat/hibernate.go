@@ -17,8 +17,9 @@ import (
 )
 
 // View leases survive a missed renderer heartbeat but expire after a crash.
-const chatViewLease = 30 * time.Second
+const chatViewLease = 60 * time.Second
 const chatHibernateGrace = 30 * time.Second
+const endpointRefreshRetryDelay = 10 * time.Millisecond
 
 // IdleBeforeHibernate is how long a quiet provider stays parked, prompt
 // cache and all, before idle hibernation may stop it. Most follow-ups arrive
@@ -30,6 +31,10 @@ type wakeRun struct {
 	done    chan struct{}
 	err     error
 	started time.Time
+}
+
+type backgroundWake struct {
+	drain bool
 }
 
 // wakeCallers names the call chain that started a wake, nearest first. Wakes
@@ -60,12 +65,31 @@ type hibernationTurnReader interface {
 // SetWakeCallback connects a cold Chat session to Session Manager's native
 // resume path. It is installed after both services have been constructed.
 func (s *Service) SetWakeCallback(wake func(context.Context, domain.SessionID) error) {
+	s.wakeMu.Lock()
 	s.wakeChat = wake
+	s.wakeMu.Unlock()
+}
+
+func (s *Service) wakeCallback() func(context.Context, domain.SessionID) error {
+	s.wakeMu.Lock()
+	wake := s.wakeChat
+	s.wakeMu.Unlock()
+	return wake
+}
+
+func (s *Service) canRefreshEndpoint() bool {
+	return s.sessions != nil && s.wakeCallback() != nil
 }
 
 // SetOtherWriterCheck connects the imported transcript ownership probe at startup.
 func (s *Service) SetOtherWriterCheck(check func(context.Context, domain.SessionRecord, time.Time) (bool, bool)) {
 	s.otherWriter = check
+}
+
+// SetResumeAgentCallback connects a Chat session whose agent exited to Session
+// Manager's resume-agent path, so a provider switch has a source to hand over from.
+func (s *Service) SetResumeAgentCallback(resume func(context.Context, domain.SessionID) error) {
+	s.resumeAgent = resume
 }
 
 // SetChatView records a short-lived view lease. Registration and the final
@@ -217,10 +241,20 @@ type hibernateOptions struct {
 	// message is about to wake the session anyway.
 	ignoreViews bool
 	otherWriter *Controller
+	idle        bool
+	// launchChange stops a provider so it starts again with a changed launch
+	// setting, such as Claude in Chrome.
+	launchChange     bool
+	promptRefresh    bool
+	endpointRefresh  bool
+	targetController *Controller
 }
 
-func (o hibernateOptions) enabled(s *Service) bool {
-	if o.versionRefresh || o.forUpdate || o.replacement != nil || o.otherWriter != nil {
+// enabled reports whether this stop applies. A finished subagent's process
+// stops whatever the hibernation setting.
+func (o hibernateOptions) enabled(s *Service, rec domain.SessionRecord) bool {
+	if o.versionRefresh || o.forUpdate || o.replacement != nil || o.otherWriter != nil ||
+		o.launchChange || o.promptRefresh || o.endpointRefresh || rec.Kind == domain.KindSubagent {
 		return true
 	}
 	return s.hibernationEnabled != nil && s.hibernationEnabled()
@@ -229,11 +263,18 @@ func (o hibernateOptions) enabled(s *Service) bool {
 // eligible is the durable-fact check, read before and again after the
 // provider confirms it has no background work.
 func (o hibernateOptions) eligible(s *Service, rec domain.SessionRecord) bool {
+	if o.endpointRefresh {
+		return domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat &&
+			!rec.IsTerminated && !rec.IsTaskPreparation &&
+			rec.ProvisionState.WithDefault() == domain.SessionProvisionReady &&
+			rec.HibernatedAt == nil &&
+			strings.TrimSpace(rec.Metadata.ProviderConversationID) != ""
+	}
 	candidate := rec
 	if o.replacement != nil && !o.replacement.AllowsChatQuiescence(rec) {
 		return false
 	}
-	if (o.forUpdate || o.versionRefresh || o.replacement != nil) && (candidate.Kind == domain.KindOrchestrator || candidate.Kind == domain.KindBot) {
+	if (o.forUpdate || o.versionRefresh || o.replacement != nil || o.launchChange || o.promptRefresh) && candidate.Kind == domain.KindOrchestrator {
 		// Idle hibernation keeps orchestrators running. An update or a move to
 		// a new release stops them only to start them again, so they go too,
 		// under the same turn, queue and approval checks.
@@ -252,7 +293,7 @@ func (o hibernateOptions) viewed(s *Service, id domain.SessionID) bool {
 // HibernateChat stops a quiescent provider without ending its AO session. A
 // false result means the final locked eligibility check found useful work.
 func (s *Service) HibernateChat(ctx context.Context, id domain.SessionID) (bool, error) {
-	return s.hibernateChat(ctx, id, hibernateOptions{minIdle: IdleBeforeHibernate})
+	return s.hibernateChat(ctx, id, hibernateOptions{idle: true})
 }
 
 // HibernateChatForVersionRefresh stops an idle provider that still runs a
@@ -278,12 +319,99 @@ func (s *Service) HibernateChatForUpdate(ctx context.Context, id domain.SessionI
 	return s.hibernateChat(ctx, id, hibernateOptions{forUpdate: true, ignoreViews: true})
 }
 
-func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts hibernateOptions) (bool, error) {
-	// Skip eligibility and queue reads while the feature is off. Recheck before
-	// stopping the provider in case the setting changes during those reads.
-	if !opts.enabled(s) {
-		return false, nil
+// RestartForLaunchChange stops an idle provider, even while the user views
+// it, and starts it again in the background so a changed launch setting
+// applies. Work in flight, queued messages, pending approvals and background
+// work keep it running; it reports whether the provider was stopped. A stop
+// that marked the session asleep but did not finish shutting it down still
+// starts it again: the wake finishes the shutdown first.
+func (s *Service) RestartForLaunchChange(ctx context.Context, id domain.SessionID) (bool, error) {
+	stopped, err := s.hibernateChat(ctx, id, hibernateOptions{launchChange: true, ignoreViews: true})
+	if !stopped {
+		if err == nil {
+			return false, nil
+		}
+		if rec, readErr := s.requireChatSession(ctx, id); readErr != nil || rec.HibernatedAt == nil {
+			return false, err
+		}
 	}
+	s.wakeMu.Lock()
+	if s.launchStops == nil {
+		s.launchStops = make(map[domain.SessionID]bool)
+	}
+	s.launchStops[id] = true
+	s.wakeMu.Unlock()
+	s.startBackgroundWake(id)
+	return true, err
+}
+
+var endpointRefreshTimeout = 30 * time.Second
+
+func (s *Service) requestEndpointRefresh(id domain.SessionID, source *Controller) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), endpointRefreshTimeout)
+		defer cancel()
+		s.refreshStaleEndpoint(ctx, id, source)
+	}()
+}
+
+func (s *Service) refreshStaleEndpoint(ctx context.Context, id domain.SessionID, source *Controller) {
+	stopped, err := s.hibernateChat(ctx, id, hibernateOptions{
+		endpointRefresh:  true,
+		ignoreViews:      true,
+		targetController: source,
+	})
+	if err != nil {
+		s.log.Warn("could not stop chat to refresh stale AO MCP endpoint", "session", id, "err", err)
+	}
+	if !stopped && err != nil {
+		checkCtx, checkCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		rec, readErr := s.requireChatSession(checkCtx, id)
+		checkCancel()
+		if readErr == nil && rec.HibernatedAt != nil {
+			stopped = true
+		}
+	}
+	if !stopped {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cleanupCancel()
+		source.finishEndpointRefresh(cleanupCtx)
+		return
+	}
+	drain := source.clearEndpointRefreshInFlight()
+	s.wakeMu.Lock()
+	if s.launchStops == nil {
+		s.launchStops = make(map[domain.SessionID]bool)
+	}
+	s.launchStops[id] = true
+	s.wakeMu.Unlock()
+	s.startBackgroundWakeWithDrain(id, drain)
+}
+
+// RefreshStaleEndpoints triggers endpoint refresh on live main and side providers holding a stale daemon URL.
+func (s *Service) RefreshStaleEndpoints(ctx context.Context) {
+	if s.canRefreshEndpoint() {
+		s.mu.RLock()
+		var candidates []*Controller
+		for _, controller := range s.controllers {
+			if controller.needsEndpointRefresh() {
+				candidates = append(candidates, controller)
+			}
+		}
+		s.mu.RUnlock()
+		for _, controller := range candidates {
+			if ctx.Err() != nil {
+				return
+			}
+			controller.tryTriggerEndpointRefresh()
+		}
+	}
+	if s.sides != nil && ctx.Err() == nil {
+		s.sides.refreshStaleEndpoints(ctx)
+	}
+}
+
+func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts hibernateOptions) (bool, error) {
 	if opts.replacement == nil {
 		if err := s.replacementWakeFence(ctx, id); err != nil {
 			if errors.Is(err, domain.ErrReplacementIntakeFenced) {
@@ -297,12 +425,16 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		return false, errors.New("chat hibernation store is unavailable")
 	}
 	turns, ok := s.sessions.(hibernationTurnReader)
-	if !ok {
+	if !opts.endpointRefresh && !ok {
 		return false, errors.New("chat hibernation turn reader is unavailable")
 	}
 	owner := domain.SessionConversationOwner(id)
 	gate := s.controllerGate(owner)
-	if !gate.tryLock() {
+	if opts.endpointRefresh {
+		if err := gate.lock(ctx); err != nil {
+			return false, nil
+		}
+	} else if !gate.tryLock() {
 		return false, nil
 	}
 	rec, err := s.requireChatSession(ctx, id)
@@ -310,7 +442,9 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		gate.unlock()
 		return false, err
 	}
-	if !opts.eligible(s, rec) || opts.viewed(s, id) {
+	// Skip the queue reads while the feature is off. Recheck before stopping the
+	// provider in case the setting changes during those reads.
+	if !opts.enabled(s, rec) || opts.viewed(s, id) {
 		gate.unlock()
 		return false, nil
 	}
@@ -321,8 +455,20 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 			return false, err
 		}
 	}
-	if err != nil || (opts.otherWriter != nil && controller != opts.otherWriter) || controller.State() != ports.ChatControllerReady ||
+	if err != nil || (opts.otherWriter != nil && controller != opts.otherWriter) ||
+		(opts.targetController != nil && controller != opts.targetController) ||
+		controller.State() != ports.ChatControllerReady ||
 		!controller.Capabilities().Has(ports.ChatCapabilityResume) {
+		gate.unlock()
+		return false, nil
+	}
+	if opts.idle {
+		opts.minIdle = IdleBeforeHibernate
+		if provider, ok := controller.conv.(interface{ IdleTimeout() time.Duration }); ok && provider.IdleTimeout() > 0 {
+			opts.minIdle = provider.IdleTimeout()
+		}
+	}
+	if !opts.eligible(s, rec) {
 		gate.unlock()
 		return false, nil
 	}
@@ -355,18 +501,62 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 		}
 		return false, nil
 	}
-	if !gate.tryLock() {
-		return false, nil
-	}
-	defer gate.unlock()
-	current, err := s.Controller(id)
-	if err != nil || current != controller || opts.viewed(s, id) {
-		return false, nil
-	}
-	// Send and provider lifecycle projection use the same dispatch lock. Fence
-	// intake only after verifying the durable queue and latest primary turn.
-	if !controller.sendMu.TryLock() {
-		return false, nil
+	if opts.endpointRefresh {
+		for {
+			if err := controller.waitWorkIdle(ctx); err != nil {
+				return false, nil
+			}
+			if err := gate.lock(ctx); err != nil {
+				return false, nil
+			}
+			current, err := s.Controller(id)
+			if err != nil || current != controller || opts.viewed(s, id) {
+				gate.unlock()
+				return false, nil
+			}
+			if !controller.sendMu.TryLock() {
+				gate.unlock()
+				select {
+				case <-ctx.Done():
+					return false, nil
+				case <-time.After(endpointRefreshRetryDelay):
+				}
+				continue
+			}
+			controller.mu.Lock()
+			working := controller.hasWorkLocked()
+			busy := controller.state != ports.ChatControllerReady ||
+				controller.handoff != controllerHandoffNone ||
+				controller.pendingTurnID != "" || controller.pendingDeliveryID != "" || controller.dispatchingTurnID != "" ||
+				controller.compactionPending
+			controller.mu.Unlock()
+			if !busy && working {
+				controller.sendMu.Unlock()
+				gate.unlock()
+				continue
+			}
+			if busy {
+				controller.sendMu.Unlock()
+				gate.unlock()
+				return false, nil
+			}
+			break
+		}
+		defer gate.unlock()
+	} else {
+		if !gate.tryLock() {
+			return false, nil
+		}
+		defer gate.unlock()
+		current, err := s.Controller(id)
+		if err != nil || current != controller || opts.viewed(s, id) {
+			return false, nil
+		}
+		// Send and provider lifecycle projection use the same dispatch lock. Fence
+		// intake only after verifying the durable queue and latest primary turn.
+		if !controller.sendMu.TryLock() {
+			return false, nil
+		}
 	}
 	releaseSend := sync.OnceFunc(controller.sendMu.Unlock)
 	defer releaseSend()
@@ -384,19 +574,21 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	}
 	releaseDeliveryCheck := sync.OnceFunc(controller.deliveryCheckMu.Unlock)
 	defer releaseDeliveryCheck()
-	controller.mu.Lock()
-	busy := controller.state != ports.ChatControllerReady ||
-		controller.handoff != controllerHandoffNone ||
-		controller.pendingTurnID != "" || controller.pendingDeliveryID != "" || controller.dispatchingTurnID != "" ||
-		controller.compactionPending || controller.hasWorkLocked()
-	controller.mu.Unlock()
-	if busy {
-		return false, nil
-	}
-	if _, err := s.store.NextQueuedTurn(ctx, controller.conversation.ID); err == nil {
-		return false, nil
-	} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
-		return false, fmt.Errorf("check queued chat turns: %w", err)
+	if !opts.endpointRefresh {
+		controller.mu.Lock()
+		busy := controller.state != ports.ChatControllerReady ||
+			controller.handoff != controllerHandoffNone ||
+			controller.pendingTurnID != "" || controller.pendingDeliveryID != "" || controller.dispatchingTurnID != "" ||
+			controller.compactionPending || controller.hasWorkLocked()
+		controller.mu.Unlock()
+		if busy {
+			return false, nil
+		}
+		if _, err := s.store.NextQueuedTurn(ctx, controller.conversation.ID); err == nil {
+			return false, nil
+		} else if !errors.Is(err, domain.ErrNoQueuedTurn) {
+			return false, fmt.Errorf("check queued chat turns: %w", err)
+		}
 	}
 	if running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, controller.conversation.ID); err != nil {
 		return false, fmt.Errorf("check running chat turns: %w", err)
@@ -408,12 +600,14 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	} else if pending {
 		return false, nil
 	}
-	settled, err := turns.LatestVisibleUserTurnSettled(ctx, controller.conversation.ID, id)
-	if err != nil {
-		return false, fmt.Errorf("check latest chat turn: %w", err)
-	}
-	if !settled {
-		return false, nil
+	if !opts.endpointRefresh {
+		settled, err := turns.LatestVisibleUserTurnSettled(ctx, controller.conversation.ID, id)
+		if err != nil {
+			return false, fmt.Errorf("check latest chat turn: %w", err)
+		}
+		if !settled {
+			return false, nil
+		}
 	}
 	// Activity from outside Chat can change while eligibility is read. Recheck
 	// before recording the shutdown intent with a revision-checked write.
@@ -424,7 +618,7 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	if !opts.eligible(s, fresh) {
 		return false, nil
 	}
-	if !opts.enabled(s) {
+	if !opts.enabled(s, fresh) {
 		return false, nil
 	}
 	if err := controller.settleOutboundLocked(checkCtx, opts.forUpdate || opts.replacement != nil); err != nil {
@@ -463,6 +657,9 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 			}
 		}
 		return false, err
+	}
+	if opts.promptRefresh {
+		s.noteStoppedForPrompt(id)
 	}
 	controller.mu.Lock()
 	controller.handoff = controllerHandoffHibernate
@@ -544,6 +741,8 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 func (s *Service) clearHibernation(ctx context.Context, id domain.SessionID) error {
 	s.wakeMu.Lock()
 	delete(s.updateStops, id)
+	delete(s.launchStops, id)
+	delete(s.promptStops, id)
 	s.wakeMu.Unlock()
 	if s.sessions == nil {
 		return nil
@@ -605,12 +804,20 @@ var errAsleep = errors.New("chat session is asleep")
 // workingController admits provider work under the start/stop gate, then
 // releases that gate so explicit Kill can interrupt a stuck provider call.
 func (s *Service) workingController(ctx context.Context, id domain.SessionID) (*Controller, func(), error) {
-	return s.admitControllerWork(ctx, id, true, controllerProviderWork)
+	return s.admitControllerWork(ctx, id, wakeForWork, controllerProviderWork)
 }
 
-// With wakeAsleep false, admission returns errAsleep rather than waking inline:
+type controllerAdmission int
+
+const (
+	wakeForWork controllerAdmission = iota
+	wakeForSettings
+	queueIfAsleep
+)
+
+// With queueIfAsleep, admission returns errAsleep rather than waking inline:
 // a relay may hold the input lease that the resume itself waits to drain.
-func (s *Service) admitControllerWork(ctx context.Context, id domain.SessionID, wakeAsleep bool, kind controllerWork) (*Controller, func(), error) {
+func (s *Service) admitControllerWork(ctx context.Context, id domain.SessionID, admission controllerAdmission, kind controllerWork) (*Controller, func(), error) {
 	s.mu.RLock()
 	quiescing := s.shutdownQuiescing
 	s.mu.RUnlock()
@@ -668,6 +875,15 @@ func (s *Service) admitControllerWork(ctx context.Context, id domain.SessionID, 
 					return nil, nil, ports.ErrChatShutdownNotSettled
 				}
 				if !stopped {
+					// Reserve the settings write before a reset can take the gate.
+					if admission == wakeForSettings && !controller.settingsGate.tryLock() {
+						gate.unlock()
+						if err := controller.settingsGate.lock(ctx); err != nil {
+							return nil, nil, err
+						}
+						controller.settingsGate.unlock()
+						continue
+					}
 					release := controller.beginWork(kind)
 					gate.unlock()
 					return controller, release, nil
@@ -679,7 +895,7 @@ func (s *Service) admitControllerWork(ctx context.Context, id domain.SessionID, 
 			}
 		}
 		gate.unlock()
-		if rec.HibernatedAt != nil && !wakeAsleep {
+		if rec.HibernatedAt != nil && admission == queueIfAsleep {
 			return nil, nil, errAsleep
 		}
 		if err := s.wakeHibernated(ctx, id); err != nil {
@@ -701,7 +917,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 	if err := s.replacementWakeFence(ctx, id); err != nil {
 		return err
 	}
-	if s.wakeChat == nil {
+	if s.wakeCallback() == nil {
 		return ErrNoController
 	}
 	if controller, err := s.Controller(id); err == nil {
@@ -732,7 +948,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 			select {
 			case <-controller.stopped:
 			case <-waitCtx.Done():
-				return waitCtx.Err()
+				return errors.WithStack(waitCtx.Err())
 			}
 		}
 	}
@@ -750,7 +966,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 			}
 			return run.err
 		case <-ctx.Done():
-			return ctx.Err()
+			return errors.WithStack(ctx.Err())
 		}
 	}
 	// Read after joining any existing wake. A stale pre-lock snapshot must not
@@ -785,6 +1001,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 		s.wakeMu.Lock()
 		run.err = resultErr
 		delete(s.wakeRuns, id)
+		delete(s.promptStops, id)
 		s.waking[id]--
 		if s.waking[id] == 0 {
 			delete(s.waking, id)
@@ -793,7 +1010,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 		s.wakeMu.Unlock()
 		return resultErr
 	}
-	if err := s.wakeWithRetry(ctx, id); err != nil {
+	if err := s.wakeStopped(ctx, id); err != nil {
 		// Admission may change after the preflight read. Manager's public
 		// resume path returns its own fence errors; preserve them while keeping
 		// view/background wake from treating refusal as provider failure.
@@ -818,10 +1035,7 @@ func (s *Service) wakeHibernated(ctx context.Context, id domain.SessionID) error
 // has already cleared the hibernation marker.
 func (s *Service) wakeWithRetry(ctx context.Context, id domain.SessionID) error {
 	for attempt := 1; ; attempt++ {
-		wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatWakeLimit)
-		err := s.wakeChat(wakeCtx, id)
-		timedOut := wakeTimedOut(wakeCtx, err)
-		cancel()
+		timedOut, err := s.tryWake(ctx, id)
 		if !timedOut {
 			return err
 		}
@@ -835,6 +1049,23 @@ func (s *Service) wakeWithRetry(ctx context.Context, id domain.SessionID) error 
 	}
 }
 
+func (s *Service) tryWake(ctx context.Context, id domain.SessionID) (timedOut bool, err error) {
+	wake := s.wakeCallback()
+	if wake == nil {
+		return false, ErrNoController
+	}
+	wakeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), chatWakeLimit)
+	defer cancel()
+	err = wake(wakeCtx, id)
+	if !wakeTimedOut(wakeCtx, err) {
+		return false, err
+	}
+	if s.HasLiveChatController(id) {
+		return false, nil
+	}
+	return true, err
+}
+
 // wakeTimedOut reports whether a failed wake attempt ran out of time. A
 // sign-in demand, a history load the provider refused, or any other error the
 // agent sent back is its answer, even when cleanup after it ran past the
@@ -842,11 +1073,14 @@ func (s *Service) wakeWithRetry(ctx context.Context, id domain.SessionID) error 
 // refusal.
 func wakeTimedOut(wakeCtx context.Context, err error) bool {
 	switch {
-	case err == nil, errors.Is(err, ports.ErrChatAuthRequired):
+	// An agent's answer keeps its meaning even if a deadline also ended the attempt.
+	case err == nil, errors.Is(err, ports.ErrChatAuthRequired), agentAnswered(err):
+		return false
+	case errors.Is(err, context.Canceled), wakeCtx.Err() == context.Canceled:
 		return false
 	case errors.Is(err, context.DeadlineExceeded):
 		return true
-	case wakeCtx.Err() == nil, agentAnswered(err):
+	case wakeCtx.Err() != context.DeadlineExceeded:
 		return false
 	}
 	return !errors.Is(err, ports.ErrChatHistoryLoadFailed) || errors.Is(err, errNativeHistoryLoadAttemptTimeout)
@@ -863,17 +1097,30 @@ func agentAnswered(err error) bool {
 // durable queue is the acknowledgement boundary; wake and drain happen after
 // the HTTP request returns so the composer never exposes startup latency.
 func (s *Service) startBackgroundWake(id domain.SessionID) {
+	s.startBackgroundWakeWithDrain(id, true)
+}
+
+func (s *Service) startBackgroundWakeWithDrain(id domain.SessionID, allowDrain bool) {
 	s.wakeMu.Lock()
-	if s.backgroundWakes[id] {
+	if existing := s.backgroundWakes[id]; existing != nil {
+		if allowDrain {
+			existing.drain = true
+		}
 		s.wakeMu.Unlock()
 		return
 	}
-	s.backgroundWakes[id] = true
+	wake := &backgroundWake{drain: allowDrain}
+	if s.backgroundWakes == nil {
+		s.backgroundWakes = make(map[domain.SessionID]*backgroundWake)
+	}
+	s.backgroundWakes[id] = wake
 	s.wakeMu.Unlock()
 	go func() {
 		defer func() {
 			s.wakeMu.Lock()
-			delete(s.backgroundWakes, id)
+			if s.backgroundWakes[id] == wake {
+				delete(s.backgroundWakes, id)
+			}
 			s.wakeMu.Unlock()
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -885,6 +1132,10 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 		}
 		if err := s.wakeHibernated(ctx, id); err != nil {
 			_ = s.saveWakeAttempt(ctx, attempt, "blocked", "CHAT_WAKE_UNAVAILABLE")
+			if errors.Is(err, context.Canceled) {
+				s.log.Warn("chat session wake stopped by shutdown; queued messages kept for its next start", "session", id, "err", err)
+				return
+			}
 			if errors.Is(err, domain.ErrReplacementIntakeFenced) {
 				return
 			}
@@ -899,17 +1150,34 @@ func (s *Service) startBackgroundWake(id domain.SessionID) {
 		cancel()
 		ctx, drainCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer drainCancel()
+		s.wakeMu.Lock()
+		delete(s.launchStops, id)
+		s.wakeMu.Unlock()
 		if version, switched := s.takeVersionSwitch(id); switched {
 			s.observeVersionSwitch(id, version, "succeeded")
 		}
 		if err := s.saveWakeAttempt(ctx, attempt, "draining", ""); err != nil {
 			return
 		}
-		if err := s.DrainQueued(ctx, id); err != nil {
-			_ = s.saveWakeAttempt(ctx, attempt, "blocked", "CHAT_DRAIN_UNAVAILABLE")
-			s.log.Warn("chat session woke but queued inputs remain fenced", "session", id, "code", "CHAT_DRAIN_UNAVAILABLE")
-			captureChatFault(ctx, err, "", "chat_wake", "drain")
-			return
+		for {
+			s.wakeMu.Lock()
+			drain := wake.drain
+			if !drain {
+				if s.backgroundWakes[id] == wake {
+					delete(s.backgroundWakes, id)
+				}
+				s.wakeMu.Unlock()
+				break
+			}
+			wake.drain = false
+			s.wakeMu.Unlock()
+			// A woken session sends everything that waited as one turn.
+			if err := s.drainAll(ctx, id); err != nil {
+				_ = s.saveWakeAttempt(ctx, attempt, "blocked", "CHAT_DRAIN_UNAVAILABLE")
+				s.log.Warn("chat session woke but queued inputs remain fenced", "session", id, "code", "CHAT_DRAIN_UNAVAILABLE")
+				captureChatFault(ctx, err, "", "chat_wake", "drain")
+				return
+			}
 		}
 		_ = s.saveWakeAttempt(ctx, attempt, "ready", "")
 	}()
@@ -924,8 +1192,63 @@ func (s *Service) isWaking(id domain.SessionID) bool {
 	defer s.wakeMu.Unlock()
 	if live {
 		delete(s.updateStops, id)
+		delete(s.launchStops, id)
 	}
 	return s.waking[id] > 0 || s.updateStops[id]
+}
+
+// stoppedForLaunchChange reports whether a launch setting change stopped id
+// and nothing has started it again since.
+func (s *Service) stoppedForLaunchChange(id domain.SessionID) bool {
+	s.wakeMu.Lock()
+	defer s.wakeMu.Unlock()
+	return s.launchStops[id]
+}
+
+// stoppedForUpdate reports whether an update stopped id and nothing has
+// started it again since.
+func (s *Service) stoppedForUpdate(id domain.SessionID) bool {
+	s.wakeMu.Lock()
+	defer s.wakeMu.Unlock()
+	return s.updateStops[id]
+}
+
+// ChatSettled reports that a chat has no turn running or queued, waits on no
+// answer, and as far as its agent can tell has no background work left.
+func (s *Service) ChatSettled(ctx context.Context, id domain.SessionID) (bool, error) {
+	conversation, err := s.store.ConversationForSession(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if _, err := s.store.NextQueuedTurn(ctx, conversation.ID); !errors.Is(err, domain.ErrNoQueuedTurn) {
+		return false, err
+	}
+	if running, err := s.store.ListVisibleRunningTurnProviderIDs(ctx, conversation.ID); err != nil || len(running) > 0 {
+		return false, err
+	}
+	if pending, err := s.store.HasPendingConversationInteractions(ctx, conversation.ID); err != nil || pending {
+		return false, err
+	}
+	controller, err := s.Controller(id)
+	if errors.Is(err, ErrNoController) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	controller.mu.Lock()
+	busy := controller.pendingTurnID != "" || controller.pendingDeliveryID != "" || controller.dispatchingTurnID != "" || controller.compactionPending
+	controller.mu.Unlock()
+	if busy {
+		return false, nil
+	}
+	hibernator, ok := controller.conv.(ports.ChatProviderHibernator)
+	if !ok {
+		return true, nil
+	}
+	release := controller.beginWork(controllerProviderWork)
+	defer release()
+	return hibernator.CanHibernate(ctx)
 }
 
 // ErrChatOpenElsewhere reports a message refused because another Claude Code

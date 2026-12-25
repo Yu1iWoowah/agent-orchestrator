@@ -69,10 +69,11 @@ func TestTaskNamingAllShippedAgents(t *testing.T) {
 	}
 }
 
-func (l *taskNamingLauncher) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
+func (l *taskNamingLauncher) RunBackgroundTask(ctx context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string, content ...ports.ChatContent) (string, error) {
 	l.background = append(l.background, cfg)
 	l.backgroundHarnesses = append(l.backgroundHarnesses, harness)
 	l.backgroundPrompts = append(l.backgroundPrompts, prompt)
+	l.backgroundContent = append(l.backgroundContent, content)
 	if l.onNaming != nil {
 		l.onNaming()
 	}

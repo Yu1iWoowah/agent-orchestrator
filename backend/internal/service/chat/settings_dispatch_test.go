@@ -15,12 +15,12 @@ import (
 
 func TestDispatchSnapshotIsDurableBeforeProviderAndFrozenAfterSettingsChange(t *testing.T) {
 	ctx := context.Background()
-	h := newHarnessWithConversationAndStore(t, nil, func(st *sqlite.Store) chatsvc.Store {
+	h := newHarnessWithConversationAndStoreForHarness(t, nil, func(st *sqlite.Store) chatsvc.Store {
 		if err := st.BindSessionAgentAccount(ctx, testSession, domain.AgentAccountProviderCodex, "device-codex", time.Now()); err != nil {
 			t.Fatal(err)
 		}
 		return st
-	})
+	}, domain.HarnessCodex)
 	record, _, err := h.st.GetSession(ctx, testSession)
 	if err != nil {
 		t.Fatal(err)

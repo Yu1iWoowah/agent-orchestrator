@@ -44,6 +44,7 @@ type hibernationConversation struct {
 	// afterNextRead runs once, after the next session read and before that
 	// read's (now possibly stale) record is returned.
 	afterNextRead atomic.Pointer[func()]
+	idleTimeout   time.Duration
 }
 
 type hibernationSessionStore struct {
@@ -74,6 +75,8 @@ func (s *hibernationSessionStore) LatestVisibleUserTurnSettled(ctx context.Conte
 	}
 	return settled, err
 }
+
+func (c *hibernationConversation) IdleTimeout() time.Duration { return c.idleTimeout }
 
 func (c *hibernationConversation) CanHibernate(ctx context.Context) (bool, error) {
 	c.backgroundChecks.Add(1)
@@ -407,7 +410,7 @@ func TestChatViewKeepsCompletedSessionWarmUntilReleasedOrExpired(t *testing.T) {
 		if err := h.svc.SetChatView(ctx, testSession, "viewer-1", true); err != nil {
 			t.Fatal(err)
 		}
-		h.advance(61 * time.Second)
+		h.advance(91 * time.Second)
 		if hibernated, err := h.svc.HibernateChat(ctx, testSession); err != nil || !hibernated {
 			t.Fatalf("hibernate after expired lease = %v, %v", hibernated, err)
 		}
@@ -1400,9 +1403,6 @@ func TestProviderSwitchWakesASleepingChatFirst(t *testing.T) {
 	}
 }
 
-// A relay queued for a hibernated session keeps the sender facts the live
-// controller path records: transcript attribution and the orchestrator's
-// interaction with its worker.
 func TestRelayWhileHibernatedKeepsSenderAndInteraction(t *testing.T) {
 	h, _ := settledHibernationHarness(t, domain.TurnStateCompleted)
 	ctx := context.Background()

@@ -52,8 +52,8 @@ func TestDelegateTaskSpawnsWorkerAndRefinesTitleThroughBackgroundHarness(t *test
 			if err != nil {
 				t.Fatalf("DelegateTask: %v", err)
 			}
-			if out.WorkerID != "mer-9" || out.OrchestratorID != "" {
-				t.Fatalf("out = %#v, want worker mer-9 only", out)
+			if out.WorkerID != "mer-9" || out.OrchestratorID != "" || out.Session == nil || out.Session.ID != "mer-9" {
+				t.Fatalf("out = %#v, want worker mer-9 with session", out)
 			}
 			if !cmd.spawned || cmd.spawnedCfg.ProjectID != "ao" || cmd.spawnedCfg.Kind != domain.KindWorker || cmd.spawnedCfg.Harness != tt.wantAgent || cmd.spawnedCfg.Prompt != brief || cmd.spawnedCfg.DisplayName != "Fix the renderer without changing the API." {
 				t.Fatalf("spawn cfg = %#v", cmd.spawnedCfg)
@@ -360,6 +360,7 @@ func TestKillCancelsBackgroundTitle(t *testing.T) {
 		return "", call.ctx.Err()
 	}}
 	svc := NewWithDeps(Deps{Manager: cmd, Store: st})
+	svc.titleRefinementDelay = 0
 
 	if _, err := svc.DelegateTask(context.Background(), DelegateTaskInput{ProjectID: "ao", Brief: "Fix it"}); err != nil {
 		t.Fatalf("DelegateTask: %v", err)

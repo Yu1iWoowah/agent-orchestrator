@@ -35,6 +35,10 @@ const nativeEditHandoffLimit = 45 * time.Second
 var (
 	// ErrRollbackUnsupported reports a provider that cannot discard history.
 	ErrRollbackUnsupported = errors.New("chat driver cannot roll back history")
+	// ErrRollbackOutOfOrder refuses a rollback of a turn the provider did not
+	// take in the order AO wrote it, because the queue was reordered: the agent
+	// would discard different turns than the timeline hides. Nothing was changed.
+	ErrRollbackOutOfOrder = errors.New("chat rollback crosses messages the agent received out of order")
 	// ErrForkUnsupported reports a provider that cannot branch a conversation.
 	ErrForkUnsupported = errors.New("chat driver cannot fork a conversation")
 	// ErrRenameUnsupported reports a provider whose thread carries no title.
@@ -132,7 +136,7 @@ func (s *Service) Rollback(ctx context.Context, id domain.SessionID, turnID, fil
 		return 0, err
 	}
 	defer release()
-	if _, ok := controller.conv.(ports.ChatRollbacker); !ok {
+	if !ports.SupportsRollback(controller.conv) {
 		return 0, ErrRollbackUnsupported
 	}
 	return controller.Rollback(ctx, turnID, filePlanID)
@@ -309,7 +313,7 @@ func (s *Service) EditMessage(
 		}
 	}()
 
-	cfg, driver, err := s.branchLaunchConfig(source)
+	cfg, driver, err := s.branchLaunchConfig(ctx, source)
 	if err != nil {
 		return reject(EditMessageResult{}, err)
 	}
@@ -353,7 +357,7 @@ func (s *Service) EditMessage(
 						SessionID: cfg.SessionID, ProviderConversationID: providerConversationID,
 						DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
 						Model: cfg.Model, Effort: cfg.Effort,
-						Permissions: cfg.Permissions, SystemPrompt: withHandoffNote(cfg.SystemPrompt, sourceBranch.HandoffNote),
+						Permissions: cfg.Permissions, NoFileEdits: cfg.NoFileEdits, SystemPrompt: withHandoffNote(cfg.SystemPrompt, sourceBranch.HandoffNote),
 						ProviderScopeID:       sourceBranch.ProviderScopeID,
 						ProviderIDsScoped:     sourceBranch.ProviderIDsScoped,
 						AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
@@ -934,7 +938,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 	if branch.Active {
 		return branch.ID, nil
 	}
-	cfg, driver, err := s.branchLaunchConfig(source)
+	cfg, driver, err := s.branchLaunchConfig(ctx, source)
 	if err != nil {
 		return "", err
 	}
@@ -984,7 +988,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 		SessionID: cfg.SessionID, ProviderConversationID: branch.ProviderConversationID,
 		DataDir: cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
 		Model: cfg.Model, Effort: cfg.Effort,
-		Permissions: cfg.Permissions, SystemPrompt: withHandoffNote(cfg.SystemPrompt, branch.HandoffNote),
+		Permissions: cfg.Permissions, NoFileEdits: cfg.NoFileEdits, SystemPrompt: withHandoffNote(cfg.SystemPrompt, branch.HandoffNote),
 		ProviderScopeID:       branch.ProviderScopeID,
 		ProviderIDsScoped:     branch.ProviderIDsScoped,
 		AdditionalDirectories: cfg.AdditionalDirectories, MCPServers: cfg.MCPServers,
@@ -1024,6 +1028,7 @@ func (s *Service) activateBranchLocked(ctx context.Context, id domain.SessionID,
 }
 
 func (s *Service) branchLaunchConfig(
+	ctx context.Context,
 	source *Controller,
 ) (StartConfig, ports.ChatDriver, error) {
 	s.mu.RLock()
@@ -1048,7 +1053,7 @@ func (s *Service) branchLaunchConfig(
 	// runs with the model, effort and approval mode chosen since, as a
 	// controller rebuilt after a restart does (#6759).
 	launch := cloneStartConfig(cfg)
-	applyConversationSettings(&launch, source.Settings())
+	applyConversationSettings(&launch, s.releasedSettings(ctx, source))
 	return launch, driver, nil
 }
 
@@ -1097,7 +1102,7 @@ func (s *Service) restoreClosedSourceController(
 	// The source comes back with the settings it had when it stopped, not the
 	// ones it was launched with: the user may have changed them since.
 	conversation := source.conversation
-	conversation.Settings = source.Settings()
+	conversation.Settings = s.releasedSettings(recoveryCtx, source)
 	settingsAccount := s.settingsAccountBeforeLaunch(recoveryCtx, id, source.harness)
 	provider, err := driver.Resume(recoveryCtx, ports.ChatResumeConfig{
 		SessionID: cfg.SessionID, ProviderConversationID: providerConversationID,
@@ -1106,6 +1111,7 @@ func (s *Service) restoreClosedSourceController(
 		DataDir:        cfg.DataDir, WorkspacePath: cfg.WorkspacePath, Env: launchEnv,
 		Model: cmp.Or(conversation.Settings.Model, cfg.Model), Effort: conversation.Settings.ReasoningEffort,
 		Permissions:           cmp.Or(conversation.Settings.ApprovalMode, cfg.Permissions),
+		NoFileEdits:           cfg.NoFileEdits,
 		SystemPrompt:          withHandoffNote(cfg.SystemPrompt, branch.HandoffNote),
 		ProviderScopeID:       branch.ProviderScopeID,
 		ProviderIDsScoped:     branch.ProviderIDsScoped,
@@ -1190,6 +1196,10 @@ func (s *Service) installStartedBranchController(
 		s.startConfigs[owner] = cfg
 	}
 	s.mu.Unlock()
+	if owner.Kind == domain.ConversationOwnerSession {
+		s.watchBackgroundTasks(replacement)
+		s.publishBackgroundTasksChanged(id)
+	}
 
 	go func() {
 		replacement.Wait()
@@ -1202,6 +1212,9 @@ func (s *Service) installStartedBranchController(
 			}
 		}
 		s.mu.Unlock()
+		if owner.Kind == domain.ConversationOwnerSession {
+			s.publishBackgroundTasksChanged(id)
+		}
 	}()
 	source.completeBranchHandoff()
 	if err := source.closeForBranchHandoff(ctx); err != nil {

@@ -15,7 +15,7 @@ func TestStopAgentsForQuitPreservesResumableSession(t *testing.T) {
 				ID: "mer-1", ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessCodex,
 				Activity: domain.Activity{State: state},
 				Metadata: domain.SessionMetadata{
-					WorkspacePath: "/ws/mer-1", Branch: "ao/mer-1", RuntimeHandleID: "tmux-mer-1",
+					WorkspacePath: "/ws/mer-1", Branch: "ao/mer-1", RuntimeHandleID: "pane-mer-1",
 					RuntimeLaunchID: "launch-current", AgentSessionID: "native-thread-1",
 				},
 			}

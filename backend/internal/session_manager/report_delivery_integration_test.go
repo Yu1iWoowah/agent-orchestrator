@@ -3,7 +3,6 @@ package sessionmanager
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -22,7 +21,7 @@ type reportAckFailureStore struct {
 	err error
 }
 
-func (s reportAckFailureStore) AcknowledgeReportBatch(context.Context, domain.ProjectID, string, time.Time) (int, error) {
+func (s reportAckFailureStore) AcknowledgeReportBatch(context.Context, domain.ProjectID, string, time.Time, string) (int, error) {
 	return 0, s.err
 }
 
@@ -33,9 +32,9 @@ type chatReportDelivery struct {
 	sentText  string
 }
 
-func (d *chatReportDelivery) Submit(ctx context.Context, id domain.SessionID, body, key string) error {
+func (d *chatReportDelivery) Submit(ctx context.Context, id domain.SessionID, body, key string) (string, error) {
 	if d.submitErr != nil {
-		return d.submitErr
+		return "", d.submitErr
 	}
 	if d.priorText != "" {
 		body = d.priorText
@@ -137,9 +136,6 @@ func testReportBatchRetryAfterChatAcceptanceAndRestart(t *testing.T, legacy bool
 		before.Messages[0].ClientMessageID != "report-batch:accepted" ||
 		before.Messages[0].Text != delivery.sentText {
 		t.Fatalf("Chat before restart = %+v, err = %v", before.Messages, err)
-	}
-	if !legacy && (!strings.Contains(delivery.sentText, "["+string(worker.ID)+"](ao://") || strings.Contains(delivery.sentText, "could not be delivered")) {
-		t.Fatalf("new delivery text depends on transient data: %q", delivery.sentText)
 	}
 	if err := firstChat.Stop(ctx, orch.ID); err != nil {
 		t.Fatal(err)

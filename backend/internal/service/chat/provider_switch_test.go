@@ -812,3 +812,15 @@ func awaitIdleWithMessages(t *testing.T, h *harness, wantMessages int) {
 		}
 	}
 }
+
+func awaitSentTexts(conv *fakeConversation, n int) []string {
+	var got []string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if got = conv.sentTexts(); len(got) >= n {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return got
+}

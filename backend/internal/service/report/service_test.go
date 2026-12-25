@@ -2,6 +2,8 @@ package report
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,8 +24,15 @@ func (f *fakeStore) CreateReport(_ context.Context, r domain.ReportRecord) (doma
 	f.created = r
 	return r, nil
 }
+func (f *fakeStore) GetReport(_ context.Context, id string) (domain.ReportRecord, bool, error) {
+	return f.created, f.created.ID == id, nil
+}
 func (f *fakeStore) ListReportsByProject(context.Context, domain.ProjectID) ([]domain.ReportRecord, error) {
 	return append([]domain.ReportRecord(nil), f.reports...), nil
+}
+
+func (f *fakeStore) ListReportsBySession(_ context.Context, id domain.SessionID) ([]domain.ReportRecord, error) {
+	return slices.DeleteFunc(slices.Clone(f.reports), func(r domain.ReportRecord) bool { return r.SessionID != id }), nil
 }
 
 func TestListProjectIsReadOnlyAndOrdered(t *testing.T) {
@@ -82,6 +91,7 @@ func TestCreateDerivesOwnershipAndFixedDeliveryDeadlines(t *testing.T) {
 
 func TestCreateDefendsValidationAndOwnership(t *testing.T) {
 	worker := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-2", ProjectID: "ao", Kind: domain.KindWorker}}
+	routineWorker := &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-3", ProjectID: "ao", Kind: domain.KindWorker, RequestedOutput: domain.RequestedOutputRoutine}}
 	for _, tc := range []struct {
 		name  string
 		store *fakeStore
@@ -92,6 +102,9 @@ func TestCreateDefendsValidationAndOwnership(t *testing.T) {
 		{"orchestrator", &fakeStore{ok: true, session: domain.SessionRecord{ID: "ao-1", ProjectID: "ao", Kind: domain.KindOrchestrator}}, CreateInput{SessionID: "ao-1", State: domain.ReportDone, Note: "done"}},
 		{"bad state", worker, CreateInput{SessionID: "ao-2", State: "bad", Note: "note"}},
 		{"bad PR", worker, CreateInput{SessionID: "ao-2", Outputs: []domain.ReportOutput{{Kind: domain.ReportOutputPRCreated, Reference: "https://example.com/x"}}}},
+		{"long note", worker, CreateInput{SessionID: "ao-2", State: domain.ReportDone, Note: strings.Repeat("x", domain.MaxReportTextCharacters+1)}},
+		{"routine note over its limit", routineWorker, CreateInput{SessionID: "ao-3", State: domain.ReportDone, Note: strings.Repeat("x", domain.MaxReportNoteCharacters+1)}},
+		{"routine checkpoint over the usual limit", routineWorker, CreateInput{SessionID: "ao-3", State: domain.ReportCheckpoint, Note: strings.Repeat("x", domain.MaxReportTextCharacters+1)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := New(Deps{Store: tc.store}).Create(context.Background(), tc.input)

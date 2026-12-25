@@ -102,15 +102,16 @@ func TestPRConflictFilesMergesOnlyOncePerPairOfCommits(t *testing.T) {
 		t.Fatalf("a repeat ran %d git processes, the first ran %d: the merge was not cached", second, first)
 	}
 
-	// A moved base is a new pair of commits and must be computed again.
+	// A moved base is a new pair of commits and must be computed again: a base
+	// lookup and a merge. The unchanged head is not checked again.
 	runGit(t, repo, "checkout", "main")
 	commitFile(t, repo, "later.go")
 	runGit(t, repo, "push", "origin", "main")
 	runGit(t, repo, "checkout", "feat/x")
 	before := calls()
 	svc.prConflictFiles(context.Background(), repo, pr)
-	if calls()-before < first {
-		t.Fatalf("a moved base ran %d git processes, want a fresh merge (about %d)", calls()-before, first)
+	if n := calls() - before; n < 2 {
+		t.Fatalf("a moved base ran %d git processes, want a fresh base lookup and merge (2)", n)
 	}
 }
 

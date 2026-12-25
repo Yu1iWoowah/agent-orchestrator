@@ -24,6 +24,13 @@ type sideWorkflow struct {
 
 func newSideWorkflow(t *testing.T, mode string, harnesses ...domain.AgentHarness) *sideWorkflow {
 	t.Helper()
+	return newSideWorkflowWithMCPServers(t, mode, []ports.ChatMCPServerConfig{{
+		Name: "exploration", Type: "stdio", Command: "test-mcp", Env: map[string]string{"AO_SESSION_ID": string(testSession)},
+	}}, harnesses...)
+}
+
+func newSideWorkflowWithMCPServers(t *testing.T, mode string, servers []ports.ChatMCPServerConfig, harnesses ...domain.AgentHarness) *sideWorkflow {
+	t.Helper()
 	ctx := context.Background()
 	st := openStore(t)
 	main := newFakeConversation()

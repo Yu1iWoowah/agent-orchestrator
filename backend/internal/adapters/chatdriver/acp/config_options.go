@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -26,6 +27,13 @@ func (c *conversation) ListConfigOptions(ctx context.Context) ([]ports.ChatConfi
 		return nil, errConversationClosed
 	}
 	options := cloneConfigOptions(c.configOptions)
+	for i := range options {
+		for j := range options[i].Choices {
+			if options[i].ID == "mode" && options[i].Choices[j].Value == "auto" {
+				options[i].Choices[j].UnavailableReason = c.autoModeRefusal
+			}
+		}
+	}
 	if c.fixedAgentMode {
 		for i := range options {
 			if options[i].ID == "mode" {
@@ -36,6 +44,15 @@ func (c *conversation) ListConfigOptions(ctx context.Context) ([]ports.ChatConfi
 		}
 	}
 	return options, nil
+}
+
+// ValidateModelSwitch checks whether switching to model is permitted before any
+// running turn is stopped for switch-and-continue.
+func (c *conversation) ValidateModelSwitch(ctx context.Context, model string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.checkModelSwitch(ctx, model)
 }
 
 // SetConfigOption applies exactly the type the provider advertised and replaces
@@ -158,6 +175,12 @@ func (c *conversation) SetConfigOption(
 		c.unofferedModel = ""
 		c.mu.Unlock()
 	}
+	if id == "effort" || option.Category == "thought_level" {
+		c.mu.Lock()
+		c.rejectedEffort = ""
+		c.restoredEffort = ""
+		c.mu.Unlock()
+	}
 	// ACP marks the response's configOptions required and defines it as the full
 	// rebuilt catalog, but some agents accept the change and answer without it.
 	// Replacing wholesale on that emptied the catalog and made the entire
@@ -184,14 +207,14 @@ func (c *conversation) replaceConfigOptions(options []acpsdk.SessionConfigOption
 	c.replaceConfigOptionsForSession(options, "")
 }
 
-func (c *conversation) replaceConfigOptionsForSession(options []acpsdk.SessionConfigOption, sessionID string) {
-
+func (c *conversation) replaceConfigOptionsForSession(options []acpsdk.SessionConfigOption, sessionID string) bool {
 	if c.suppressSessionModes {
 		options = withoutModeOptions(options)
 	}
 	normalized := normalizeConfigOptions(options)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	changed := !reflect.DeepEqual(c.configOptions, normalized)
 	c.configOptions = normalized
 	c.settingsReceipts = cloneConfigOptions(normalized)
 	c.settingsObservedAt = time.Now().UTC()
@@ -203,13 +226,14 @@ func (c *conversation) replaceConfigOptionsForSession(options []acpsdk.SessionCo
 	if len(normalized) > 0 {
 		c.capabilities[ports.ChatCapabilityConfigOptions] = true
 	}
+	return changed
 }
 
 // applyAcceptedConfigOption records a value the agent accepted but did not echo
 // a catalog for. Only the selected option moves; anything the change should have
 // rebuilt stays as it was until the agent says otherwise, which is the most this
 // can honestly claim from a response that carried no catalog.
-func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConfigOptionValue) {
+func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConfigOptionValue) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.settingsObservedAt = time.Time{}
@@ -222,15 +246,24 @@ func (c *conversation) applyAcceptedConfigOption(id string, value ports.ChatConf
 		}
 		switch c.configOptions[i].Type {
 		case ports.ChatConfigOptionSelect:
+			if c.configOptions[i].Current.Select == value.Select && c.configOptions[i].Current.Boolean == nil {
+				return false
+			}
 			c.configOptions[i].Current = ports.ChatConfigOptionValue{Select: value.Select}
+			return true
 		case ports.ChatConfigOptionBoolean:
 			if value.Boolean != nil {
 				accepted := *value.Boolean
+				if c.configOptions[i].Current.Boolean != nil && *c.configOptions[i].Current.Boolean == accepted && c.configOptions[i].Current.Select == "" {
+					return false
+				}
 				c.configOptions[i].Current = ports.ChatConfigOptionValue{Boolean: &accepted}
+				return true
 			}
 		}
-		return
+		return false
 	}
+	return false
 }
 
 // configOptionOffers reports whether the live provider-owned catalog offers a

@@ -349,7 +349,7 @@ func (s *transitionStore) EnqueueSessionInterfaceTransitionMessage(_ context.Con
 	s.nextMessage++
 	s.messages[transitionID] = append(s.messages[transitionID], domain.SessionInterfaceTransitionMessage{
 		ID: s.nextMessage, TransitionID: transitionID, ClientMessageID: clientMessageID,
-		Message: message, CreatedAt: now, SenderSessionID: opts.SenderSessionID, AuthoredByUser: opts.AuthoredByUser,
+		Message: message, CreatedAt: now, SenderSessionID: opts.SenderSessionID, SenderName: opts.SenderName, AuthoredByUser: opts.AuthoredByUser,
 	})
 	return nil
 }
@@ -803,7 +803,7 @@ func (c *transitionChat) StartChat(ctx context.Context, cfg ChatStart) (ChatStar
 	}
 	return started, nil
 }
-func (*transitionChat) StartChatTurn(context.Context, domain.SessionID, string) (string, error) {
+func (*transitionChat) StartChatTurn(context.Context, domain.SessionID, string, ports.PromptSender) (string, error) {
 	return "", nil
 }
 func (c *transitionChat) RelaySessionChatTurn(_ context.Context, _ domain.SessionID, text, clientMessageID string, _ ports.MessageDeliveryOptions) (string, error) {
@@ -3138,7 +3138,7 @@ func TestAcknowledgeInterfaceTransitionNoticeIsScopedToTerminalFailureNotice(t *
 
 func TestInterfaceTransitionRetriesAnAmbiguousSourceStopBeforeStartingTarget(t *testing.T) {
 	manager, store, runtime, _, log := newTransitionManager(t, domain.SessionModeTUI)
-	runtime.stopErrors = []error{errors.New("tmux command timed out"), nil}
+	runtime.stopErrors = []error{errors.New("stop timed out"), nil}
 	runtime.aliveByHandle = map[string]bool{"runtime-1": true}
 
 	transition, err := manager.StartInterfaceTransition(context.Background(), "session-1", domain.SessionModeChat, domain.SessionInterfaceTransitionDrain, domain.SessionInterfaceTransitionHistoryStrict)
@@ -3372,7 +3372,7 @@ func TestInterfaceTransitionStatusReportsUnverifiedWhenInspectionFails(t *testin
 	}
 }
 
-func (c *transitionChat) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string) (string, error) {
+func (c *transitionChat) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ ports.PromptSender) (string, error) {
 	return "", nil
 }
 

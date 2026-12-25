@@ -46,7 +46,7 @@ func TestImportedClaudeWriterBlocksNewDispatchAndKeepsSendReceipt(t *testing.T) 
 		t.Fatalf("relay = %v, want external writer conflict", err)
 	}
 	sent := ports.ChatUserMessage{Text: "do work", ClientMessageID: "hibernate-1"}
-	if turn, err := h.svc.Send(ctx, testSession, sent); err != nil || turn.ID != "" {
+	if turn, err := h.svc.Send(ctx, testSession, sent); err != nil || turn.ID != before.Turns[0].ID {
 		t.Fatalf("accepted send replay = %+v, %v", turn, err)
 	}
 	if result, err := h.svc.SteerOrSend(ctx, testSession, sent, true); err != nil || !result.Duplicate || result.Turn.ID != before.Turns[0].ID {

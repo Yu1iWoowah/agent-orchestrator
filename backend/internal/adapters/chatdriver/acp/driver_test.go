@@ -927,6 +927,8 @@ type fakeAgent struct {
 	authMethods       []string
 	capabilities      *acpsdk.AgentCapabilities
 	initErr           error
+	blockInitialize   bool
+	onInitialize      func()
 	newParams         acpsdk.NewSessionRequest
 	loadParams        acpsdk.LoadSessionRequest
 	resumeParams      acpsdk.ResumeSessionRequest
@@ -960,14 +962,17 @@ type fakeAgent struct {
 	promptStarted       chan struct{}
 	cancelErr           error
 	cancelCalls         int
+	onCancel            func()
 	customPrompt        func(ctx context.Context, params acpsdk.PromptRequest) (acpsdk.PromptResponse, error)
 	// agentInfo, when set, is reported as the handshake's agentInfo.
 	agentInfo           *acpsdk.Implementation
 	mode                string
 	modeNotFound        bool // SetSessionMode returns -32601
+	autoRefusal         string
 	modeRequiresOption  SessionOption
 	configNotFound      bool // SetSessionConfigOption returns -32601
 	configErr           error
+	rejectOptionID      string
 	newSessionUpdates   []acpsdk.SessionUpdate
 	options             map[string]string
 	newConfig           []acpsdk.SessionConfigOption
@@ -1123,13 +1128,22 @@ func (a *fakeAgent) Authenticate(_ context.Context, params acpsdk.AuthenticateRe
 	a.mu.Unlock()
 	return acpsdk.AuthenticateResponse{}, nil
 }
-func (a *fakeAgent) Initialize(_ context.Context, params acpsdk.InitializeRequest) (acpsdk.InitializeResponse, error) {
+func (a *fakeAgent) Initialize(ctx context.Context, params acpsdk.InitializeRequest) (acpsdk.InitializeResponse, error) {
 	a.mu.Lock()
 	a.initParams = params
 	initErr := a.initErr
 	caps := a.capabilities
 	agentInfo := a.agentInfo
+	block := a.blockInitialize
+	onInitialize := a.onInitialize
 	a.mu.Unlock()
+	if onInitialize != nil {
+		onInitialize()
+	}
+	if block {
+		<-ctx.Done()
+		return acpsdk.InitializeResponse{}, ctx.Err()
+	}
 	if initErr != nil {
 		return acpsdk.InitializeResponse{}, initErr
 	}
@@ -1203,7 +1217,11 @@ func (a *fakeAgent) Cancel(context.Context, acpsdk.CancelNotification) error {
 	a.mu.Lock()
 	a.cancelCalls++
 	err := a.cancelErr
+	onCancel := a.onCancel
 	a.mu.Unlock()
+	if onCancel != nil {
+		onCancel()
+	}
 	return err
 }
 func (a *fakeAgent) CloseSession(context.Context, acpsdk.CloseSessionRequest) (acpsdk.CloseSessionResponse, error) {
@@ -1292,6 +1310,10 @@ func (a *fakeAgent) LoadSession(ctx context.Context, params acpsdk.LoadSessionRe
 func (a *fakeAgent) SetSessionConfigOption(_ context.Context, params acpsdk.SetSessionConfigOptionRequest) (acpsdk.SetSessionConfigOptionResponse, error) {
 	a.mu.Lock()
 	a.setCalls++
+	if a.rejectOptionID != "" && params.ValueId != nil && string(params.ValueId.ConfigId) == a.rejectOptionID {
+		a.mu.Unlock()
+		return acpsdk.SetSessionConfigOptionResponse{}, acpsdk.NewInvalidParams(map[string]any{"error": "value not offered"})
+	}
 	if a.configErr != nil {
 		err := a.configErr
 		a.mu.Unlock()
@@ -1328,6 +1350,12 @@ func (a *fakeAgent) SetSessionMode(_ context.Context, params acpsdk.SetSessionMo
 	if a.modeNotFound {
 		a.mu.Unlock()
 		return acpsdk.SetSessionModeResponse{}, acpsdk.NewMethodNotFound("session/set_mode")
+	}
+	if a.autoRefusal != "" && params.ModeId == "auto" {
+		defer a.mu.Unlock()
+		return acpsdk.SetSessionModeResponse{}, acpsdk.NewInternalError(map[string]any{
+			"details": "Cannot set permission mode to auto: " + a.autoRefusal,
+		})
 	}
 	a.mode = string(params.ModeId)
 	a.mu.Unlock()
@@ -4874,7 +4902,7 @@ func TestDiscoverConfigOptionsReadsSessionCatalogWithoutPrompt(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeSpawn(agent))
 
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4906,7 +4934,7 @@ func TestDiscoverConfigOptionsReadsLegacyModels(t *testing.T) {
 	}, slog.New(slog.DiscardHandler))
 	driver.useTestProcess(fakeLegacyKimiSpawn(agent))
 
-	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+	got, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, ProbeSettle{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5186,7 +5214,7 @@ func (d *Driver) useTestProcess(spawn spawnFunc) {
 			}
 			cfg.Env = env
 		}
-		launch, err := d.cfg.Launch(ctx, cfg)
+		launch, err := d.launch(ctx, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -6300,7 +6328,7 @@ func TestLegacyModelDiscoveryStaysHermesOnly(t *testing.T) {
 				},
 			}, slog.New(slog.DiscardHandler))
 			driver.useTestProcess(fakeLegacyKimiSpawn(agent))
-			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil)
+			options, err := driver.discoverConfigOptions(context.Background(), t.TempDir(), nil, ProbeSettle{})
 			if err != nil {
 				t.Fatal(err)
 			}

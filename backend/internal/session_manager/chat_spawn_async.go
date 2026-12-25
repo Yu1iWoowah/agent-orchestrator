@@ -25,8 +25,11 @@ type asyncChatSpawn struct {
 	promptBytes       int
 	systemPromptBytes int
 	preparation       *taskPreparation
-	releaseHarness    func()
-	retry             bool
+	// earlyAgent means the preparation's agent is already running with this
+	// spawn's settings.
+	earlyAgent     bool
+	releaseHarness func()
+	retry          bool
 	// attribution is the trailer decision made before the first prompt,
 	// applied by the workspace setup in the background.
 	attribution spawnAttribution
@@ -80,8 +83,28 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 		}
 		m.logAsyncChatSpawnStage(id, "spawn_attachments", stageStarted)
 	}
+	if in.earlyAgent {
+		// The running agent takes the queued prompt at once, so record the prompt
+		// and copy the attachments into the worktree before queueing it.
+		var updateErr, attachErr error
+		if rec.Metadata.Prompt != in.prompt {
+			rec.Metadata.Prompt = in.prompt
+			updateErr = m.store.UpdateSession(ctx, rec)
+		}
+		if len(in.cfg.Attachments) > 0 {
+			attachErr = m.restoreAttachments(ctx, id, in.preparation.workspace)
+		} else if hasCanonical, err := m.attachments.HasCanonical(id); err != nil {
+			attachErr = err
+		} else if hasCanonical {
+			attachErr = m.restoreAttachments(ctx, id, in.preparation.workspace)
+		}
+		if err := errors.Join(updateErr, attachErr); err != nil {
+			rollback()
+			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnAttachments, err)
+		}
+	}
 	if in.prompt != "" {
-		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt); err != nil {
+		if _, err := m.chat.QueueChatPrompt(ctx, id, in.prompt, automationPromptSender(in.cfg)); err != nil {
 			rollback()
 			return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err)
 		}
@@ -93,7 +116,7 @@ func (m *Manager) beginAsyncChatSpawn(ctx context.Context, in asyncChatSpawn) (d
 	}
 	in.record = rec
 	// Each Setup step has its own limit; the start budget leaves room for all of them.
-	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, in.project.Config.PostCreate))
+	bg, cancel := context.WithTimeout(m.backgroundContext, postCreateBudget(asyncChatSpawnBudget, m.setupSteps(ctx, in.project)))
 	if selected, ok := ports.AgentAccountFromContext(ctx); ok {
 		bg = ports.WithAgentAccount(bg, selected)
 	}
@@ -149,7 +172,9 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	var taskName func() generatedTaskName
 	cancelNaming := context.CancelFunc(func() {})
 	if taskNamingApplies(in.cfg) {
-		m.setBranchNaming(id, true)
+		if !in.record.BranchNaming && m.setBranchNaming(id, true) {
+			in.record.BranchNaming = true
+		}
 		// Until naming starts, a failed start settles the flag itself.
 		cancelNaming = func() { m.setBranchNaming(id, false) }
 	}
@@ -172,7 +197,17 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 		}
 	}
 	plan := provisionPlan(in, reusePublishedWorkspace)
-	progress := m.startProvisionProgress(ctx, id, plan, in.replacement)
+	deferProgress := in.earlyAgent && in.preparation != nil && in.record.Metadata.WorkspacePath != "" &&
+		!slices.Contains(plan, domain.SessionProvisionStepSetup)
+	progress := m.startProvisionProgress(ctx, id, plan, deferProgress, in.replacement)
+	fail := func(cause error) {
+		if progress.deferred {
+			cleanupCtx, cancel := spawnRollbackContext(ctx)
+			progress.publish(cleanupCtx)
+			cancel()
+		}
+		m.failAsyncChatSpawnForAttempt(ctx, in, cause)
+	}
 	if reusePublishedWorkspace {
 		ws = workspaceInfo(in.record)
 		if in.projectKind == domain.ProjectKindWorkspace {
@@ -189,7 +224,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 		if err != nil && ctx.Err() != nil {
 			prepared(err)
 			in.preparation.cancel()
-			m.failAsyncChatSpawnForAttempt(ctx, in, wrapSpawnStage(id, ErrWorkspaceCreate, err))
+			fail(wrapSpawnStage(id, ErrWorkspaceCreate, err))
 			// The claimed preparation has no timer or cache entry. Keep owning its
 			// cleanup after the visible session fails, even if Create returns late.
 			<-in.preparation.done
@@ -209,7 +244,8 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	defer releaseWorkspaceGate()
 	if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
-		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, in.project)
+		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, in.project, strings.TrimSpace(in.cfg.BaseBranch) != "")
+		m.fetchRequestedBranchBestEffort(ctx, in.project, in.cfg.Branch)
 		fetched(nil)
 		m.logAsyncChatSpawnStage(id, "default_branch_refresh", stageStarted)
 		progress.complete(ctx, domain.SessionProvisionStepFetch)
@@ -227,14 +263,14 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 				m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
 			}
 		}
-		m.failAsyncChatSpawnForAttempt(ctx, in, wrapSpawnStage(id, ErrWorkspaceCreate, err))
+		fail(wrapSpawnStage(id, ErrWorkspaceCreate, err))
 		return
 	}
 	if err := ctx.Err(); err != nil {
 		if in.replacement == nil {
 			m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
 		}
-		m.failAsyncChatSpawnForAttempt(ctx, in, err)
+		fail(err)
 		return
 	}
 	m.logAsyncChatSpawnStage(id, "workspace_create", stageStarted)
@@ -248,7 +284,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 			if in.replacement == nil {
 				m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
 			}
-			m.failAsyncChatSpawnForAttempt(ctx, in, wrapSpawnStage(id, ErrWorkspaceProvision, err))
+			fail(wrapSpawnStage(id, ErrWorkspaceProvision, err))
 			return
 		}
 	} else {
@@ -263,7 +299,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 		if in.replacement == nil {
 			m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
 		}
-		m.failAsyncChatSpawnForAttempt(ctx, in, err)
+		fail(err)
 		return
 	}
 	m.logAsyncChatSpawnStage(id, "workspace_provision", stageStarted)
@@ -275,35 +311,47 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	// that is perfectly fine. It also means an interrupted start leaves a row
 	// that knows which worktree to clean up.
 	stageStarted = time.Now()
-	var updated bool
-	err = m.publishReplacementSpawn(ctx, in.replacement, id, func(reserved context.Context) error {
-		var err error
-		updated, err = m.store.SetSessionProvisionedWorkspace(reserved, id, ws.Branch, ws.Path, ws.RepoPath, m.clock())
-		return err
-	})
-	if err != nil {
-		if in.replacement == nil {
-			m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
+	// A replacement publishes its workspace through its reservation fence, so
+	// it never reuses the early publish.
+	workspaceAlreadyPublished := in.replacement == nil && in.preparation != nil && ws.Path != "" &&
+		ws.Path == in.record.Metadata.WorkspacePath &&
+		ws.Branch == in.record.Metadata.Branch &&
+		ws.RepoPath == in.record.Metadata.WorkspaceRepoPath
+	if !workspaceAlreadyPublished {
+		var updated bool
+		err = m.publishReplacementSpawn(ctx, in.replacement, id, func(reserved context.Context) error {
+			var err error
+			updated, err = m.store.SetSessionProvisionedWorkspace(reserved, id, ws.Branch, ws.Path, ws.RepoPath, m.clock())
+			return err
+		})
+		if err != nil {
+			if in.replacement == nil {
+				m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
+			}
+			fail(err)
+			return
 		}
-		m.failAsyncChatSpawnForAttempt(ctx, in, err)
+		if !updated || ctx.Err() != nil {
+			if in.replacement == nil {
+				m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
+			}
+			if err := ctx.Err(); err != nil {
+				fail(err)
+			}
+			return
+		}
+		m.logAsyncChatSpawnStage(id, "workspace_publish", stageStarted)
+	} else if err := ctx.Err(); err != nil {
+		m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
+		fail(err)
 		return
 	}
-	if !updated || ctx.Err() != nil {
-		if in.replacement == nil {
-			m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
-		}
-		if err := ctx.Err(); err != nil {
-			m.failAsyncChatSpawnForAttempt(ctx, in, err)
-		}
-		return
-	}
-	m.logAsyncChatSpawnStage(id, "workspace_publish", stageStarted)
 	// A concurrent StageAttachments call must either see this workspace path and
 	// write directly into it, or land in canonical storage before this replay.
 	// This also projects opening attachments saved before the early response.
 	stageStarted = time.Now()
 	if err := m.restoreAttachments(ctx, id, ws); err != nil {
-		m.failAsyncChatSpawnForAttempt(ctx, in, wrapSpawnStage(id, ErrSpawnAttachments, err))
+		fail(wrapSpawnStage(id, ErrSpawnAttachments, err))
 		return
 	}
 	m.logAsyncChatSpawnStage(id, "attachment_restore", stageStarted)
@@ -313,32 +361,38 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 		if in.replacement == nil {
 			m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
 		}
-		m.failAsyncChatSpawnForAttempt(ctx, in, err)
+		fail(err)
 		return
 	}
 	if err := ctx.Err(); err != nil {
 		if in.replacement == nil {
 			m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
 		}
-		m.failAsyncChatSpawnForAttempt(ctx, in, err)
+		fail(err)
+		return
+	}
+	if workspaceAlreadyPublished && (record.IsTerminated || !record.ProvisionState.IsProvisioning()) {
+		m.cleanupAsyncChatWorkspace(ctx, id, ws, workspaceProject)
 		return
 	}
 	stageStarted = time.Now()
 	if in.replacement != nil {
 		if err := m.checkReplacementSpawnReservation(ctx, *in.replacement, id); err != nil {
-			m.failAsyncChatSpawnForAttempt(ctx, in, err)
+			fail(err)
 			return
 		}
 	}
 	if in.replacement != nil {
 		if err := m.markReplacementSpawnLaunch(ctx, *in.replacement, id); err != nil {
-			m.failAsyncChatSpawnForAttempt(ctx, in, err)
+			fail(err)
 			return
 		}
 	}
 
 	started := BeginSpawnStep(ctx, SpawnStepAgentStart)
-	if _, err := m.launchChatController(ctx, chatSpawn{
+	if in.earlyAgent && m.chat.HasLiveChatController(id) {
+		m.logger.Debug("spawn: using the prepared task's agent", "sessionID", id)
+	} else if _, err := m.launchChatController(ctx, chatSpawn{
 		cfg:              in.cfg,
 		project:          in.project,
 		projectKind:      in.projectKind,
@@ -353,7 +407,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 		promptQueued: true,
 	}); err != nil {
 		started(err)
-		m.failAsyncChatSpawnForAttempt(ctx, in, err)
+		fail(err)
 		return
 	}
 	started(nil)
@@ -362,7 +416,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 	m.logAsyncChatSpawnStage(id, "controller_start", stageStarted)
 	stageStarted = time.Now()
 	if err := m.chat.DrainChatQueue(ctx, id); err != nil {
-		m.failAsyncChatSpawnForAttempt(ctx, in, wrapSpawnStage(id, ErrSpawnDeliverPrompt, err))
+		fail(wrapSpawnStage(id, ErrSpawnDeliverPrompt, err))
 		return
 	}
 	m.logAsyncChatSpawnStage(id, "queue_drain", stageStarted)
@@ -372,7 +426,7 @@ func (m *Manager) completeAsyncChatSpawn(ctx context.Context, in asyncChatSpawn)
 		_, err := m.setProvisionState(reserved, id, domain.SessionProvisionReady, "")
 		return err
 	}); err != nil {
-		m.failAsyncChatSpawnForAttempt(ctx, in, err)
+		fail(err)
 		return
 	}
 	m.logAsyncChatSpawnStage(id, "mark_ready", stageStarted)
@@ -392,13 +446,14 @@ type provisionProgress struct {
 	m           *Manager
 	id          domain.SessionID
 	steps       []domain.SessionProvisionStep
+	deferred    bool
 }
 
 // startProvisionProgress plans the stages this start will run and marks the
 // first one running. A failed start leaves its stage running; readers treat a
 // running stage on a failed session as the stage that failed.
-func (m *Manager) startProvisionProgress(ctx context.Context, id domain.SessionID, plan []domain.SessionProvisionStepID, replacement ...*domain.OrchestratorReplacement) *provisionProgress {
-	p := &provisionProgress{m: m, id: id, steps: make([]domain.SessionProvisionStep, len(plan))}
+func (m *Manager) startProvisionProgress(ctx context.Context, id domain.SessionID, plan []domain.SessionProvisionStepID, deferred bool, replacement ...*domain.OrchestratorReplacement) *provisionProgress {
+	p := &provisionProgress{m: m, id: id, steps: make([]domain.SessionProvisionStep, len(plan)), deferred: deferred}
 	if len(replacement) > 0 {
 		p.replacement = replacement[0]
 	}
@@ -406,7 +461,9 @@ func (m *Manager) startProvisionProgress(ctx context.Context, id domain.SessionI
 		p.steps[i] = domain.SessionProvisionStep{ID: step, Status: domain.SessionProvisionStepPending}
 	}
 	p.startNext()
-	p.publish(ctx)
+	if !p.deferred {
+		p.publish(ctx)
+	}
 	return p
 }
 
@@ -422,7 +479,18 @@ func (p *provisionProgress) complete(ctx context.Context, id domain.SessionProvi
 	now := p.m.clock()
 	p.steps[i].Status, p.steps[i].EndedAt = domain.SessionProvisionStepDone, &now
 	p.startNext()
-	p.publish(ctx)
+	if !p.deferred || p.allDone() {
+		p.publish(ctx)
+	}
+}
+
+func (p *provisionProgress) allDone() bool {
+	for _, step := range p.steps {
+		if step.Status != domain.SessionProvisionStepDone {
+			return false
+		}
+	}
+	return len(p.steps) > 0
 }
 
 func (p *provisionProgress) startNext() {
@@ -531,7 +599,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if _, err := m.setProvisionState(ctx, rec.ID, domain.SessionProvisionProvisioning, ""); err != nil {
 			return RestoreResult{}, false, err
 		}
-		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent})
+		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent}, false)
 		if err := m.chat.DrainChatQueue(ctx, rec.ID); err != nil {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
@@ -558,7 +626,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		if err != nil {
 			return RestoreResult{}, false, err
 		}
-		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent})
+		progress := m.startProvisionProgress(ctx, rec.ID, []domain.SessionProvisionStepID{domain.SessionProvisionStepAgent}, false)
 		fail := func(cause error) (RestoreResult, bool, error) {
 			cleanupCtx, cancel := spawnRollbackContext(ctx)
 			defer cancel()
@@ -585,7 +653,7 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 		}
 		return resumed, false, nil
 	}
-	project, err := m.loadProject(ctx, rec.ProjectID)
+	project, err := m.loadSessionProject(ctx, rec)
 	if err != nil {
 		return RestoreResult{}, false, err
 	}
@@ -653,6 +721,9 @@ func (m *Manager) retryFailedChatSpawn(ctx context.Context, rec domain.SessionRe
 func (m *Manager) cleanupAsyncChatWorkspace(ctx context.Context, id domain.SessionID, ws ports.WorkspaceInfo, workspaceProject *ports.WorkspaceProjectInfo) {
 	cleanupCtx, cancel := spawnRollbackContext(ctx)
 	defer cancel()
+	if m.chat != nil && m.chat.HasLiveChatController(id) {
+		m.stopChatBestEffort(cleanupCtx, id, "async spawn cleanup") // a prepared task's agent is already running here
+	}
 	destroyed := m.destroySpawnWorkspace(cleanupCtx, ws, workspaceProject)
 	// The untimed cleanup script may have outlived the original write budget.
 	cancel()

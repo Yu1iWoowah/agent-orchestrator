@@ -215,11 +215,20 @@ func TestStartingControllerAnswersAtOnceAndDeliversQueuedInputInOrder(t *testing
 		t.Fatalf("resume: %v", err)
 	}
 	awaitSent(t, held.conv, []string{"first"})
-	// Human prompts each receive a provider turn, in enqueue order.
+	// Input waiting behind the first turn goes together, in enqueue order (#11075).
 	finishProviderTurn(held.conv, "provider-turn-1")
-	awaitSent(t, held.conv, []string{"first", "second"})
-	finishProviderTurn(held.conv, "provider-turn-2")
-	awaitSent(t, held.conv, []string{"first", "second", "third"})
+	deadline := time.Now().Add(5 * time.Second)
+	for len(held.conv.sentTexts()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	sent := held.conv.sentTexts()
+	if len(sent) != 2 {
+		t.Fatalf("sent = %q, want first then one batch", sent)
+	}
+	items := parseDeliveredBatch(t, sent[1])
+	if len(items) != 2 || items[0].Text != "second" || items[1].Text != "third" {
+		t.Fatalf("batched input = %+v, want second then third", items)
+	}
 }
 
 func TestFailedStartKeepsQueuedInputForTheNextStart(t *testing.T) {

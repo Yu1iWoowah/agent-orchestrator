@@ -79,7 +79,7 @@ func TestProviderHelper(t *testing.T) {
 			continue
 		}
 		if frame.Method == "" && frame.ID == 700 {
-			_, _ = fmt.Fprintln(os.Stdout, `{"method":"approval/received","params":{"turnId":"turn-live"}}`)
+			_, _ = fmt.Fprintln(os.Stdout, `{"method":"approval/received","params":{"turnId":"turn-live","threadId":"a"}}`)
 			continue
 		}
 		_, _ = fmt.Fprintf(os.Stdout, `{"id":%d,"result":{"pid":%d}}`+"\n", frame.ID, os.Getpid())
@@ -1250,4 +1250,8 @@ func TestReconnectProbeFailureIsNotOldHost(t *testing.T) {
 	if err == nil || errors.Is(err, ErrIncompatible) {
 		t.Fatalf("attach error = %v, want a connection failure that is not incompatible", err)
 	}
+}
+
+func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, error) {
+	return attachSession(ctx, d, reconnected, nil)
 }
