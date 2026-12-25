@@ -52,23 +52,7 @@ func prepareContinuation(ctx context.Context, store Store, reader SnapshotReader
 	if err != nil {
 		return msg, errors.Errorf("read interrupted conversation: %w", err)
 	}
-	targetTurnID := ContinuableTurnID(rows.Turns)
-	if msg.ContinueTurnID != "" {
-		foundTurn := false
-		for _, turn := range rows.Turns {
-			if turn.ID == msg.ContinueTurnID {
-				if turn.State == domain.TurnStateInterrupted && continuationRelevantTurn(turn) {
-					foundTurn = true
-				}
-				break
-			}
-		}
-		if !foundTurn {
-			return msg, ErrContinuationUnavailable
-		}
-		targetTurnID = msg.ContinueTurnID
-	}
-	reminder := continuationContext(rows, targetTurnID, "", "")
+	reminder := continuationContext(rows, ContinuableTurnID(rows.Turns), "", "")
 	if reminder == "" {
 		return msg, ErrContinuationUnavailable
 	}

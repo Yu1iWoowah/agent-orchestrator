@@ -4911,23 +4911,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/sessions/{sessionId}/conversation/switch-and-continue": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Switch model, settings, or agent mid-turn and continue the interrupted task */
-        post: operations["switchAndContinueSessionConversation"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/sessions/{sessionId}/conversation/title": {
         parameters: {
             query?: never;
@@ -6581,23 +6564,6 @@ export interface paths {
         head?: never;
         /** Mirror the app's Notifications revamp switch */
         patch: operations["updateNotificationsRevamp"];
-        trace?: never;
-    };
-    "/api/v1/settings/orchestrator-mode": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /** Switch the app between Orchestrator V1 (projects) and V2 (bots) */
-        patch: operations["updateOrchestratorMode"];
         trace?: never;
     };
     "/api/v1/settings/orchestrator-notifications": {
@@ -9698,40 +9664,6 @@ export interface components {
             objective: string;
             tokenBudget?: null | number;
         };
-        ControllersSwitchAndContinueConfigOptionRequest: {
-            enabled?: null | boolean;
-            value?: string;
-        };
-        ControllersSwitchAndContinueConversationRequest: {
-            /** @enum {string} */
-            autoCompactWindow?: "200k" | "500k" | "1m" | "off";
-            configOptions?: {
-                [key: string]: components["schemas"]["ControllersSwitchAndContinueConfigOptionRequest"];
-            };
-            expectedTurnId: string;
-            fastMode?: null | boolean;
-            idempotencyKey: string;
-            model?: string;
-            /** @enum {string} */
-            permissionMode?: "default" | "accept-edits" | "auto" | "bypass-permissions";
-            planMode?: null | boolean;
-            reasoningEffort?: string;
-            targetHarness?: string;
-            ultracode?: boolean;
-        };
-        ControllersSwitchAndContinueConversationResponse: {
-            alreadyApplied?: boolean;
-            configOptions?: components["schemas"]["ConversationConfigOptionResponse"][];
-            continued: boolean;
-            harness: string;
-            /** @enum {string} */
-            outcome: "switched_and_continued" | "switched_without_continuation" | "already_completed" | "continuation_failed";
-            preservedQueuedCount: number;
-            settings: components["schemas"]["ConversationTurnSettingsPayload"];
-            status: string;
-            turn?: components["schemas"]["SendConversationMessageResponse"];
-            warnings?: string[];
-        };
         ControllersTaskStatusResponse: {
             fix: string;
             harness?: string;
@@ -9765,10 +9697,6 @@ export interface components {
         };
         ControllersUpdateNotificationsRevampRequest: {
             enabled: null | boolean;
-        };
-        ControllersUpdateOrchestratorModeRequest: {
-            /** @enum {string} */
-            mode: "v1" | "v2";
         };
         ControllersUpdateOrchestratorNotificationsRequest: {
             needsYou?: null | boolean;
@@ -10141,10 +10069,8 @@ export interface components {
             hasHumanPrompt?: boolean;
             hasRetryAttempt?: boolean;
             id: string;
-            model?: string;
             plan?: components["schemas"]["ConversationPlanResponse"];
             providerTurnId?: string;
-            reasoningEffort?: string;
             requestedAt: string;
             resetContext?: boolean;
             retryOfTurnId?: string;
@@ -33906,87 +33832,6 @@ export interface operations {
             };
         };
     };
-    switchAndContinueSessionConversation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description Session identifier, e.g. project-1. */
-                sessionId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ControllersSwitchAndContinueConversationRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ControllersSwitchAndContinueConversationResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Found */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Service Unavailable */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
     setSessionConversationTitle: {
         parameters: {
             query?: never;
@@ -41470,57 +41315,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ControllersUpdateNotificationsRevampRequest"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SettingsResponse"];
-                };
-            };
-            /** @description Bad Request */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Internal Server Error */
-            500: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-            /** @description Not Implemented */
-            501: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["APIError"];
-                };
-            };
-        };
-    };
-    updateOrchestratorMode: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ControllersUpdateOrchestratorModeRequest"];
             };
         };
         responses: {

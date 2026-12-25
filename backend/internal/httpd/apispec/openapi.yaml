@@ -15434,70 +15434,6 @@ paths:
       summary: Steer the active turn or send a new turn when idle
       tags:
       - conversations
-  /api/v1/sessions/{sessionId}/conversation/switch-and-continue:
-    post:
-      operationId: switchAndContinueSessionConversation
-      parameters:
-      - description: Session identifier, e.g. project-1.
-        in: path
-        name: sessionId
-        required: true
-        schema:
-          description: Session identifier, e.g. project-1.
-          type: string
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ControllersSwitchAndContinueConversationRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ControllersSwitchAndContinueConversationResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Service Unavailable
-      summary: Switch model, settings, or agent mid-turn and continue the interrupted
-        task
-      tags:
-      - conversations
   /api/v1/sessions/{sessionId}/conversation/title:
     put:
       operationId: setSessionConversationTitle
@@ -21932,43 +21868,6 @@ paths:
                 $ref: '#/components/schemas/APIError'
           description: Not Implemented
       summary: Mirror the app's Notifications revamp switch
-      tags:
-      - settings
-  /api/v1/settings/orchestrator-mode:
-    patch:
-      operationId: updateOrchestratorMode
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ControllersUpdateOrchestratorModeRequest'
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SettingsResponse'
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Bad Request
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Internal Server Error
-        "501":
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/APIError'
-          description: Not Implemented
-      summary: Switch the app between Orchestrator V1 (projects) and V2 (bots)
       tags:
       - settings
   /api/v1/settings/orchestrator-notifications:
@@ -29878,104 +29777,6 @@ components:
       required:
       - objective
       type: object
-    ControllersSwitchAndContinueConfigOptionRequest:
-      properties:
-        enabled:
-          type:
-          - "null"
-          - boolean
-        value:
-          type: string
-      type: object
-    ControllersSwitchAndContinueConversationRequest:
-      properties:
-        autoCompactWindow:
-          enum:
-          - 200k
-          - 500k
-          - 1m
-          - "off"
-          type: string
-        configOptions:
-          additionalProperties:
-            $ref: '#/components/schemas/ControllersSwitchAndContinueConfigOptionRequest'
-          type: object
-        expectedTurnId:
-          minLength: 1
-          type: string
-        fastMode:
-          type:
-          - "null"
-          - boolean
-        idempotencyKey:
-          maxLength: 200
-          minLength: 1
-          type: string
-        model:
-          maxLength: 200
-          type: string
-        permissionMode:
-          enum:
-          - default
-          - accept-edits
-          - auto
-          - bypass-permissions
-          type: string
-        planMode:
-          type:
-          - "null"
-          - boolean
-        reasoningEffort:
-          maxLength: 64
-          type: string
-        targetHarness:
-          maxLength: 64
-          type: string
-        ultracode:
-          type: boolean
-      required:
-      - expectedTurnId
-      - idempotencyKey
-      type: object
-    ControllersSwitchAndContinueConversationResponse:
-      properties:
-        alreadyApplied:
-          type: boolean
-        configOptions:
-          items:
-            $ref: '#/components/schemas/ConversationConfigOptionResponse'
-          type: array
-        continued:
-          type: boolean
-        harness:
-          type: string
-        outcome:
-          enum:
-          - switched_and_continued
-          - switched_without_continuation
-          - already_completed
-          - continuation_failed
-          type: string
-        preservedQueuedCount:
-          type: integer
-        settings:
-          $ref: '#/components/schemas/ConversationTurnSettingsPayload'
-        status:
-          type: string
-        turn:
-          $ref: '#/components/schemas/SendConversationMessageResponse'
-        warnings:
-          items:
-            type: string
-          type: array
-      required:
-      - status
-      - harness
-      - outcome
-      - continued
-      - preservedQueuedCount
-      - settings
-      type: object
     ControllersTaskStatusResponse:
       properties:
         fix:
@@ -30075,16 +29876,6 @@ components:
           - boolean
       required:
       - enabled
-      type: object
-    ControllersUpdateOrchestratorModeRequest:
-      properties:
-        mode:
-          enum:
-          - v1
-          - v2
-          type: string
-      required:
-      - mode
       type: object
     ControllersUpdateOrchestratorNotificationsRequest:
       properties:
@@ -31037,13 +30828,9 @@ components:
           type: boolean
         id:
           type: string
-        model:
-          type: string
         plan:
           $ref: '#/components/schemas/ConversationPlanResponse'
         providerTurnId:
-          type: string
-        reasoningEffort:
           type: string
         requestedAt:
           type: string

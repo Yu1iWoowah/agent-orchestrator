@@ -1852,9 +1852,6 @@ func (s *Service) startLocked(ctx context.Context, cfg StartConfig) (*Controller
 			}
 		}
 	}
-	if pauseDrainOnStart(ctx) {
-		controller.beginSwitchContinuePause()
-	}
 	commit, err := notifyControllerReady(
 		cfg, controller, providerBoundary, commitProviderHistory,
 	)
@@ -3995,22 +3992,6 @@ func (s *Service) SetConfigOption(
 	if err := controller.rejectPendingAgentSettings(ctx); err != nil {
 		return nil, err
 	}
-	return s.setConfigOptionLocked(ctx, record, controller, configID, value)
-}
-
-// setConfigOptionLocked runs with the controller's settings gate and sendMu held.
-func (s *Service) setConfigOptionLocked(
-	ctx context.Context,
-	record domain.SessionRecord,
-	controller *Controller,
-	configID string,
-	value ports.ChatConfigOptionValue,
-) ([]ports.ChatConfigOption, error) {
-	id := record.ID
-	configurer, ok := controller.conv.(ports.ChatConfigOptionController)
-	if !ok {
-		return nil, ErrConfigOptionsUnsupported
-	}
 	if record.Harness == domain.HarnessCopilot {
 		if err := copilotConfigOptionAllowed(configID, value); err != nil {
 			return nil, err
@@ -4340,7 +4321,7 @@ func (s *Service) SetTurnSettings(
 	}
 	defer release()
 	defer controller.settingsGate.unlock()
-	return s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), settings, false)
+	return s.setTurnSettingsLocked(ctx, controller, domain.SessionConversationOwner(id), settings)
 }
 
 // ErrReviewerPermissionsFixed rejects changes to unattended reviewer approval policy.
@@ -4538,12 +4519,10 @@ func (s *Service) setTurnSettings(ctx context.Context, controller *Controller, o
 		return domain.ConversationSettings{}, err
 	}
 	defer controller.settingsGate.unlock()
-	return s.setTurnSettingsLocked(ctx, controller, owner, settings, false)
+	return s.setTurnSettingsLocked(ctx, controller, owner, settings)
 }
 
-// setTurnSettingsLocked runs with the controller's settings gate held. sendHeld
-// says the caller also holds sendMu.
-func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings, sendHeld bool) (domain.ConversationSettings, error) {
+func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Controller, owner domain.ConversationOwner, settings domain.ConversationSettings) (domain.ConversationSettings, error) {
 	// The turn-settings endpoint does not own provider session mode choices.
 	previous := controller.Settings()
 	if settings.ApprovalMode == "" {
@@ -4590,11 +4569,7 @@ func (s *Service) setTurnSettingsLocked(ctx context.Context, controller *Control
 			return domain.ConversationSettings{}, err
 		}
 	}
-	set := controller.SetSettings
-	if sendHeld {
-		set = controller.setSettingsSendHeld
-	}
-	if err := set(ctx, settings); err != nil {
+	if err := controller.SetSettings(ctx, settings); err != nil {
 		return domain.ConversationSettings{}, err
 	}
 	// Fast and Plan are not stored, so the settings trigger cannot announce them.

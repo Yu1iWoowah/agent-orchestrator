@@ -3739,44 +3739,6 @@ type ProviderSwitchResponse struct {
 	SwitchPending bool `json:"switchPending,omitempty"`
 }
 
-// SwitchAndContinueConfigOptionRequest sets one provider-owned config option
-// during an explicit switch-and-continue action.
-type SwitchAndContinueConfigOptionRequest struct {
-	Value   string `json:"value,omitempty"`
-	Enabled *bool  `json:"enabled,omitempty"`
-}
-
-// SwitchAndContinueConversationRequest switches the active model, settings, or
-// agent mid-turn and continues the interrupted task without discarding queued messages.
-type SwitchAndContinueConversationRequest struct {
-	ExpectedTurnID    string                                          `json:"expectedTurnId" minLength:"1"`
-	IdempotencyKey    string                                          `json:"idempotencyKey" minLength:"1" maxLength:"200"`
-	TargetHarness     string                                          `json:"targetHarness,omitempty" maxLength:"64"`
-	Model             string                                          `json:"model,omitempty" maxLength:"200"`
-	ReasoningEffort   string                                          `json:"reasoningEffort,omitempty" maxLength:"64"`
-	FastMode          *bool                                           `json:"fastMode,omitempty"`
-	PlanMode          *bool                                           `json:"planMode,omitempty"`
-	PermissionMode    string                                          `json:"permissionMode,omitempty" enum:"default,accept-edits,auto,bypass-permissions"`
-	Ultracode         bool                                            `json:"ultracode,omitempty"`
-	AutoCompactWindow string                                          `json:"autoCompactWindow,omitempty" enum:"200k,500k,1m,off"`
-	ConfigOptions     map[string]SwitchAndContinueConfigOptionRequest `json:"configOptions,omitempty"`
-}
-
-// SwitchAndContinueConversationResponse describes the applied settings and any
-// continuation turn dispatched ahead of preserved queued messages.
-type SwitchAndContinueConversationResponse struct {
-	Status               string                             `json:"status"`
-	Harness              string                             `json:"harness"`
-	Outcome              string                             `json:"outcome" enum:"switched_and_continued,switched_without_continuation,already_completed,continuation_failed"`
-	AlreadyApplied       bool                               `json:"alreadyApplied,omitempty"`
-	Continued            bool                               `json:"continued"`
-	PreservedQueuedCount int                                `json:"preservedQueuedCount"`
-	Turn                 *SendConversationMessageResponse   `json:"turn,omitempty"`
-	Settings             ConversationTurnSettingsPayload    `json:"settings"`
-	ConfigOptions        []ConversationConfigOptionResponse `json:"configOptions,omitempty"`
-	Warnings             []string                           `json:"warnings,omitempty"`
-}
-
 // SessionHistoryQuery pages GET /api/v1/sessions/{sessionId}/history.
 type SessionHistoryQuery struct {
 	Offset int `query:"offset,omitempty" minimum:"0" description:"Number of newest turns to skip."`
@@ -4119,8 +4081,6 @@ type ConversationTurnResponse struct {
 	ProviderTurnID string                            `json:"providerTurnId,omitempty"`
 	// BatchInputTurnIDs identifies consumed inputs outside this message page too.
 	BatchInputTurnIDs []string `json:"batchInputTurnIds,omitempty"`
-	Model             string   `json:"model,omitempty"`
-	ReasoningEffort   string   `json:"reasoningEffort,omitempty"`
 	// SwitchTo is the agent a queued turn waits to switch to: its message was sent
 	// to that agent while another was working. The turns queued behind it run there.
 	SwitchTo string `json:"switchTo,omitempty"`
@@ -4959,11 +4919,6 @@ type UpdateAccountHandoffRequest struct {
 // UpdateChatHibernationRequest flips the daemon-owned idle Chat gate.
 type UpdateChatHibernationRequest struct {
 	Enabled *bool `json:"enabled"`
-}
-
-// UpdateOrchestratorModeRequest switches the Orchestrator mode.
-type UpdateOrchestratorModeRequest struct {
-	Mode domain.OrchestratorMode `json:"mode" enum:"v1,v2"`
 }
 
 // OrchestratorNotificationSettings is which V2 orchestrator messages notify the user.

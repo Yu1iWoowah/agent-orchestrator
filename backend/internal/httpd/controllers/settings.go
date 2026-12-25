@@ -65,7 +65,6 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/canvas", c.setCanvas)
 	r.Patch("/settings/notifications-revamp", c.setNotificationsRevamp)
 	r.Patch("/settings/orchestrator-notifications", c.setOrchestratorNotifications)
-	r.Patch("/settings/orchestrator-mode", c.setOrchestratorMode)
 	r.Patch("/settings/version-refresh", c.setVersionRefresh)
 	r.Patch("/settings/computer-use", c.setComputerUse)
 	r.Get("/settings/claude-in-chrome", c.getClaudeInChrome)
@@ -230,45 +229,6 @@ func (c *SettingsController) setNotificationsRevamp(w http.ResponseWriter, r *ht
 	}
 	c.patchOptionalSwitch(w, r, "/api/v1/settings/notifications-revamp", "NOTIFICATIONS_REVAMP_INVALID",
 		settingssvc.ErrNotificationsRevampUnsupported, svc.SetNotificationsRevamp)
-}
-
-// OrchestratorModeSettings switches the Orchestrator mode. It is separate
-// from SettingsService so services that predate V2 need not implement it.
-type OrchestratorModeSettings interface {
-	SetOrchestratorMode(ctx context.Context, mode domain.OrchestratorMode) (settingssvc.Snapshot, error)
-}
-
-// setOrchestratorMode switches which interface the app shows. Nothing in the
-// daemon reads it; going back to V1 marks the orchestrators' conversations.
-func (c *SettingsController) setOrchestratorMode(w http.ResponseWriter, r *http.Request) {
-	svc, ok := c.Svc.(OrchestratorModeSettings)
-	if c.Svc == nil || !ok {
-		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/orchestrator-mode")
-		return
-	}
-	var req UpdateOrchestratorModeRequest
-	if !decodeConversationBody(w, r, &req) {
-		return
-	}
-	snapshot, err := svc.SetOrchestratorMode(r.Context(), req.Mode)
-	if errors.Is(err, settingssvc.ErrInvalidOrchestratorMode) {
-		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
-			"ORCHESTRATOR_MODE_INVALID", "mode must be v1 or v2", nil)
-		return
-	}
-	if errors.Is(err, settingssvc.ErrOrchestratorModeUnsupported) {
-		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/orchestrator-mode")
-		return
-	}
-	if err != nil {
-		envelope.WriteError(w, r, err)
-		return
-	}
-	if c.Orchestrators != nil && req.Mode == domain.OrchestratorModeV1 {
-		// The mode is saved; the markers are written even if the client has gone.
-		c.Orchestrators.MarkOrchestratorsV1(context.WithoutCancel(r.Context()))
-	}
-	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
 }
 
 // OrchestratorNotificationsSettings switches the orchestrator notifications.

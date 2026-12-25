@@ -1160,23 +1160,6 @@ func (q *Queries) FixConversationApprovalMode(ctx context.Context, arg FixConver
 	return err
 }
 
-const getSwitchContinueOutcome = `-- name: GetSwitchContinueOutcome :one
-SELECT result_json FROM switch_continue_outcomes
-WHERE conversation_id = ? AND idempotency_key = ?
-`
-
-type GetSwitchContinueOutcomeParams struct {
-	ConversationID string
-	IdempotencyKey string
-}
-
-func (q *Queries) GetSwitchContinueOutcome(ctx context.Context, arg GetSwitchContinueOutcomeParams) (string, error) {
-	row := q.db.QueryRowContext(ctx, getSwitchContinueOutcome, arg.ConversationID, arg.IdempotencyKey)
-	var result_json string
-	err := row.Scan(&result_json)
-	return result_json, err
-}
-
 const hasConversationTurns = `-- name: HasConversationTurns :one
 SELECT EXISTS (SELECT 1 FROM conversation_turns WHERE conversation_id = ?)
 `
@@ -3140,22 +3123,6 @@ type RetireRolledBackMessageProviderItemsParams struct {
 // archive still shows what it was. Rows already retired are left alone.
 func (q *Queries) RetireRolledBackMessageProviderItems(ctx context.Context, arg RetireRolledBackMessageProviderItemsParams) error {
 	_, err := q.db.ExecContext(ctx, retireRolledBackMessageProviderItems, arg.UpdatedAt, arg.ConversationID)
-	return err
-}
-
-const saveSwitchContinueOutcome = `-- name: SaveSwitchContinueOutcome :exec
-INSERT INTO switch_continue_outcomes (conversation_id, idempotency_key, result_json)
-VALUES (?, ?, ?)
-`
-
-type SaveSwitchContinueOutcomeParams struct {
-	ConversationID string
-	IdempotencyKey string
-	ResultJson     string
-}
-
-func (q *Queries) SaveSwitchContinueOutcome(ctx context.Context, arg SaveSwitchContinueOutcomeParams) error {
-	_, err := q.db.ExecContext(ctx, saveSwitchContinueOutcome, arg.ConversationID, arg.IdempotencyKey, arg.ResultJson)
 	return err
 }
 
@@ -6735,29 +6702,6 @@ func (q *Queries) SetConversationTurnAutoResume(ctx context.Context, arg SetConv
 		return 0, err
 	}
 	return result.RowsAffected()
-}
-
-const setConversationTurnDispatchedSettings = `-- name: SetConversationTurnDispatchedSettings :exec
-UPDATE conversation_turns
-SET model = ?, reasoning_effort = ?
-WHERE id = ? AND conversation_id = ?
-`
-
-type SetConversationTurnDispatchedSettingsParams struct {
-	Model           string
-	ReasoningEffort string
-	ID              string
-	ConversationID  string
-}
-
-func (q *Queries) SetConversationTurnDispatchedSettings(ctx context.Context, arg SetConversationTurnDispatchedSettingsParams) error {
-	_, err := q.db.ExecContext(ctx, setConversationTurnDispatchedSettings,
-		arg.Model,
-		arg.ReasoningEffort,
-		arg.ID,
-		arg.ConversationID,
-	)
-	return err
 }
 
 const setConversationTurnPlanSuperseded = `-- name: SetConversationTurnPlanSuperseded :exec

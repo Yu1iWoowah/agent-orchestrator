@@ -840,11 +840,6 @@ WHERE id = sqlc.arg(id)
   AND state IN ('queued', 'running')
   AND completed_at IS NULL;
 
--- name: SetConversationTurnDispatchedSettings :exec
-UPDATE conversation_turns
-SET model = ?, reasoning_effort = ?
-WHERE id = ? AND conversation_id = ?;
-
 -- name: SettleConversationTurn :exec
 UPDATE conversation_turns
 SET state = sqlc.arg(state), error_message = sqlc.arg(error_message), failure_code = sqlc.arg(failure_code),
@@ -2940,11 +2935,3 @@ SELECT text FROM conversation_messages
 WHERE conversation_id = ? AND turn_id = ? AND role = 'assistant'
 ORDER BY sequence DESC
 LIMIT 1;
-
--- name: GetSwitchContinueOutcome :one
-SELECT result_json FROM switch_continue_outcomes
-WHERE conversation_id = ? AND idempotency_key = ?;
-
--- name: SaveSwitchContinueOutcome :exec
-INSERT INTO switch_continue_outcomes (conversation_id, idempotency_key, result_json)
-VALUES (?, ?, ?);
