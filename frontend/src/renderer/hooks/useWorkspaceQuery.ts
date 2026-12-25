@@ -109,14 +109,13 @@ export function toSessionArtifact(artifact: components["schemas"]["SessionArtifa
  * Sessions without a bot get none of these keys.
  */
 export function botSessionFields(
-	session: Pick<components["schemas"]["ControllersSessionView"], "botId" | "kind" | "parentSessionId">,
+	session: Pick<components["schemas"]["ControllersSessionView"], "kind" | "parentSessionId">,
 	botHomeIds?: ReadonlySet<string>,
-): Pick<WorkspaceSession, "botId" | "botHome" | "botWorker" | "parentSessionId"> {
+): Pick<WorkspaceSession, "botHome" | "botWorker" | "parentSessionId"> {
 	const parent = session.parentSessionId ? { parentSessionId: session.parentSessionId } : {};
 	if (session.kind === "bot") return { ...parent, botHome: true };
 	return {
 		...parent,
-		...(session.botId ? { botId: session.botId } : {}),
 		...(session.parentSessionId && botHomeIds?.has(session.parentSessionId) ? { botWorker: true } : {}),
 	};
 }
