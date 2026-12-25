@@ -778,3 +778,9 @@ func (r *Runtime) WatchTerminalTitle(ctx context.Context, handle ports.RuntimeHa
 	}
 	return clientWatchTitle(ctx, sess.addr, func(state TitlePayload) { fn(state.Title) })
 }
+
+// CommandHandles is the handle a trusted command gets, so shellterm can
+// journal it before Create.
+func (r *Runtime) CommandHandles(id string) []ports.RuntimeHandle {
+	return []ports.RuntimeHandle{{ID: r.handlePrefix + id}}
+}
