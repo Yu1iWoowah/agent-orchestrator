@@ -20,6 +20,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -359,11 +360,48 @@ func (c *SessionsController) list(w http.ResponseWriter, r *http.Request) {
 		envelope.WriteError(w, r, err)
 		return
 	}
-	envelope.WriteJSON(w, http.StatusOK, ListSessionsResponse{
+	resp := ListSessionsResponse{
 		Sessions:   c.withLatestMessages(r, sessionViews(r, c.HostID, page.Sessions)),
 		NextCursor: page.NextCursor,
 		Archived:   archiveSummaryView(page.Archived),
-	})
+	}
+	if r.URL.Query().Get("terminatedArtifacts") == "count" {
+		resp.TerminatedArtifactsVersion = countTerminatedArtifacts(resp.Sessions)
+	}
+	envelope.WriteJSON(w, http.StatusOK, resp)
+}
+
+type terminatedArtifactSet struct {
+	ID    domain.SessionID      `json:"id"`
+	Files []SessionArtifactView `json:"files"`
+}
+
+func countTerminatedArtifacts(views []SessionView) string {
+	var sets []terminatedArtifactSet
+	for i := range views {
+		v := &views[i]
+		if !v.IsTerminated || len(v.ArtifactFiles) == 0 {
+			continue
+		}
+		files := make([]SessionArtifactView, len(v.ArtifactFiles))
+		for j, f := range v.ArtifactFiles {
+			f.RawURL, f.PreviewURL, f.InlineURL = "", "", ""
+			files[j] = f
+		}
+		sort.Slice(files, func(a, b int) bool { return files[a].Path < files[b].Path })
+		sets = append(sets, terminatedArtifactSet{ID: v.ID, Files: files})
+		v.ArtifactCount, v.ArtifactFiles = len(v.ArtifactFiles), nil
+	}
+	if len(sets) == 0 {
+		return ""
+	}
+	sort.Slice(sets, func(a, b int) bool { return sets[a].ID < sets[b].ID })
+	raw, err := json.Marshal(sets)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 func archiveSummaryView(in *sessionsvc.ArchiveSummary) *SessionArchiveSummary {

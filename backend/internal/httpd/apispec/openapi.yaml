@@ -11179,6 +11179,16 @@ paths:
         schema:
           description: Opaque cursor returned by the previous page. Requires limit.
           type: string
+      - description: When count, terminated sessions omit artifactFiles and carry
+          artifactCount, and the response carries terminatedArtifactsVersion.
+        in: query
+        name: terminatedArtifacts
+        schema:
+          description: When count, terminated sessions omit artifactFiles and carry
+            artifactCount, and the response carries terminatedArtifactsVersion.
+          enum:
+          - count
+          type: string
       responses:
         "200":
           content:
@@ -29662,6 +29672,10 @@ components:
       properties:
         activity:
           $ref: '#/components/schemas/DomainActivity'
+        artifactCount:
+          description: How many artifact files a terminated session has, sent instead
+            of artifactFiles when the list is read with terminatedArtifacts=count.
+          type: integer
         artifactFiles:
           items:
             $ref: '#/components/schemas/SessionArtifact'
@@ -33651,6 +33665,10 @@ components:
           items:
             $ref: '#/components/schemas/ControllersSessionView'
           type: array
+        terminatedArtifactsVersion:
+          description: Changes whenever any terminated session's artifact files change.
+            Set only when the list is read with terminatedArtifacts=count.
+          type: string
       required:
       - sessions
       type: object

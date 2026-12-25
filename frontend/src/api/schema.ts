@@ -9769,6 +9769,8 @@ export interface components {
         };
         ControllersSessionView: {
             activity: components["schemas"]["DomainActivity"];
+            /** @description How many artifact files a terminated session has, sent instead of artifactFiles when the list is read with terminatedArtifacts=count. */
+            artifactCount?: number;
             artifactFiles?: components["schemas"]["SessionArtifact"][];
             autoInjectCI: boolean;
             autoInjectReview: boolean;
@@ -11208,6 +11210,8 @@ export interface components {
             archived?: components["schemas"]["SessionArchiveSummary"];
             nextCursor?: string;
             sessions: components["schemas"]["ControllersSessionView"][];
+            /** @description Changes whenever any terminated session's artifact files change. Set only when the list is read with terminatedArtifacts=count. */
+            terminatedArtifactsVersion?: string;
         };
         ListShellTerminalsResponse: {
             shellTerminals: components["schemas"]["ShellTerminalResponse"][];
@@ -28853,6 +28857,8 @@ export interface operations {
                 limit?: number;
                 /** @description Opaque cursor returned by the previous page. Requires limit. */
                 cursor?: string;
+                /** @description When count, terminated sessions omit artifactFiles and carry artifactCount, and the response carries terminatedArtifactsVersion. */
+                terminatedArtifacts?: "count";
             };
             header?: never;
             path?: never;

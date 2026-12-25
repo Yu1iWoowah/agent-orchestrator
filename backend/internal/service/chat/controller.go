@@ -4165,15 +4165,25 @@ func (c *Controller) projectUnit(
 		time.Sleep(20 * time.Millisecond)
 		projected, primaryTurn, err = project()
 	}
+	ackFailed := false
 	for _, committed := range unit {
 		if err == nil && persistent && committed.ProviderEventID != "" && !unknownCompaction(committed) {
 			err = acknowledger.AcknowledgeProviderEvent(ctx, committed.ProviderEventID)
+			ackFailed = err != nil
 		}
 	}
 	if err != nil && persistent {
-		c.log.Error("chat projection stopped",
-			"session", c.sessionID, "kind", event.Kind, "error", err)
-		captureChatFault(ctx, err, c.harness, "chat_projection", "stop")
+		c.mu.Lock()
+		closing := c.explicitClose
+		c.mu.Unlock()
+		if ackFailed && closing {
+			c.log.Info("chat controller closed before acknowledging provider event",
+				"session", c.sessionID, "kind", event.Kind, "error", err)
+		} else {
+			c.log.Error("chat projection stopped",
+				"session", c.sessionID, "kind", event.Kind, "error", err)
+			captureChatFault(ctx, err, c.harness, "chat_projection", "stop")
+		}
 		c.mu.Lock()
 		c.preserveProviderOnStop = true
 		c.state = ports.ChatControllerStopped

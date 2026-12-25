@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "r
 import { useTranslation } from "react-i18next";
 import { useStableArray } from "./useStable";
 import type { components } from "../../api/schema";
-import { apiClient, apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
+import { apiClient, apiErrorCode, getApiBaseUrl, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { FREESTYLE_PROVIDER } from "../lib/cloud-offering";
 import { CLOUD_WORKSPACE_LAYOUT, isCloudWorkspaceProject, projectRepositoryUrls, repoDirName } from "../lib/cloud-project-repos";
 import { CloudCpError, type CloudCpClient, type CloudCpProject, type CloudCpSession, type CloudCpSharedProject, type CloudCpSessionArtifact } from "../lib/cloud-cp";
@@ -205,6 +205,7 @@ export function toWorkspaceSession(
 		outputType: session.outputType,
 		...(session.requestedOutput ? { requestedOutput: session.requestedOutput } : {}),
 		artifactFiles: session.artifactFiles?.map(toSessionArtifact),
+		...((session.artifactCount ?? 0) > 0 && !session.artifactFiles ? { artifactFilesPending: true } : {}),
 	};
 }
 
@@ -319,6 +320,7 @@ function toLocalWorkspaceSession(
 		outputType: session.outputType,
 		...(session.requestedOutput ? { requestedOutput: session.requestedOutput } : {}),
 		artifactFiles: session.artifactFiles?.map(toSessionArtifact),
+		...((session.artifactCount ?? 0) > 0 && !session.artifactFiles ? { artifactFilesPending: true } : {}),
 	};
 }
 
@@ -354,7 +356,51 @@ function workspaceSessions(data: components["schemas"]["ListSessionsResponse"] |
 	return data.sessions;
 }
 
-async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
+const terminatedArtifactsQueryKey = ["terminated-session-artifacts"] as const;
+
+const terminatedArtifactReads = new WeakMap<QueryClient, { merged?: { version: string; files: Map<string, SessionArtifact[] | undefined> }; failed?: { version: string; at: number } }>();
+
+function readTerminatedArtifacts(client: QueryClient, version: string | undefined) {
+	const reads = terminatedArtifactReads.get(client) ?? {};
+	terminatedArtifactReads.set(client, reads);
+	if (!version || version === reads.merged?.version) return;
+	if (reads.failed?.version === version && Date.now() - reads.failed.at < SHARED_ARTIFACT_RETRY_MS) return;
+	void client.fetchQuery({
+		queryKey: [...terminatedArtifactsQueryKey, version],
+		staleTime: Number.POSITIVE_INFINITY,
+		retry: 1,
+		queryFn: async () => {
+			const { data, error } = await apiClient.GET("/api/v1/sessions", { params: { query: { active: false } } });
+			if (error) throw error;
+			return new Map(workspaceSessions(data).map((session) => [session.id, session.artifactFiles?.map(toSessionArtifact)]));
+		},
+	}).then((files) => {
+		reads.merged = { version, files };
+		reads.failed = undefined;
+		void client.invalidateQueries({ queryKey: workspaceQueryKey, exact: true });
+	}, () => {
+		reads.failed = { version, at: Date.now() };
+	});
+}
+
+function withTerminatedArtifactFiles(workspaces: WorkspaceSummary[], read: Map<string, SessionArtifact[] | undefined> | undefined, previous: WorkspaceSummary[] | undefined): WorkspaceSummary[] {
+	const before = new Map(previous?.flatMap((workspace) => workspace.sessions.filter((session) => session.artifactFiles).map((session) => [session.id, session.artifactFiles] as const)));
+	return workspaces.map((workspace) => ({
+		...workspace,
+		sessions: workspace.sessions.map((session) => {
+			if (!session.artifactFilesPending) return session;
+			const files = read?.get(session.id);
+			if (files) {
+				const { artifactFilesPending: _pending, ...rest } = session;
+				return { ...rest, artifactFiles: files };
+			}
+			const kept = before.get(session.id);
+			return kept ? { ...session, artifactFiles: kept } : session;
+		}),
+	}));
+}
+
+async function fetchWorkspaces({ client }: { client: QueryClient }): Promise<WorkspaceSummary[]> {
 	// A rename confirmed while this read is out shows over what it returns.
 	const readStartedAt = renameReadStarted();
 	if (usesPreviewWorkspaceData) {
@@ -370,7 +416,7 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 	}
 
 	const [{ data: projectsData, error: projectsError }, { data: sessionsData, error: sessionsError }] =
-		await Promise.all([apiClient.GET("/api/v1/projects"), apiClient.GET("/api/v1/sessions")]);
+		await Promise.all([apiClient.GET("/api/v1/projects"), apiClient.GET("/api/v1/sessions", { params: { query: { terminatedArtifacts: "count" } } })]);
 
 	if (projectsError || sessionsError) {
 		throw projectsError ?? sessionsError;
@@ -404,9 +450,14 @@ async function fetchWorkspaces(): Promise<WorkspaceSummary[]> {
 			.map((session) => toLocalWorkspaceSession(session, STANDALONE_WORKSPACE_ID, standaloneName, botHomes)),
 	};
 	// A project the user just removed stays gone while the daemon tears it down.
-	const workspaces = applyOptimisticProjectRemovals(
+	const version = sessionsData?.terminatedArtifactsVersion && `${getApiBaseUrl()} ${sessionsData.terminatedArtifactsVersion}`;
+	const merged = terminatedArtifactReads.get(client)?.merged;
+	const workspaces = applyOptimisticProjectRemovals(withTerminatedArtifactFiles(
 		standalone.sessions.length > 0 ? placeStandaloneWorkspaceLast([...projects, standalone]) : projects,
-	);
+		merged?.version === version ? merged?.files : undefined,
+		client.getQueryData<WorkspaceSummary[]>(workspaceQueryKey),
+	));
+	readTerminatedArtifacts(client, version);
 	// Pending optimistic kills must survive CDC/refetch while the daemon kill is in flight.
 	return applyOptimisticSessionTitles(applyOptimisticSessionKills(workspaces) ?? workspaces, readStartedAt);
 }
