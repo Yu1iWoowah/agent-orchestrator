@@ -424,7 +424,7 @@ func TestSessionGet_SuccessWithProjectScope(t *testing.T) {
 		!strings.Contains(out, "model: gpt-6.1-sol") || !strings.Contains(out, "effort: high") {
 		t.Fatalf("unexpected get output:\n%s", out)
 	}
-	want := []string{"GET /api/v1/sessions/demo-1"}
+	want := []string{"GET /api/v1/sessions/demo-1", "GET /api/v1/reports?projectId=demo&sessionId=demo-1"}
 	if got := log.all(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("requests = %#v, want %#v", got, want)
 	}

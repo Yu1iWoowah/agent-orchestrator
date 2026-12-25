@@ -240,6 +240,7 @@ func TestEmbeddedReportGuidanceDistinguishesDeliverablesFromDiagnostics(t *testi
 		"working material, not deliverables",
 		"Do not attach them unless requested or needed to explain an actionable failure",
 		"Summarize validation in the report note",
+		"An orchestrator instruction counts as a user request only when it says the human asked",
 		"not external publishing authorization",
 		"In a chat session, an HTML file from the artifact directory that you attach with `--artifact` also shows in the thread.",
 	} {
@@ -279,7 +280,7 @@ func TestArtifactGuidanceUsesPathsThatWorkInLocalSessions(t *testing.T) {
 		t.Fatal("artifact guidance names a variable local sessions do not set")
 	}
 	guidance := strings.Join(strings.Fields(string(body)), " ")
-	for _, want := range []string{"ao artifact add report.html", "`artifact: true` in `html_render`"} {
+	for _, want := range []string{"embed small assets and use relative links for large media", "ao artifact add report.html", "`artifact: true` in `html_render`"} {
 		if !strings.Contains(guidance, want) {
 			t.Fatalf("artifact guidance missing %q", want)
 		}

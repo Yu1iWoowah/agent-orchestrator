@@ -10,7 +10,7 @@ the implementation worker's session id.
 
 For a requested review of someone else's PR, spawn or use a normal review-only
 worker without claiming or attaching the target PR. That worker submits the
-requested provider review and comments directly. Do not run `ao review trigger`,
+requested provider review and comments directly. Route authorized follow-ups to the same worker. Do not run `ao review trigger`,
 create an ownership-only placeholder, or require an implementation owner just
 to review the PR.
 
@@ -49,6 +49,11 @@ ao review ls [worker-session-id] [flags]
 |---|---|---|
 | `--json` | Output reviews as JSON | - |
 
+`--json` prints `{reviewerHandleId, reviews[]}`. Each review has `prUrl`,
+`prNumber`, `status` and `latestRun` (`status`, `verdict` (`approved` or
+`changes_requested`, or empty while the run is still going or when it
+failed, was cancelled or was superseded), `body`, `failureReason`).
+
 **Example:**
 
 ```bash
@@ -71,6 +76,7 @@ ao review submit [worker-session-id] [flags]
 | Flag | Meaning | Default / Required |
 |---|---|---|
 | `--body string` | Review body: a path to a Markdown file, or `-` to read from stdin | - |
+| `--body-json string` | Review body as one JSON string (a path, or `-` for stdin), so a shell-restricted reviewer can write any character as a JSON escape. Cannot be combined with `--body` | - |
 | `--review-id string` | Id of the GitHub PR review just posted (the `.id` from the `gh api` POST that created the review) | - |
 | `--reviews string` | JSON review results array or object: a path, or `-` to read from stdin | - |
 | `--run string` | Review run id | Required |

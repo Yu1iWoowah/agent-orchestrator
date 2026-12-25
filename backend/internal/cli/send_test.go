@@ -67,7 +67,7 @@ func TestSend_Success(t *testing.T) {
 		`{"ok":true,"sessionId":"demo-1","message":"hello agent"}`)
 	writeRunFileFor(t, cfg, srv)
 
-	_, errOut, err := executeCLI(t, Deps{
+	out, errOut, err := executeCLI(t, Deps{
 		ProcessAlive: func(int) bool { return true },
 	}, "send", "--session", "demo-1", "--message", "hello agent")
 	if err != nil {
@@ -84,6 +84,9 @@ func TestSend_Success(t *testing.T) {
 	}
 	if req.Message != "hello agent" {
 		t.Errorf("captured message = %q, want %q", req.Message, "hello agent")
+	}
+	if want := "Orchestrator accepted the message for demo-1; delivery to the agent is not confirmed.\n"; out != want {
+		t.Errorf("output = %q, want %q", out, want)
 	}
 }
 
@@ -165,6 +168,9 @@ func TestSend_SteerIdleStartsOneNormalChatTurn(t *testing.T) {
 	}
 	if !strings.Contains(out, "normal Chat turn in running state") || !strings.Contains(out, "not confirmed") {
 		t.Errorf("output = %q", out)
+	}
+	if strings.Contains(out, "Orchestrator accepted") {
+		t.Errorf("steering printed the plain send line too: %q", out)
 	}
 }
 
@@ -535,7 +541,7 @@ func TestSend_ServerBadRequestExits1(t *testing.T) {
 		`{"error":"bad_request","code":"MESSAGE_REQUIRED","message":"Message is required"}`)
 	writeRunFileFor(t, cfg, srv)
 
-	_, errOut, err := executeCLI(t, Deps{
+	out, errOut, err := executeCLI(t, Deps{
 		ProcessAlive: func(int) bool { return true },
 	}, "send", "--session", "demo-1", "--message", "hi")
 	if err == nil {
@@ -543,6 +549,9 @@ func TestSend_ServerBadRequestExits1(t *testing.T) {
 	}
 	if got := ExitCode(err); got != 1 {
 		t.Fatalf("exit code = %d, want 1", got)
+	}
+	if out != "" {
+		t.Errorf("a refused send printed %q, want nothing on stdout", out)
 	}
 	if !strings.Contains(err.Error(), "MESSAGE_REQUIRED") && !strings.Contains(errOut, "MESSAGE_REQUIRED") {
 		t.Fatalf("error did not surface the server error envelope: %v\nstderr=%s", err, errOut)

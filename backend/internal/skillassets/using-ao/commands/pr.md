@@ -38,3 +38,19 @@ ao pr resolve-comments <pr-number> [comment-id...]
 ```
 
 指定 comment 或 thread ID；省略 ID 時處理所有尚未解決的 review threads。
+
+## Admin merge
+
+Only when the human explicitly requests an admin merge and project rules allow
+it, verify their conditions (including any CI and review requirements) on the
+current head of the tracked PR. For a squash merge, run
+
+```sh
+ao pr merge <number> --url <pr-url> --expected-head-sha <verified-sha> --admin
+```
+
+This is a merge request, not a dry run. It checks the same access as the desktop
+app before requesting a direct merge. GitHub's repository role, review decision
+or admin flag alone can be misleading. The provider still enforces its rules.
+If access is unconfirmed or the merge fails, stop and report the blocker.
+Never self-approve or retry through another account.

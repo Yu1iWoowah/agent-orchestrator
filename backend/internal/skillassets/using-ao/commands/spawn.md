@@ -3,6 +3,9 @@
 Spawn a worker or orchestrator agent session in a registered project, or a standalone worker session that is not tied to a project.
 Standalone sessions run in an Orchestrator-managed directory. Register a project first with `ao project add` for project-scoped sessions.
 
+For a helper that works in this session's folder and stays out of the sidebar,
+use [`ao subagent`](subagent.md).
+
 To wait for a session you spawned, run `ao session wait <id>` once, not a loop of
 `ao session get`. In a chat whose shell cannot reach the daemon, use the
 `session_wait` tool.
@@ -18,6 +21,7 @@ ao spawn [flags]
 | Flag | Meaning | Default / Required |
 |---|---|---|
 | `--branch string` | Branch for the session worktree | `ao/<session-id>/root` |
+| `--base string` | Start the session's branch from this branch, to stack on its PR; with `--branch`, that branch must be new. Single-repository projects only: a workspace or Scratch project refuses it | The project's default branch |
 | `--claim-pr string` | Claim an existing PR for authorized implementation continuation. Omit for review-only work | - |
 | `--kind string` | Session role: `worker` or `orchestrator` | `worker` |
 | `--harness string` | Agent harness to use (see list below) | Project `worker.agent`; required if the project has none |
@@ -28,21 +32,50 @@ ao spawn [flags]
 | `--account string` | Claude Code, Codex or Antigravity (agy) account id to start on (from `ao account ls`); the account must be signed in | The agent's default account |
 | `--name string` | Display name shown in the sidebar (max 100 characters) | Required |
 | `--mode chat\|tui` | Initial session interface; Chat requires harness support (including Grok Build via native ACP) | Daemon default, otherwise Terminal UI |
-| `--output artifact` | Ask the worker for a file in its artifact directory instead of a PR | Ordinary task |
+| `--output artifact` | Request finished user-facing files in the worker’s artifact directory instead of a PR or MR. Omit this flag for mixed requests. | Ordinary task |
 | `--no-takeover` | Refuse if another active session owns the claimed PR (requires `--claim-pr`) | - |
 | `-p, --project string` | Project id to spawn the session in | Optional when `--standalone` is used; defaults to `AO_PROJECT_ID` or the current repo's registered project |
 | `--standalone` | Spawn a projectless worker session in an Orchestrator-managed directory | Disabled when `--project` is set |
 | `--prompt string` | Initial prompt for the agent | - |
+| `--temporary-browser` | Start the session's browser signed out and separate from every other session; its data is cleared when the session ends. See [Which browser a worker gets](#which-browser-a-worker-gets) | The project's browser setting, otherwise the user's shared, signed-in profile |
 | `--skip-agent-check` | Skip CLI readiness warnings; the daemon still validates launch readiness | - |
 | `--tracker-provider string` | Issue tracker provider: `github` or `gitlab` | `github` |
 
 `--agent` is an alias for `--harness`.
 
-Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`, `grok`, `droid`, `amp`, `agy`, `crush`, `cursor`, `qwen`, `gemini`, `copilot`, `goose`, `auggie`, `continue`, `devin`, `cline`, `kimi`, `muse`, `kiro`, `kilocode`, `vibe`, `pi`, `kimchi`, `prime-agent`, `autohand`, `omp`, `fx`, `unreal-agent`, `mimo-code`, `deepseek-harness`, `openhands`, `command-code`. Check `ao agent ls --refresh` for readiness on the installed build. `unreal-agent` is Chat-only; Gemini, MiMo Code, and OpenHands are Terminal UI-only.
+It prints `spawned session <id> "<name>" (<status>)`; with `--json`,
+`{session: {id, status, displayName, url?, provisionState?}, ...}`, where
+fields marked `?` are left out when empty. If the command exits with an error,
+a session may or may not exist: check `ao session ls` before spawning again, and
+follow the error's own retry advice. Pass the session id to `ao session wait`.
 
-`fx` is experimental and Terminal UI only: spawn it with `--agent fx --mode tui`.
+Available harnesses: `claude-code`, `codex`, `aider`, `opencode`, `opencode-v2`, `grok`, `droid`, `amp`, `agy`, `crush`, `cursor`, `qwen`, `gemini`, `copilot`, `goose`, `auggie`, `continue`, `devin`, `cline`, `kimi`, `muse`, `kiro`, `kilocode`, `vibe`, `pi`, `kimchi`, `prime-agent`, `autohand`, `omp`, `fx`, `unreal-agent`, `codewhale`, `mimo-code`, `deepseek-harness`, `openhands`, `command-code`, `mastra-code`, `docker-agent`, `memcode`, `hermes`, `perplexity`, `freebuff`. Check `ao agent ls --refresh` for readiness on the installed build. `unreal-agent` and `docker-agent` are Chat-only.
 
-`command-code` is Terminal UI only: spawn it with `--agent command-code --mode tui`.
+`fx` is experimental.
+
+`freebuff` is Terminal UI only, and its sessions cannot start yet: Freebuff has no private channel for standing instructions, so spawn and restore fail with `STANDING_INSTRUCTIONS_UNSUPPORTED`.
+
+## Which browser a worker gets
+
+By default every session's browser uses the user's one signed-in profile, so
+workers share logins: signing in or out in one changes the others. If the
+project's "Sessions start in" setting is Temporary, every worker gets a temporary
+browser without the option. The desktop does not read that setting for a session
+on another computer, so pass the option there.
+
+- Pass `--temporary-browser` when a worker needs a clean or separate login, for example to test as a
+  second customer or to test a signed-out page. Pass it for each such worker: two
+  temporary browsers are also separate from each other.
+- Leave it out when the worker needs the user's sign-ins. A temporary browser has
+  none. In a project set to Temporary, ask the user to pick their profile for that
+  session in the Browser panel.
+- It cannot be added to a running session. The user can still pick another
+  profile for that session, and their choice wins.
+- Tell the worker to run `ao browser status` before it relies on a separate
+  login. If that names a persistent profile, for example because an older
+  desktop app shows the browser, it must stop and say so.
+- It has no effect in Chrome mode, which is the user's own Chrome. A computer
+  whose sessions all share one remote browser refuses the option.
 
 ## Examples
 
@@ -77,4 +110,10 @@ ao spawn --standalone --agent claude-code --output artifact --name "q3-report" \
 # Associate a GitLab issue with a worker
 ao spawn --project my-gitlab-app --issue 42 --tracker-provider gitlab \
   --name "fix-issue-42" --prompt "Fix GitLab issue 42."
+```
+
+```bash
+# Spawn two workers that must not share a login
+ao spawn --project shop --name "test-as-buyer" --temporary-browser --prompt "Sign up as a new buyer and place an order."
+ao spawn --project shop --name "test-as-seller" --temporary-browser --prompt "Sign up as a new seller and list an item."
 ```
