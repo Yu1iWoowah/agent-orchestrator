@@ -44,6 +44,7 @@ func startSCMObserver(ctx context.Context, store scmobserve.Store, lcm *lifecycl
 	}
 	provider := scmmulti.New(named...)
 	observer := scmobserve.New(provider, store, lcm, scmobserve.Config{Logger: logger, ScopedIdentityResolver: provider, BranchStates: branchStates, Telemetry: telemetry})
+	lcm.SetReviewThreadReader(observer)
 	reviewRefresher.Bind(observer)
 	return observer.Start(ctx)
 }
