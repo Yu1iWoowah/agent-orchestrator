@@ -45,6 +45,8 @@ const (
 	HarnessMastraCode  AgentHarness = "mastra-code"
 	HarnessDockerAgent AgentHarness = "docker-agent"
 	HarnessHermes      AgentHarness = "hermes"
+	HarnessPerplexity  AgentHarness = "perplexity"
+	HarnessFreebuff    AgentHarness = "freebuff"
 	// HarnessFake is retained for existing test fixtures and historical session
 	// rows, but is not user-selectable.
 	HarnessFake AgentHarness = "fake"
@@ -59,13 +61,19 @@ var AllHarnesses = []AgentHarness{
 	HarnessCline, HarnessKimi, HarnessMuse, HarnessKiro, HarnessKilocode, HarnessVibe, HarnessPi,
 	HarnessKimchi, HarnessPrimeAgent, HarnessAutohand,
 	HarnessOMP, HarnessFX, HarnessUnreal, HarnessCodewhale, HarnessMiMoCode, HarnessDeepSeek, HarnessOpenHands,
-	HarnessCommandCode, HarnessMastraCode, HarnessDockerAgent, HarnessMemcode, HarnessHermes,
+	HarnessCommandCode, HarnessMastraCode, HarnessDockerAgent, HarnessMemcode, HarnessHermes, HarnessPerplexity, HarnessFreebuff,
 }
 
 // ChatOnly reports whether h has no terminal interface, so every session on it
 // runs in Chat.
 func (h AgentHarness) ChatOnly() bool {
 	return h == HarnessUnreal || h == HarnessDockerAgent
+}
+
+// BuiltInOn reports whether AO's build for goos contains h, so there is no
+// separate CLI to install.
+func (h AgentHarness) BuiltInOn(goos string) bool {
+	return h == HarnessUnreal && (goos == "darwin" || goos == "linux")
 }
 
 // IsKnown reports whether h is one of the supported harnesses.

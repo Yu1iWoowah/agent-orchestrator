@@ -125,8 +125,8 @@ func TestAgentPlansCoverEveryHarnessOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plans) != 40 {
-		t.Fatalf("got %d plans, want 40", len(plans))
+	if len(plans) != 42 {
+		t.Fatalf("got %d plans, want 42", len(plans))
 	}
 	seen := make(map[string]bool, len(plans))
 	for _, plan := range plans {
@@ -819,7 +819,7 @@ func TestAgentTargetsAreValidButPrerequisitesAreNotHarnessRows(t *testing.T) {
 			t.Fatalf("agent target %q is not accepted by both allowlists", target)
 		}
 	}
-	for _, target := range []Target{TargetTmux, TargetGH, TargetClaude} {
+	for _, target := range []Target{TargetGH, TargetClaude} {
 		if !Valid(target) || IsAgentTarget(target) {
 			t.Fatalf("prerequisite target %q was classified incorrectly", target)
 		}

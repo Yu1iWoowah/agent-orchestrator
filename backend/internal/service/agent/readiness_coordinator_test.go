@@ -849,7 +849,7 @@ func TestReadinessCoordinatorNormalWaitsForPresenceOnlyCheck(t *testing.T) {
 			"goose",
 			domain.AgentReadinessPurposeLaunch,
 			readinessInvalidateInstallation,
-			true,
+			true, false,
 		)
 		findDone <- err
 	}()
@@ -867,7 +867,7 @@ func TestReadinessCoordinatorNormalWaitsForPresenceOnlyCheck(t *testing.T) {
 			"goose",
 			domain.AgentReadinessPurposeDisplay,
 			readinessInvalidateInstallation,
-			false,
+			false, false,
 		)
 		normalDone <- err
 	}()

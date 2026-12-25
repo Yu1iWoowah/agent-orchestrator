@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -30,6 +31,9 @@ func fakeBinary(t *testing.T, version string) string {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")
+	// Resolve only this fake: a real OpenCode on PATH or in a well-known
+	// install location must not satisfy the version probe (#9601).
+	t.Cleanup(opencode.SetBinaryCandidatesForTest(binary))
 	return binary
 }
 
@@ -195,7 +199,7 @@ func TestPrepareACPConfigContentPreservesUserConfigAndConstrainsTheBuiltInAgent(
 		{ports.PermissionModeBypassPermissions},
 	} {
 		t.Run(string(test.mode), func(t *testing.T) {
-			content, err := PrepareACPConfigContent(existing, "AO standing rules", test.mode)
+			content, err := PrepareACPConfigContent(existing, "AO standing rules", test.mode, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -305,20 +309,27 @@ func TestV2AuthStatusUsesPrivateServerAndConnections(t *testing.T) {
 	for _, tc := range []struct {
 		output string
 		want   ports.AgentAuthStatus
+		fail   bool
 	}{
-		{`[]`, ports.AgentAuthStatusUnknown},
-		{`[{"id":"anthropic","name":"Anthropic","connections":[{"type":"credential","label":"personal"}]}]`, ports.AgentAuthStatusAuthorized},
-		{`[{"id":"anthropic","name":"Anthropic","connections":[]}]`, ports.AgentAuthStatusUnknown},
-		{`bad output`, ports.AgentAuthStatusUnknown},
+		{`[]`, ports.AgentAuthStatusUnknown, false},
+		{`[{"id":"anthropic","name":"Anthropic","connections":[{"type":"credential","label":"personal"}]}]`, ports.AgentAuthStatusAuthorized, false},
+		{`[{"id":"anthropic","name":"Anthropic","connections":[]}]`, ports.AgentAuthStatusUnknown, false},
+		{`bad output`, ports.AgentAuthStatusUnknown, true},
+		{`null`, ports.AgentAuthStatusUnknown, true},
+		{`[{}]`, ports.AgentAuthStatusUnknown, true},
+		{`[{"connections":[null]}]`, ports.AgentAuthStatusUnknown, true},
 	} {
 		t.Run(tc.output, func(t *testing.T) {
+			t.Setenv("XDG_DATA_HOME", t.TempDir())
+			t.Setenv("OPENAI_API_KEY", "other-account")
 			binary := fakeBinary(t, "2.0.0")
-			script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 2.0.0; exit; fi\n[ \"$*\" = 'auth list --standalone --format json' ] || exit 99\nprintf '%s\\n' '" + tc.output + "'\n"
+			script := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 2.0.0; exit; fi\n[ \"$*\" = 'auth list --standalone --format json' ] || exit 99\n[ -z \"$OPENAI_API_KEY\" ] || exit 98\nprintf '%s\\n' '" + tc.output + "'\n"
 			if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			status, err := New().AuthStatus(context.Background())
-			if err != nil || status != tc.want {
+			ctx := ports.WithAuthEnvironment(t.Context(), map[string]string{"OPENAI_API_KEY": ""})
+			status, err := New().AuthStatus(ctx)
+			if (err != nil) != tc.fail || status != tc.want {
 				t.Fatalf("auth=%q %v, want %q", status, err, tc.want)
 			}
 		})
@@ -410,7 +421,7 @@ func TestSemanticMessageAcceptanceIsNotAdvertised(t *testing.T) {
 func withoutDataHome(cmd []string) []string {
 	out := make([]string, 0, len(cmd))
 	for _, arg := range cmd {
-		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") {
+		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") && arg != "OPENCODE_DB=opencode.db" {
 			out = append(out, arg)
 		}
 	}

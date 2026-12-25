@@ -170,10 +170,10 @@ type noticeReportDelivery struct {
 	interrupts int
 }
 
-func (d *noticeReportDelivery) Submit(_ context.Context, target domain.SessionID, message string, _ string) error {
+func (d *noticeReportDelivery) Submit(_ context.Context, target domain.SessionID, message string, _ string) (string, error) {
 	d.targets = append(d.targets, target)
 	d.messages = append(d.messages, message)
-	return nil
+	return "", nil
 }
 func (d *noticeReportDelivery) Interrupt(context.Context, domain.SessionID) error {
 	d.interrupts++

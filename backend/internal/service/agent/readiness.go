@@ -29,6 +29,7 @@ type Info struct {
 	ID         string                `json:"id"`
 	Label      string                `json:"label"`
 	AuthStatus ports.AgentAuthStatus `json:"authStatus,omitempty" enum:"authorized,unauthorized,unknown,configured" description:"Auth probe result. authorized means a provider round-trip accepted the credential; configured means a credential exists locally but was never validated, and must not be presented as ready; spawn remains the authoritative validation point."`
+	BuiltIn    bool                  `json:"builtIn,omitempty" description:"The agent is compiled into Orchestrator, so there is no separate CLI to install."`
 	UsageCount int                   `json:"usageCount,omitempty" description:"Number of retained sessions currently attributed to this agent."`
 	LastUsedAt *time.Time            `json:"lastUsedAt,omitempty" format:"date-time" description:"Creation time of the newest retained session currently attributed to this agent."`
 }
@@ -56,11 +57,15 @@ func (s *Service) CachedReadiness(ctx context.Context) (Readiness, error) {
 // EnsureReadiness waits for the checks required by purpose. Empty agentIDs
 // selects all supported harnesses.
 func (s *Service) EnsureReadiness(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose) (Readiness, error) {
-	return s.ensureReadinessWith(ctx, s.readiness, agentIDs, purpose)
+	return s.ensureReadiness(ctx, agentIDs, purpose, readinessInvalidateAll)
 }
 
-func (s *Service) ensureReadinessWith(ctx context.Context, coordinator *readinessCoordinator, agentIDs []string, purpose domain.AgentReadinessPurpose) (Readiness, error) {
-	items, err := coordinator.Ensure(ctx, agentIDs, purpose)
+func (s *Service) ensureReadiness(ctx context.Context, agentIDs []string, purpose domain.AgentReadinessPurpose, requested readinessInvalidation) (Readiness, error) {
+	return s.ensureReadinessWith(ctx, s.readiness, agentIDs, purpose, requested)
+}
+
+func (s *Service) ensureReadinessWith(ctx context.Context, coordinator *readinessCoordinator, agentIDs []string, purpose domain.AgentReadinessPurpose, requested readinessInvalidation) (Readiness, error) {
+	items, err := coordinator.ensure(ctx, agentIDs, purpose, requested)
 	if err != nil {
 		var unsupported unsupportedAgentError
 		if errors.As(err, &unsupported) {
@@ -111,7 +116,7 @@ func (s *Service) EnsureAgentReadiness(ctx context.Context, agentID string, purp
 				coordinator = s.readiness
 			}
 		}
-		result, err := s.ensureReadinessWith(ctx, coordinator, []string{agentID}, purpose)
+		result, err := s.ensureReadinessWith(ctx, coordinator, []string{agentID}, purpose, readinessInvalidateAll)
 		if err != nil {
 			return domain.AgentReadinessSnapshot{}, err
 		}
@@ -139,12 +144,19 @@ func (s *Service) InvalidateAgentInstallation(agentID string) {
 
 // InvalidateAgentAuthentication marks an agent's authentication observation stale.
 func (s *Service) InvalidateAgentAuthentication(agentID string) {
+	s.invalidateAgentAuthentication(s.readiness.ctx, agentID, readinessInvalidateAuthentication)
+}
+
+func (s *Service) invalidateAgentAuthentication(ctx context.Context, agentID string, mode readinessInvalidation) {
 	if item, ok := s.agent(agentID); ok {
 		if cache, ok := item.Agent.(ports.AgentAuthCacheInvalidator); ok {
 			cache.InvalidateAuthCache()
 		}
 	}
-	s.invalidateReadiness(agentID, readinessInvalidateAuthentication)
+	s.readiness.invalidate(ctx, agentID, mode)
+	if s.deviceReadiness != nil {
+		s.deviceReadiness.invalidate(ctx, agentID, mode)
+	}
 	s.InvalidateModelCatalogs(agentID)
 	if agentID == string(domain.HarnessCodex) && s.codexAccounts != nil {
 		if accountID := s.codexAccounts.activeAccountID(); accountID != "" {
@@ -299,12 +311,15 @@ func (s *Service) Probe(ctx context.Context, agentID string) (ProbeResult, error
 	if agentID == string(domain.HarnessCodex) {
 		s.reconcileCodexDeviceCredentialForRecheck(ctx)
 	}
-	s.InvalidateAgentAuthentication(agentID)
-	readiness, err := s.EnsureReadiness(ctx, []string{agentID}, domain.AgentReadinessPurposeLaunch)
+	s.invalidateAgentAuthentication(ctx, agentID, readinessRecheckAuthentication)
+	readiness, err := s.ensureReadiness(ctx, []string{agentID}, domain.AgentReadinessPurposeLaunch, readinessInvalidateAll|readinessRecheckAuthentication)
 	if err != nil {
 		return ProbeResult{}, err
 	}
 	snapshot := readiness.Agents[0]
+	if agentID == string(domain.HarnessOpenCodeV2) && snapshot.Authentication.Freshness != domain.AgentReadinessFresh {
+		snapshot.Authentication.State = domain.AgentAuthenticationUnknown
+	}
 	return ProbeResult{
 		Agent: readinessInfo(snapshot), Supported: true,
 		// Compatibility clients historically interpreted false as definitely
@@ -365,6 +380,7 @@ func readinessInfo(snapshot domain.AgentReadinessSnapshot) Info {
 	}
 	return Info{
 		ID: snapshot.ID, Label: snapshot.Label, AuthStatus: status,
+		BuiltIn:    snapshot.BuiltIn,
 		UsageCount: snapshot.UsageCount, LastUsedAt: snapshot.LastUsedAt,
 	}
 }

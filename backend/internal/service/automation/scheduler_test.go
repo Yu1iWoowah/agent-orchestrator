@@ -267,6 +267,10 @@ func TestReconcileRollsBackIncompleteAutomationSession(t *testing.T) {
 	spawner := &recordingSpawner{store: store}
 	svc := New(Deps{Store: store, Spawner: spawner, Clock: func() time.Time { return now }})
 
+	if err := svc.Reconcile(t.Context()); err != nil || len(spawner.kills) != 0 {
+		t.Fatalf("cleanup without schedule: kills=%v err=%v", spawner.kills, err)
+	}
+	store.automations["automation-1"] = domain.Automation{ID: "automation-1"}
 	if err := svc.Reconcile(context.Background()); err != nil {
 		t.Fatalf("Reconcile: %v", err)
 	}

@@ -386,6 +386,9 @@ func TestSettingsPathHonorsPersistenceDir(t *testing.T) {
 	if got, want := settingsPath(), filepath.Join(dir, "agent_settings.json"); got != want {
 		t.Fatalf("settingsPath = %q, want %q", got, want)
 	}
+	if got, want := cloudAPIKeyPath(), filepath.Join(dir, "cloud", "api_key.txt"); got != want {
+		t.Fatalf("cloudAPIKeyPath = %q, want %q", got, want)
+	}
 }
 
 // The flag follows the key the session will see, not the daemon's: a project

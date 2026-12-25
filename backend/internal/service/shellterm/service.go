@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -76,6 +77,7 @@ type Service struct {
 	sessions            SessionWorkspaceLocator
 	dataDir             string
 	appRunID            string
+	foreground          ShellForegroundReader
 	log                 *slog.Logger
 	previewCapabilities *browser.Authority
 	pendingPreviewMu    sync.Mutex
@@ -689,12 +691,9 @@ func (s *Service) openTerminal(ctx context.Context, cfg openTerminalConfig) (She
 		WorkspacePath: cfg.workingDir,
 		Argv:          cfg.argv,
 		Env:           cfg.env,
-		// A user shell's exit is final, just like a trusted command's exit.
-		// Durability across app launches is a separate persistence policy.
-		ExitOnCommandCompletion: true,
-		StartOnAttach:           cfg.startOnAttach,
-		InitialCols:             clampGridDimension(cfg.cols),
-		InitialRows:             clampGridDimension(cfg.rows),
+		StartOnAttach: cfg.startOnAttach,
+		InitialCols:   clampGridDimension(cfg.cols),
+		InitialRows:   clampGridDimension(cfg.rows),
 		// Only agent terminals are probed for their rendered screen.
 		LazyStyledOutput: true,
 	}
@@ -1220,7 +1219,7 @@ func (s *Service) resolveProjectRootOrDataDir(ctx context.Context, projectID dom
 // The shellterm- prefix keeps shell handles trivially distinguishable from
 // session handles in logs, the DB, and the mux. The character set is
 // constrained to the shared session ID character set. Hex keeps generated
-// handles simple for ConPTY and tmux and avoids base64 path characters.
+// handles simple and avoids base64 path characters.
 func newShellTerminalHandleID() (string, error) {
 	buf := make([]byte, 8)
 	if _, err := rand.Read(buf); err != nil {
@@ -1315,4 +1314,30 @@ func clampGridDimension(n int) uint16 {
 		return 0
 	}
 	return uint16(n)
+}
+
+// ShellForegroundReader reads what runs in a shell right now.
+type ShellForegroundReader interface {
+	ShellRunsProgram(ctx context.Context, handleID string) bool
+}
+
+// SetForegroundReader wires what RunsProgram asks about each shell.
+// Call once at boot, before serving requests.
+func (s *Service) SetForegroundReader(r ShellForegroundReader) {
+	s.foreground = r
+}
+
+// RunsProgram reports whether one of the session's open shells runs a program.
+func (s *Service) RunsProgram(ctx context.Context, sessionID domain.SessionID) bool {
+	if s.foreground == nil {
+		return false
+	}
+	recs, err := s.store.SelectShellTerminalsBySessionID(ctx, sessionID)
+	if err != nil {
+		s.log.Warn("list shell terminals for session", "sessionID", sessionID, "error", err)
+		return true
+	}
+	return slices.ContainsFunc(recs, func(rec ShellTerminalRecord) bool {
+		return s.foreground.ShellRunsProgram(ctx, rec.HandleID)
+	})
 }

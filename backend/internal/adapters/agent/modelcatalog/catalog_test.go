@@ -527,7 +527,7 @@ func TestBaseClassifiesStaticTextAndModeAgents(t *testing.T) {
 		{agent: "claude-code", mode: ports.ModelSelectionCatalog},
 		{agent: "codex", mode: ports.ModelSelectionCatalog},
 		{agent: "amp", mode: ports.ModelSelectionModeList, count: 4},
-		{agent: "muse", mode: ports.ModelSelectionCatalog, count: 3},
+		{agent: "muse", mode: ports.ModelSelectionCatalog},
 		{agent: "aider", mode: ports.ModelSelectionCatalog},
 		{agent: "autohand", mode: ports.ModelSelectionCatalog},
 		{agent: "kimchi", mode: ports.ModelSelectionCatalog},
@@ -546,24 +546,6 @@ func TestBaseClassifiesStaticTextAndModeAgents(t *testing.T) {
 				t.Fatalf("Base(%q) = %#v", tc.agent, got)
 			}
 		})
-	}
-}
-
-func TestMuseReturnsStaticCatalogWithoutStartingAgent(t *testing.T) {
-	got, err := (Discoverer{}).Discover(context.Background(), ports.AgentModelDiscoveryRequest{
-		AgentID: "muse",
-		Binary:  "/missing/muse",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []ports.AgentModelInfo{
-		{ID: "muse-spark", Label: "Muse Spark", IsDefault: true},
-		{ID: "muse-spark-1.1", Label: "Muse Spark 1.1"},
-		{ID: "muse-spark-1.2", Label: "Muse Spark 1.2"},
-	}
-	if got.Source != "official-catalog" || !reflect.DeepEqual(got.Models, want) {
-		t.Fatalf("catalog = %#v, want models %#v", got, want)
 	}
 }
 
@@ -1304,7 +1286,7 @@ func TestCatalogFingerprintKeepsTheExecutableOnlyValueForConfiglessAgents(t *tes
 // survive instead.
 func TestACPOnlyHarnessReportsDiscoveryFailure(t *testing.T) {
 	boom := errors.New("workspace path must be absolute")
-	for _, agentID := range []string{"deepseek-harness", "devin"} {
+	for _, agentID := range []string{"deepseek-harness", "devin", "muse"} {
 		t.Run(agentID, func(t *testing.T) {
 			discoverer := Discoverer{ACPOptions: map[string]ACPOptionListFunc{
 				agentID: func(context.Context, ports.AgentModelDiscoveryRequest) ([]ports.ChatConfigOption, error) {

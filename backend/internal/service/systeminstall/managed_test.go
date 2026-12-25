@@ -24,11 +24,12 @@ import (
 // releaseStoreStub stands in for the database: the current release per
 // harness and the releases live sessions run.
 type releaseStoreStub struct {
-	mu      sync.Mutex
-	current map[domain.AgentHarness]string
-	inUse   map[domain.AgentHarness][]string
-	failUse bool
-	failSet bool
+	mu         sync.Mutex
+	current    map[domain.AgentHarness]string
+	inUse      map[domain.AgentHarness][]string
+	failUse    bool
+	failSet    bool
+	pruneCalls int
 }
 
 func (r *releaseStoreStub) SetManagedHarnessRelease(_ context.Context, harness domain.AgentHarness, release string, _ time.Time) error {
@@ -53,7 +54,12 @@ func (r *releaseStoreStub) ListHarnessReleasesInUse(_ context.Context, harness d
 	return slices.Clone(r.inUse[harness]), nil
 }
 
-func (r *releaseStoreStub) PruneSessionHarnessReleases(context.Context) error { return nil }
+func (r *releaseStoreStub) PruneSessionHarnessReleases(context.Context) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneCalls++
+	return nil
+}
 
 func (r *releaseStoreStub) setInUse(harness domain.AgentHarness, releases ...string) {
 	r.mu.Lock()

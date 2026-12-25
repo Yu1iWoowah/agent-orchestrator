@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	usagesvc "github.com/aoagents/agent-orchestrator/backend/internal/service/usage"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 )
 
 const agyTestConversationID = "7e58d1c1-4a55-4e47-8393-fb6413f594fe"
@@ -92,12 +93,12 @@ func TestReadAndParseAgyConversation(t *testing.T) {
 	db, err := openSQLiteUsageDB(ctx, path)
 	mustNoError(t, err)
 	defer func() { _ = db.Close() }()
-	records, err := readAgyGenerations(ctx, db, agyTestConversationID, 0, 10)
+	records, err := readAgyGenerations(ctx, db, &parserStateEnvelope{}, 0, 10)
 	mustNoError(t, err)
 	if len(records) != 4 || records[0].Offset != 1 || records[2].Offset != 2 || records[3].Offset != 3 {
 		t.Fatalf("records = %+v, want the newest usage-less row held back", records)
 	}
-	newer, err := readAgyGenerations(ctx, db, agyTestConversationID, 3, 10)
+	newer, err := readAgyGenerations(ctx, db, &parserStateEnvelope{}, 3, 10)
 	mustNoError(t, err)
 	if len(newer) != 0 {
 		t.Fatalf("records after cursor 3 = %+v, want none until the newest row has usage", newer)
@@ -115,7 +116,7 @@ func TestReadAndParseAgyConversation(t *testing.T) {
 			t.Fatalf("call %s at %v, want the step's time or the previous call's", event.SourceEventKey, event.CreatedAt)
 		}
 	}
-	later, err := readAgyGenerations(ctx, db, agyTestConversationID, 1, 10)
+	later, err := readAgyGenerations(ctx, db, &parserStateEnvelope{}, 1, 10)
 	mustNoError(t, err)
 	laterResult := parseRecords(source, later, later[len(later)-1].Offset, time.Now())
 	if len(laterResult.Events) != 3 {
@@ -151,8 +152,24 @@ func TestIngestorReadsAgyRowWithSeparatelyBilledRetry(t *testing.T) {
 	insert(0, agyGeneration(1318, 8214, 532, 0, 485, "yFLbauGaL", "gemini-3.8-flash-high"))
 	insert(1, agyGeneration(1318, 7678, 75, 16627, 19, "2VLbaordO", "",
 		agyUsage(1318, 7000, 0, 0, 0, "failedFirstTry")))
+	store, session, source := seedAgySource(t, t.TempDir(), path, now)
+	ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }})
+
+	_, err := ingestor.Ingest(ctx, source.ID)
+	mustNoError(t, err)
+	assertTokenAggregate(t, store, session.ID, 40126)
+	persisted, ok, err := store.GetUsageSourceForIngestion(ctx, source.ID)
+	mustNoError(t, err)
+	if !ok || persisted.Source.ByteOffset != 2 || persisted.Source.LastErrorCode != "" {
+		t.Fatalf("source cursor = %+v, want past both rows with no error", persisted.Source)
+	}
+}
+
+func seedAgySource(t *testing.T, dir, path string, now time.Time) (*sqlite.Store, domain.SessionRecord, domain.UsageSourceRecord) {
+	t.Helper()
+	ctx := context.Background()
 	store, session := seedUsageTestSession(
-		t, t.TempDir(), "usage", domain.HarnessAgy, domain.ActivityActive, agyTestConversationID, now,
+		t, dir, "usage", domain.HarnessAgy, domain.ActivityActive, agyTestConversationID, now,
 	)
 	binding := seedUsageTestBinding(t, store, session, agyTestConversationID, domain.UsageBindingActive, now)
 	identity, err := usagesvc.SourceIdentity(ctx, path)
@@ -167,14 +184,5 @@ func TestIngestorReadsAgyRowWithSeparatelyBilledRetry(t *testing.T) {
 		UpdatedAt:       now,
 	})
 	mustNoError(t, err)
-	ingestor := NewIngestor(store, IngestorConfig{Clock: func() time.Time { return now }})
-
-	_, err = ingestor.Ingest(ctx, source.ID)
-	mustNoError(t, err)
-	assertTokenAggregate(t, store, session.ID, 40126)
-	persisted, ok, err := store.GetUsageSourceForIngestion(ctx, source.ID)
-	mustNoError(t, err)
-	if !ok || persisted.Source.ByteOffset != 2 || persisted.Source.LastErrorCode != "" {
-		t.Fatalf("source cursor = %+v, want past both rows with no error", persisted.Source)
-	}
+	return store, session, source
 }

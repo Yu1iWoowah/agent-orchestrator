@@ -138,9 +138,12 @@ func TestVibeEnvFileAuthStatusUnknownForEmptyValue(t *testing.T) {
 
 func clearVibeAuthEnv(t *testing.T, names ...string) {
 	t.Helper()
-	for _, name := range names {
+	for _, name := range append(names, "VIBE_AUTH_MECHANISM", "KEYRING_PROPERTY_PREFERRED_COLLECTION") {
 		t.Setenv(name, "")
 	}
+	prevFound := vibeKeyringFound
+	t.Cleanup(func() { vibeKeyringFound = prevFound })
+	vibeKeyringFound = func(context.Context, string, string, string) bool { return false }
 }
 
 func TestGetPromptDeliveryStrategy(t *testing.T) {
