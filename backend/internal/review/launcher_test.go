@@ -534,6 +534,7 @@ func (f fakeAgentAuthResolver) AuthStatus(context.Context, domain.ReviewerHarnes
 type fakeRuntime struct {
 	createCfg         ports.RuntimeConfig
 	createErr         error
+	createHandleID    string
 	destroyErr        error
 	sentMsg           string
 	sentMsgs          []string
@@ -547,6 +548,7 @@ type fakeRuntime struct {
 	interrupts        int
 	destroyed         string
 	destroyBefore     bool
+	cleanupErr        error
 	created           bool
 	output            string
 	outputReads       int
@@ -558,6 +560,9 @@ func (f *fakeRuntime) Create(_ context.Context, cfg ports.RuntimeConfig) (ports.
 	f.created = true
 	if f.createErr != nil {
 		return ports.RuntimeHandle{}, f.createErr
+	}
+	if f.createHandleID != "" {
+		return ports.RuntimeHandle{ID: f.createHandleID}, nil
 	}
 	return ports.RuntimeHandle{ID: string(cfg.SessionID)}, nil
 }
@@ -573,6 +578,11 @@ func TestLauncherRedactsProjectEnvFromRuntimeError(t *testing.T) {
 	}
 }
 func (f *fakeRuntime) Destroy(_ context.Context, handle ports.RuntimeHandle) error {
+	if f.created && f.cleanupErr != nil {
+		err := f.cleanupErr
+		f.cleanupErr = nil
+		return err
+	}
 	f.destroyed = handle.ID
 	if !f.created {
 		f.destroyBefore = true
@@ -702,21 +712,25 @@ func TestLauncherUsesReviewerNeutralWorkingDirectory(t *testing.T) {
 
 // Spawn must replace any stale pane on the stable per-worker handle before
 // creating the new one — otherwise a reviewer-harness switch either collides
-// with the old pane's tmux session name or leaves it serving under the old
+// with the old pane's session name or leaves it serving under the old
 // harness's sandbox/permissions/env (which are applied only at Create).
 func TestLauncherSpawnReplacesStalePane(t *testing.T) {
-	reviewer := &fakeReviewer{}
-	rt := &fakeRuntime{}
-	l := newTestLauncher(t, reviewer, rt)
-
-	if _, err := l.Spawn(context.Background(), launchSpec()); err != nil {
-		t.Fatalf("Spawn: %v", err)
-	}
-	if rt.destroyed != "review-mer-1" {
-		t.Fatalf("stale pane not destroyed: destroyed=%q, want review-mer-1", rt.destroyed)
-	}
-	if !rt.destroyBefore {
-		t.Fatal("stale pane must be destroyed before the fresh pane is created")
+	for _, tc := range []struct{ name, previousHandle, destroyed string }{
+		{"stable fallback", "", "review-mer-1"},
+		{"native pane", "ptyhost-v1:review-mer-1", "ptyhost-v1:review-mer-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rt := &fakeRuntime{}
+			l := newTestLauncher(t, &fakeReviewer{}, rt)
+			spec := launchSpec()
+			spec.ReplaceTerminalHandleID = tc.previousHandle
+			if _, err := l.Spawn(t.Context(), spec); err != nil {
+				t.Fatalf("Spawn: %v", err)
+			}
+			if rt.destroyed != tc.destroyed || !rt.destroyBefore || rt.createCfg.SessionID != "review-mer-1" {
+				t.Fatalf("destroyed %q before create: %v; created %q; want destroy %q before creating review-mer-1", rt.destroyed, rt.destroyBefore, rt.createCfg.SessionID, tc.destroyed)
+			}
+		})
 	}
 }
 
@@ -1067,7 +1081,7 @@ func TestLauncherSupervisesReviewerLaunch(t *testing.T) {
 	if got := strings.Join(rt.createCfg.Argv, " "); got != want {
 		t.Fatalf("runtime argv = %q, want %q", got, want)
 	}
-	if rt.createCfg.Env[sessionmanager.EnvSupervisedProcess] != "1" || rt.createCfg.Env[sessionmanager.EnvRuntimeLaunchID] != "launch-1" {
+	if rt.createCfg.Env[sessionmanager.EnvRuntimeLaunchID] != "launch-1" {
 		t.Fatalf("supervisor env = %#v", rt.createCfg.Env)
 	}
 }

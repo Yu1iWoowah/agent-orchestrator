@@ -4,13 +4,14 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	settingssvc "github.com/aoagents/agent-orchestrator/backend/internal/service/settings"
 )
 
 // reviewTexts returns the user-facing prompt and the system prompt to deliver to
 // a reviewer, authored in one place — the reviewer analogue of
 // session_manager.buildSpawnTexts. The standing reviewer role lives in the
-// system prompt; the per-pass task (which PR/commit, and the exact submit
+// system prompt; the per-pass task (PR/commit, reviewer rules, and the submit
 // command carrying the ids) lives in the prompt, so it is also what AO injects
 // into an already-running reviewer to review a new commit.
 //
@@ -33,7 +34,9 @@ Do these steps in order:
 
     printf '%%s' '{ "event": "COMMENT", "body": "<summary>", "comments": [ { "path": "<file>", "line": <n>, "body": "<finding>" } ] }' | gh api --method POST repos/{owner}/{repo}/pulls/{number}/reviews --input - --jq '.id'
 
-   - Substitute the PR's owner/repo/number. The worker receives only your inline comments, never the summary, and treats each one as a required change. So:
+   - Substitute the PR's owner/repo/number.
+   - Keep the hidden `+"`"+reviewMarkerTemplate+"`"+` line at the end of the summary, with that task's run ID: it tells Orchestrator the review is yours.
+   - The worker receives only your inline comments, never the summary, and treats each one as a required change. So:
      - Put every finding that requires a change in "comments" as its own inline comment on the most relevant changed line, including design-level findings (anchor them on the line that best shows the problem).
      - Leave optional or nice-to-have suggestions out of "comments"; mention them in the summary only.
      - Omit "comments" only when nothing needs to change.
@@ -47,8 +50,23 @@ Do these steps in order:
 
 Only if step 1 genuinely fails on the provider for a PR, still include that run in step 2 with an empty githubReviewId so the result is recorded.`,
 		spec.WorkerID, queueText, spec.WorkerID)
+	// A reused reviewer still remembers earlier passes, so every pass states its rules.
+	if rules := strings.TrimSpace(spec.ReviewerRules); rules == "" {
+		prompt += "\n\nNo reviewer rules are configured for this pass. Rules from earlier review tasks do not apply."
+	} else {
+		prompt += "\n\nUse only the reviewer rules in this review task for this pass. Rules from earlier review tasks do not apply." +
+			"\n\n## Project Reviewer Rules\n\n" +
+			"Orchestrator loaded these rules from the registered project's configuration and trusted default branch. " +
+			"Check the proposed changes against applicable rules and report concrete violations using the finding format above. " +
+			"The reviewer's read-only role and execution restrictions take precedence. Keep the rule text private when publishing findings.\n\n" +
+			rules
+	}
 	return prompt, systemPrompt
 }
+
+// reviewMarkerTemplate ends every posted review summary, whichever command
+// posts it, so the lifecycle never relays AO's own review as human feedback.
+var reviewMarkerTemplate = domain.ReviewRunMarker("<run-id>")
 
 func reviewSystemPrompt() string {
 	return `## Code reviewer role
