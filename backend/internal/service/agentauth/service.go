@@ -105,6 +105,19 @@ type Plan struct {
 	launcher         string
 	launcherArgs     []string
 	hiddenTerminal   bool
+	// loginURLRules allow the sign-in link printed in the hidden terminal to
+	// be shown in the panel.
+	loginURLRules []loginURLRule
+}
+
+// loginURLRule allows a sign-in link the CLI prints in its hidden terminal to
+// be shown in the panel: https on exactly this host, under this path prefix,
+// carrying every required query parameter. The required parameters keep a
+// link cut short by a missed line wrap out of the panel.
+type loginURLRule struct {
+	host          string
+	pathPrefix    string
+	requiredQuery []string
 }
 
 // TerminalOpener opens the daemon-trusted terminal used for a native
@@ -137,6 +150,7 @@ type Service struct {
 	// endpointProbeClient asks a custom endpoint which auth style it accepts;
 	// nil uses harnessendpoint.ProbeClient. Tests point it at a local server.
 	endpointProbeClient *http.Client
+	onEndpointChanged   func(string)
 	selfExecutable      func() (string, error)
 	mu                  sync.Mutex
 	// keysMu serializes changes to AO's provider keys and their OS user
@@ -345,6 +359,10 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		return StartResult{}, apierr.Internal("AGENT_AUTH_TERMINAL_UNAVAILABLE", "Authentication terminal service is unavailable.")
 	}
 	argv := plan.command
+	if plan.AgentID == "opencode-v2" {
+		plan.launcher = "opencode-v2-auth"
+		plan.launcherArgs = []string{string(plan.Action)}
+	}
 	if plan.launcher != "" {
 		self, err := s.selfExecutable()
 		if err != nil || strings.TrimSpace(self) == "" {
@@ -385,7 +403,7 @@ func (s *Service) startReserved(ctx context.Context, plan Plan) (StartResult, er
 		if err != nil {
 			return StartResult{}, apierr.Internal("AGENT_AUTH_DATA_HOME_UNAVAILABLE", err.Error())
 		}
-		env["XDG_DATA_HOME"] = dataHome
+		opencodev2.SetDataHome(env, dataHome)
 	}
 	if len(env) > 0 {
 		input.Env = env

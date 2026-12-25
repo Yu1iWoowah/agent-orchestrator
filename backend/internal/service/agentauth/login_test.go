@@ -228,6 +228,8 @@ func TestNativePromptIgnoresAnsweredMenusInScrollback(t *testing.T) {
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\nPaste your API key:\n", "terminal_required"},
 		// Answered, then progress: nothing to choose, and old words don't count.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\nSelected OpenAI\nWaiting for authorization...\n", "waiting"},
+		{"Paste your API key:\nValidating key\nWaiting for authorization...\nStill working\n", "waiting"},
+		{"Paste your API key:\n> OpenAI\n", "menu"},
 		// Typed but not yet submitted: still the prompt, so Enter stays on offer.
 		{"Choose a provider:\n1. Anthropic\n2. OpenAI\n> 2\n", "menu"},
 		{"Select a provider\n1) Anthropic\n2) OpenAI\n(Use number keys, Enter to confirm)\n", "menu"},
@@ -452,9 +454,9 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"claude-code", "sso", []string{"auth", "login", "--sso"}, false},
 		{"claude-code", "setup_token", nil, true},
 		{"cline", "browser", []string{"auth", "cline"}, false},
-		{"kiro", "browser", []string{"login"}, false},
+		{"kiro", "browser", []string{"login", "--license", "free"}, false},
+		{"auggie", "browser", []string{"auth", "login", "--headless"}, false},
 		{"cursor", "browser", []string{"login"}, false},
-		{"continue", "browser", []string{"login"}, false},
 		{"grok", "browser", []string{"login"}, false},
 		{"command-code", "browser", []string{"login"}, false},
 		{"copilot", "browser", []string{"login", "--web-flow"}, false},
@@ -462,6 +464,7 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 		{"copilot", "copilot_token", []string{"login", "--with-token"}, true},
 		{"kimi", "device_code_global", []string{"login", "--region", "global"}, false},
 		{"kimi", "device_code_cn", []string{"login", "--region", "mainland-cn"}, false},
+		{"openhands", "device_code", []string{"login"}, false},
 		{"opencode", "anthropic_key", nil, true},
 		{"opencode", "openai_key", nil, true},
 		{"opencode", "openrouter_key", nil, true},
@@ -485,13 +488,23 @@ func TestLoginMethodsInvokeOnlyFixedCommands(t *testing.T) {
 			}
 		})
 	}
+	t.Run("continue/browser/rejected", func(t *testing.T) {
+		args, secret, err := loginArgs("continue", "browser")
+		var apiErr *apierr.Error
+		if args != nil || secret || !errors.As(err, &apiErr) || apiErr.Code != "AGENT_AUTH_METHOD_UNSUPPORTED" {
+			t.Fatalf("loginArgs(continue, browser) = (%v, %v, %v), want AGENT_AUTH_METHOD_UNSUPPORTED", args, secret, err)
+		}
+	})
+	if got := nativeLoginMethods("openhands"); len(got) != 1 || got[0].ID != "device_code" {
+		t.Fatalf("nativeLoginMethods(openhands) = %#v, want single device_code method", got)
+	}
 }
 
 func TestUILoginRejectsInvalidInputBeforeLaunch(t *testing.T) {
 	svc := New(foundExecutable("codex"), nil)
 	svc.commandContext = func(context.Context, string, ...string) *exec.Cmd { t.Fatal("launched invalid login"); return nil }
 	for _, tc := range []struct{ agent, method, secret string }{
-		{"unknown", "browser", ""}, {"kiro", "device_code", ""}, {"cursor", "api_key", "test"}, {"continue", "api_key", "test"}, {"grok", "device_code", ""}, {"command-code", "api_key", "test"}, {"opencode-v2", "browser", ""}, {"cline", "api_key", "test"}, {"codewhale", "provider_from_client", "test"}, {"codex", "--arbitrary", ""},
+		{"unknown", "browser", ""}, {"kiro", "device_code", ""}, {"cursor", "api_key", "test"}, {"continue", "browser", ""}, {"continue", "api_key", "test"}, {"grok", "device_code", ""}, {"command-code", "api_key", "test"}, {"opencode-v2", "browser", ""}, {"cline", "api_key", "test"}, {"codewhale", "provider_from_client", "test"}, {"codex", "--arbitrary", ""},
 		{"aider", "aider_custom_key", ""}, {"aider", "browser", ""}, {"gemini", "browser", ""}, {"gemini", "api_key", "test"},
 		{"codex", "browser", "secret"}, {"codex", "api_key", ""}, {"codex", "api_key", "one\ntwo"},
 		{"codex", "api_key", strings.Repeat("s", 16*1024+1)}, {"claude-code", "api_key", "secret"},
@@ -537,6 +550,14 @@ func TestLoginOutputExposesOnlyRecognizedPrompts(t *testing.T) {
 			t.Fatalf("accepted unsafe Cline URL: %s", raw)
 		}
 	}
+	if !safeLoginURL("openhands", "https://app.all-hands.dev/oauth/device?user_code=ABCD-EFGH") {
+		t.Fatal("rejected OpenHands Cloud host")
+	}
+	for _, raw := range []string{"http://app.all-hands.dev/oauth/device", "https://app.all-hands.dev.evil.test/oauth/device", "https://evil@app.all-hands.dev/oauth/device", "https://app.all-hands.dev:444/oauth/device"} {
+		if safeLoginURL("openhands", raw) {
+			t.Fatalf("accepted unsafe OpenHands URL: %s", raw)
+		}
+	}
 }
 
 // The subprocess verifies stdin without touching any real harness credentials.
@@ -575,9 +596,21 @@ func TestUILoginHelper(t *testing.T) {
 	case "fail":
 		fmt.Println("private failure details")
 		os.Exit(4)
+	case "kiro_already_logged_in":
+		fmt.Fprintln(os.Stderr, "error: Already logged in, please logout with kiro-cli logout first")
+		os.Exit(1)
 	case "wait":
 		fmt.Println("https://auth.openai.com/codex/device\nABCD-EFGHI")
 		time.Sleep(time.Minute)
+	case "agy-login-help":
+		// Agy 1.5.30's `agy login --help`.
+		fmt.Println("Usage: agy login [flags]\n\nSign in to your account\n\nFlags:\n  -h            Show help\n  --help        Show help\n" +
+			"  --no-browser  Print the sign-in URL and paste the authorization code instead of opening a browser\n" +
+			"  --status      Check current authentication status and exit (0 if signed in, 1 otherwise)")
+	case "agy-old-help":
+		// An Agy without a login subcommand.
+		fmt.Println("Error: unknown command \"login\"")
+		os.Exit(2)
 	}
 	os.Exit(0)
 }

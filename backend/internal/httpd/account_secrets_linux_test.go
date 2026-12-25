@@ -80,7 +80,7 @@ for line in sys.stdin:
 		t.Fatal(err)
 	}
 	resolve := func(context.Context) (string, error) { return bin, nil }
-	provider := &agentaccount.Codex{Binary: resolve, DeviceHome: device, Accounts: codexappserver.NewAccountFactoryWithResolver(resolve, logger)}
+	provider := &agentaccount.Codex{Binary: resolve, DeviceHome: device, Accounts: codexappserver.NewAccountFactoryWithResolver(resolve, "", logger)}
 	dbDir := t.TempDir()
 	store := sqlitetest.MustOpenAt(t, dbDir)
 	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "safe-replay-project", Path: t.TempDir()}); err != nil {

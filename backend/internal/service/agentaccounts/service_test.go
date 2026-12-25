@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,11 +18,22 @@ import (
 )
 
 type memStore struct {
+	mu         sync.Mutex
 	operations map[string]domain.AgentAccountOperation
 	accounts   []domain.AgentAccount
 	devices    map[string]domain.AgentAccountLabel
 	defaults   map[domain.AgentAccountProvider]string
 	bindings   map[domain.SessionID]string
+}
+
+func (m *memStore) RunningAgentAccounts(context.Context) (map[string]bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	running := make(map[string]bool)
+	for _, id := range m.bindings {
+		running[id] = true
+	}
+	return running, nil
 }
 
 func (m *memStore) ListAgentAccounts(context.Context) ([]domain.AgentAccount, error) {
@@ -861,8 +873,13 @@ func TestDefaultSignInAndLaunchKeepTheConfiguredIdentity(t *testing.T) {
 		return start.OperationID
 	}
 	b, c := add("b@example.com"), add("c@example.com")
+	revBeforeDefault := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
 	if err := svc.SetDefault(ctx, b); err != nil {
 		t.Fatal(err)
+	}
+	revAfterDefault := svc.DefaultAccountRevision(domain.HarnessClaudeCode)
+	if revAfterDefault <= revBeforeDefault {
+		t.Fatalf("DefaultAccountRevision after SetDefault = %d, want > %d", revAfterDefault, revBeforeDefault)
 	}
 	delete(claude.signedInAs, filepath.Join(root, "claude", b))
 	if _, err := svc.List(ctx, true); err != nil {
@@ -1300,12 +1317,11 @@ func TestAnOlderReadDoesNotReplaceANewerOne(t *testing.T) {
 	svc := New(store, []ports.AgentAccountProviderCLI{claude}, t.TempDir(), fakeTerminals{}, nil)
 	claude.onLimits = func() {
 		claude.signedInAs[""] = "b@example.com"
-		if _, err := svc.List(ctx, true); err != nil {
-			t.Error(err)
-		}
+		svc.read(ctx, domain.AgentAccount{ID: domain.DeviceAgentAccountID(claude.Provider()), Provider: claude.Provider()})
 		claude.limitsErr = errors.New("claude could not fetch its usage limits")
 	}
-	views, err := svc.List(ctx, true)
+	svc.read(ctx, domain.AgentAccount{ID: domain.DeviceAgentAccountID(claude.Provider()), Provider: claude.Provider()})
+	views, err := svc.List(ctx, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1333,12 +1349,11 @@ func TestAFailedNewerReadDoesNotHideANewerIdentity(t *testing.T) {
 	claude.signedInAs[""] = "b@example.com"
 	claude.onLimits = func() {
 		claude.failing[""] = true
-		if _, err := svc.List(ctx, true); err != nil {
-			t.Error(err)
-		}
+		svc.read(ctx, domain.AgentAccount{ID: domain.DeviceAgentAccountID(claude.Provider()), Provider: claude.Provider()})
 		claude.failing[""] = false
 	}
-	views, err := svc.List(ctx, true)
+	svc.read(ctx, domain.AgentAccount{ID: domain.DeviceAgentAccountID(claude.Provider()), Provider: claude.Provider()})
+	views, err := svc.List(ctx, false)
 	if err != nil {
 		t.Fatal(err)
 	}

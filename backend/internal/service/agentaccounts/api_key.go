@@ -259,6 +259,7 @@ func (s *Service) readAPIKeyAccount(ctx context.Context, account domain.AgentAcc
 	}
 	if ctx.Err() == nil {
 		s.readings[account.ID] = r
+		s.bumpDefaultRevision()
 	}
 	return r
 }

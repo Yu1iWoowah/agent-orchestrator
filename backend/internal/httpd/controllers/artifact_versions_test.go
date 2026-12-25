@@ -24,6 +24,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	previewutil "github.com/aoagents/agent-orchestrator/backend/internal/preview"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
 
@@ -106,7 +107,7 @@ func (f *fakeArtifactVersions) RecordSave(_ context.Context, _ domain.SessionRec
 	return nil
 }
 
-func (f *fakeArtifactVersions) DeleteVersions(_ context.Context, _ domain.SessionRecord, relPath string) error {
+func (f *fakeArtifactVersions) DeleteArtifact(_ context.Context, _ domain.SessionRecord, relPath string) error {
 	kept := f.versions[:0]
 	for _, v := range f.versions {
 		if v.Path != relPath {
@@ -531,23 +532,7 @@ func TestArtifactOriginServesAKeptVersion(t *testing.T) {
 // comes back byte for byte, through the real capture and blob store.
 func TestArtifactVersionRestoreIsByteExactForAnyBinaryType(t *testing.T) {
 	ctx := context.Background()
-	dataDir := t.TempDir()
-	store := sqlitetest.MustOpenAt(t, filepath.Join(dataDir, "db"))
-	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "ao", Path: dataDir, RegisteredAt: time.Now().UTC()}); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UTC().Truncate(time.Second)
-	rec, err := store.CreateSession(ctx, domain.SessionRecord{
-		ProjectID: "ao", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
-		Activity: domain.Activity{State: domain.ActivityActive, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := sessionartifacts.Dir(dataDir, rec.ID)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	store, rec, dataDir, dir := storedArtifactSession(t)
 	capturer := artifactversions.New(store, dataDir, nil)
 	mtime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	write := func(name string, content []byte) {
@@ -607,4 +592,27 @@ func TestArtifactVersionRestoreIsByteExactForAnyBinaryType(t *testing.T) {
 			t.Fatalf("%s: versions = %+v err=%v, want a restore of version 1 on top", name, kept, err)
 		}
 	}
+}
+
+func storedArtifactSession(t *testing.T) (*sqlite.Store, domain.SessionRecord, string, string) {
+	t.Helper()
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	store := sqlitetest.MustOpenAt(t, filepath.Join(dataDir, "db"))
+	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: "ao", Path: dataDir, RegisteredAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	rec, err := store.CreateSession(ctx, domain.SessionRecord{
+		ProjectID: "ao", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode,
+		Activity: domain.Activity{State: domain.ActivityActive, LastActivityAt: now}, CreatedAt: now, UpdatedAt: now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := sessionartifacts.Dir(dataDir, rec.ID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return store, rec, dataDir, dir
 }

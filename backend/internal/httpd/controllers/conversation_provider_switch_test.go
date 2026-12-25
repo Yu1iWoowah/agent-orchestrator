@@ -31,7 +31,7 @@ func TestConversationFileReferenceErrorsHaveValidationEnvelopes(t *testing.T) {
 	for _, tc := range []struct {
 		err  error
 		code string
-	}{{chatsvc.ErrFileReferenceInvalid, "CHAT_FILE_REFERENCE_INVALID"}, {chatsvc.ErrAnnotationLimit, "CHAT_ANNOTATION_LIMIT"}} {
+	}{{chatsvc.ErrFileReferenceInvalid, "CHAT_FILE_REFERENCE_INVALID"}} {
 		svc := &fakeConversationService{sendErr: fmt.Errorf("wrapped: %w", tc.err)}
 		rec := serveConversations(svc, httptest.NewRequest(http.MethodPost, "/sessions/p1-1/conversation/messages", bytes.NewBufferString(`{"text":"question"}`)))
 		if rec.Code != http.StatusBadRequest || !bytes.Contains(rec.Body.Bytes(), []byte(tc.code)) {

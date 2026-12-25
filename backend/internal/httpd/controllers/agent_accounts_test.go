@@ -23,6 +23,10 @@ func (s listOnlyAgentAccounts) List(context.Context, bool) ([]agentaccounts.Acco
 	return s.views, nil
 }
 
+func (s listOnlyAgentAccounts) ListDisplay(context.Context, bool) ([]agentaccounts.AccountView, error) {
+	return s.views, nil
+}
+
 func TestAgentAccountsListNamesTheSameLogin(t *testing.T) {
 	device := domain.AgentAccount{ID: domain.DeviceAgentAccountID(domain.AgentAccountProviderClaude), Provider: domain.AgentAccountProviderClaude, Email: "a@example.com"}
 	saved := domain.AgentAccount{ID: "acct-a", Provider: domain.AgentAccountProviderClaude, Home: "/ao/claude/acct-a", Email: "a@example.com"}

@@ -29,6 +29,7 @@ type AgentCatalog interface {
 	Models(ctx context.Context, agentID, projectID string, refresh bool) (ports.AgentModelCatalog, error)
 	ModelCatalog(ctx context.Context, agentID, projectID string, refresh bool) (ports.AgentModelCatalog, error)
 	RevalidateModels(ctx context.Context, agentID, projectID string) (ports.AgentModelCatalog, error)
+	ProbeModelEfforts(ctx context.Context, agentID, model string) (ports.AgentModelEfforts, error)
 }
 
 // AgentsController owns the /agents routes.
@@ -47,6 +48,7 @@ func (c *AgentsController) Register(r chi.Router) {
 	r.Post("/agents/readiness/ensure", c.ensureReadiness)
 	r.Post("/agents/{agent}/probe", c.probe)
 	r.Get("/agents/{agent}/models", c.models)
+	r.Get("/agents/{agent}/models/efforts", c.modelEfforts)
 	r.Post("/agents/{agent}/models/refresh", c.refreshModels)
 	r.Get("/agents/{agent}/skills", c.skills)
 }
@@ -127,6 +129,29 @@ func (c *AgentsController) models(w http.ResponseWriter, r *http.Request) {
 
 func (c *AgentsController) refreshModels(w http.ResponseWriter, r *http.Request) {
 	c.writeModels(w, r, true, r.URL.Query().Get("revalidate") == "true")
+}
+
+func (c *AgentsController) modelEfforts(w http.ResponseWriter, r *http.Request) {
+	if c.Catalog == nil {
+		apispec.NotImplemented(w, r, http.MethodGet, "/api/v1/agents/{agent}/models/efforts")
+		return
+	}
+	agentID := strings.TrimSpace(chi.URLParam(r, "agent"))
+	if agentID == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "AGENT_REQUIRED", "agent is required", nil)
+		return
+	}
+	model := strings.TrimSpace(r.URL.Query().Get("model"))
+	if model == "" {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "bad_request", "MODEL_REQUIRED", "model is required", nil)
+		return
+	}
+	efforts, err := c.Catalog.ProbeModelEfforts(r.Context(), agentID, model)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, efforts)
 }
 
 func (c *AgentsController) writeModels(w http.ResponseWriter, r *http.Request, refresh, revalidate bool) {
