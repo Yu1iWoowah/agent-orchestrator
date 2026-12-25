@@ -13,9 +13,9 @@ func TestMigrateTUISettingsPreservesEveryExistingFactAndRoundTrips(t *testing.T)
 	db := openMigratedDatabaseCopy(t, tuiSettingsBaseVersion)
 	if _, err := db.Exec(`
  INSERT INTO projects(id,path,registered_at) VALUES('tui-settings','/fake',CURRENT_TIMESTAMP);
- INSERT INTO sessions(id,project_id,num,harness,session_mode,activity_last_at,created_at,updated_at)
- VALUES('tui-worker','tui-settings',1,'codex','tui',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
- ('chat-worker','tui-settings',2,'claude-code','chat',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+ INSERT INTO sessions(id,project_id,num,harness,session_mode,terminate_on_pr_merge,activity_last_at,created_at,updated_at)
+ VALUES('tui-worker','tui-settings',1,'codex','tui',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
+ ('chat-worker','tui-settings',2,'claude-code','chat',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
  INSERT INTO session_interface_transitions(id,session_id,source_mode,target_mode,policy,history_policy,phase,native_conversation_id,created_at,updated_at,completed_at)
  VALUES('old-handoff','tui-worker','chat','tui','drain','strict','completed','native',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
  `); err != nil {

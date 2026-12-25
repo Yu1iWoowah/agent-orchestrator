@@ -57,7 +57,7 @@ func (q *Queries) CommitReviewerAgentSettings(ctx context.Context, arg CommitRev
 }
 
 const getReviewerAgentSettings = `-- name: GetReviewerAgentSettings :one
-SELECT r.id, r.session_id, r.project_id, r.harness, r.pr_url, r.reviewer_handle_id, r.agent_session_id, r.created_at, r.updated_at, r.reviewer_activity_state, r.reviewer_launch_id, r.interface_mode, r.provider_conversation_id, r.controller_generation, r.controller_error, r.is_archived, p.settings_json, p.revision AS settings_revision,
+SELECT r.id, r.session_id, r.project_id, r.harness, r.pr_url, r.reviewer_handle_id, r.agent_session_id, r.created_at, r.updated_at, r.reviewer_activity_state, r.reviewer_launch_id, r.interface_mode, r.provider_conversation_id, r.controller_generation, r.controller_error, r.is_archived, r.workspace_checkout_run_id, p.settings_json, p.revision AS settings_revision,
        COALESCE(a.account_id, '') AS account_id,
        CAST(EXISTS(SELECT 1 FROM review_run AS pass WHERE pass.review_id=r.id AND pass.status='running')
          OR EXISTS(SELECT 1 FROM conversation_turns AS turn JOIN conversations AS c ON c.id=turn.conversation_id
@@ -85,6 +85,7 @@ type GetReviewerAgentSettingsRow struct {
 	ControllerGeneration   string
 	ControllerError        string
 	IsArchived             bool
+	WorkspaceCheckoutRunID string
 	SettingsJson           sql.NullString
 	SettingsRevision       sql.NullInt64
 	AccountID              string
@@ -111,6 +112,7 @@ func (q *Queries) GetReviewerAgentSettings(ctx context.Context, id string) (GetR
 		&i.ControllerGeneration,
 		&i.ControllerError,
 		&i.IsArchived,
+		&i.WorkspaceCheckoutRunID,
 		&i.SettingsJson,
 		&i.SettingsRevision,
 		&i.AccountID,

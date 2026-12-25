@@ -87,7 +87,7 @@ func TestMigrateAgentSettingsLeavesUnconvertedSessionsUnchanged(t *testing.T) {
 	}
 	before := make(map[string]map[string]any, len(cases))
 	for i, tc := range cases {
-		if _, err := db.Exec(`INSERT INTO sessions(id,project_id,num,harness,activity_last_at,created_at,updated_at,session_mode,model,effort,launch_options) VALUES(?,'settings',?,'codex',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?,'saved-model','high',?)`, tc.id, i+1, tc.mode, tc.launch); err != nil {
+		if _, err := db.Exec(`INSERT INTO sessions(id,project_id,num,harness,activity_last_at,created_at,updated_at,session_mode,model,effort,launch_options,terminate_on_pr_merge) VALUES(?,'settings',?,'codex',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,?,'saved-model','high',?,1)`, tc.id, i+1, tc.mode, tc.launch); err != nil {
 			t.Fatal(err)
 		}
 		before[tc.id] = snapshot(tc.id)

@@ -209,7 +209,7 @@ func TestDeleteExpiredKeepsArtifactsOfTheSessionsItDeletes(t *testing.T) {
 	f := newKeptFixture(t)
 	withFiles := f.archivedSession(t, "Report", "report.md")
 	without := f.archivedSession(t, "Nothing")
-	f.svc.clock = func() time.Time { return f.now.AddDate(0, 0, 60) }
+	f.svc.clock = func() time.Time { return time.Now().AddDate(0, 0, 60) }
 
 	if err := f.svc.DeleteExpired(ctx, 30); err != nil {
 		t.Fatalf("DeleteExpired: %v", err)
@@ -249,7 +249,7 @@ func TestKeepingDeleteRejectsNonDefaultArtifactDir(t *testing.T) {
 			if name == "manual" {
 				err = f.svc.DeleteKeepingArtifacts(ctx, id, false)
 			} else {
-				f.svc.clock = func() time.Time { return f.now.AddDate(0, 0, 60) }
+				f.svc.clock = func() time.Time { return time.Now().AddDate(0, 0, 60) }
 				err = f.svc.DeleteExpired(ctx, 30)
 			}
 			var apiErr *apierr.Error

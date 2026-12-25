@@ -10,8 +10,8 @@ func TestMigrateManagedSettingsControlsPreservesFactsAndRoundTrips(t *testing.T)
 	db := openMigratedDatabaseCopy(t, base)
 	if _, err := db.Exec(`
 INSERT INTO projects(id,path,registered_at) VALUES('control','/fake',CURRENT_TIMESTAMP);
-INSERT INTO sessions(id,project_id,num,harness,session_mode,activity_last_at,created_at,updated_at)
-VALUES('worker','control',1,'codex','chat',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
+INSERT INTO sessions(id,project_id,num,harness,session_mode,activity_last_at,created_at,updated_at,terminate_on_pr_merge)
+VALUES('worker','control',1,'codex','chat',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1);
 INSERT INTO session_agent_settings_operations(id,session_id,idempotency_key,request_json,phase,created_at,updated_at)
 VALUES('legacy-operation','worker','legacy-key','{}','pending',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);
 INSERT INTO session_agent_settings_audit(operation_id,phase,recorded_at) VALUES('legacy-operation','pending',CURRENT_TIMESTAMP);
