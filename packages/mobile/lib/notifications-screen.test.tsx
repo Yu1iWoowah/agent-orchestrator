@@ -8,6 +8,7 @@ const fixtures = vi.hoisted(() => {
 	};
 	return {
 		os: "ios" as "ios" | "android",
+		orchestratorOf: (() => undefined) as (hostId: string, sessionId?: string) => { name: string; look: string } | undefined,
 		navigation: { setOptions: vi.fn() },
 		configs,
 		offline: new Set<string>(),
@@ -133,6 +134,8 @@ vi.mock("./AgentLogo", async () => {
 	const React = await import("react");
 	return { AgentLogo: (props: object) => React.createElement("AgentLogo", props) };
 });
+vi.mock("./orchestrator/useWorkerOwners", () => ({ useOrchestratorSessions: () => fixtures.orchestratorOf }));
+vi.mock("./orchestrator/OrchestratorFace", () => ({ OrchestratorFace: "OrchestratorFace" }));
 vi.mock("./notification-type-icon", async () => {
 	const React = await import("react");
 	return { NotificationTypeIcon: (props: object) => React.createElement("NotificationTypeIcon", props) };
@@ -183,6 +186,7 @@ beforeEach(() => {
 	fixtures.alert.mockClear();
 	fixtures.offline.clear();
 	fixtures.focus.value = true;
+	fixtures.orchestratorOf = () => undefined;
 });
 
 afterEach(async () => {
@@ -345,6 +349,7 @@ describe("NotificationsScreen", () => {
 		expect(fixtures.clearNotification).toHaveBeenCalledWith(fixtures.configs.dev, "dev-1");
 		expect(renderer!.root.findAllByType("NotificationSwipeRow" as never)).toHaveLength(2);
 	});
+
 	it("renders a flat cross-machine timeline with the owning machine identity on every row", async () => {
 		await act(async () => { renderer = create(<NotificationsScreen />); });
 
@@ -393,6 +398,9 @@ describe("NotificationsScreen", () => {
 		await act(async () => { list().props.onEndReached(); });
 		expect(fixtures.getNotifications).toHaveBeenCalledWith(fixtures.configs.dev, expect.objectContaining({ cursor: "cursor-1" }));
 	});
+
+	// Android's bar is the chat's clear pill bar: a bare toolbar icon would
+	// float over a frost that thins to nearly clear by the bar's end.
 
 	it("hides Clear all when there is nothing to clear", async () => {
 		fixtures.getNotifications.mockImplementation(async () => ({ notifications: [], nextCursor: undefined, unreadCount: 0 }));

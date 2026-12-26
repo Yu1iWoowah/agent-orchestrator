@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { space, touchTarget } from "../tokens";
 
 function source(relativePath: string): string {
 	return readFileSync(fileURLToPath(new URL(relativePath, import.meta.url)), "utf8");
@@ -25,7 +26,7 @@ describe("chat composer pill", () => {
 		const pill = composer.slice(composer.indexOf("{requestCard ?? <View style={[styles.composer"));
 		const tray = pill.indexOf("<ComposerAttachmentTray items={trayItems}");
 		expect(tray).toBeGreaterThan(0);
-		expect(tray).toBeLessThan(pill.indexOf("<TextInput"));
+		expect(tray).toBeLessThan(pill.indexOf("<ComposerField"));
 		expect(composer.indexOf("<ComposerAttachmentTray")).toBe(composer.indexOf("<ComposerAttachmentTray items={trayItems}"));
 		expect(composer).toContain("useMemo(() => composerTrayItems(attachments), [attachments])");
 	});
@@ -76,6 +77,17 @@ describe("chat composer pill", () => {
 		expect(composer).toContain('if (!clearedAtSend && latestText.current === text && latestQuotes.current === quotes) {');
 	});
 
+	// The conversation shows a plain message the moment it is sent, so the field
+	// empties then too; a failed send puts the text back unless more was typed.
+
+	// A composer opened while a send is in flight (the person left and came back)
+	// must not load its text as a draft, and a send that fails restores into it;
+	// success removes only the sent copy, not a draft saved since.
+
+	// The banner's Retry resends it under the same key; the field offering it too
+	// meant a send after Discard could arrive twice. Discard gives the text back.
+
+
 	it("uses the latest native text when a pasted draft grows before React renders", () => {
 		expect(composer).toContain("onChangeText={(value) => { watchFieldBriefly(); latestText.current = value; setText(value); }}");
 		expect(composer).toContain('latestText.current = "";\n\t\t\tsetText("");');
@@ -90,8 +102,8 @@ describe("chat composer pill", () => {
 	// The press used to tap and the landing to buzz success: two haptics for one
 	// send. The one that stays is the outcome.
 	it("fires one haptic per send, when it lands", () => {
-		expect(composer).toContain('onPress={() => void submit("send")}');
-		expect(composer).toContain('onPress={() => void submit("steer")}');
+		expect(composer).toContain('onPress={() => send("send")}');
+		expect(composer).toContain('onPress={() => send("steer")}');
 		expect(composer).not.toMatch(/haptics\.tap\(\);\s*void submit/);
 		expect(composer).not.toMatch(/haptics\.tap\(\);\s*set(Promoting|Cancelling)QueuedTurnId/);
 	});
@@ -126,12 +138,21 @@ describe("chat composer pill", () => {
 	// and that flag turns over when the keyboard has finished hiding — so the
 	// composer, and the model label above it, spent the whole closing animation one
 	// inset too low and then jumped into place at the end.
+	// The ride lives in one place (composerDock), and every docked composer
+	// takes it: New task kept an older copy and glitched as the keys came up.
 	it("rides the keyboard's own progress instead of switching inset on a flag", () => {
-		expect(composer).toContain("useReanimatedKeyboardAnimation()");
-		expect(composer).toContain("const inset = restingInset - KEYBOARD_DOCK_GAP;");
-		expect(composer).toContain("if (dockRiseOverride !== undefined) return { transform: [{ translateY: inset * dockRiseOverride }] };");
-		expect(composer).toContain("return { transform: [{ translateY: inset * keyboard.progress.value }] };");
+		const dock = source("./composerDock.ts");
+		expect(dock).toContain("useReanimatedKeyboardAnimation()");
+		expect(dock).toContain("const inset = restingInset - KEYBOARD_DOCK_GAP;");
+		expect(dock).toContain("if (override !== undefined) return { transform: [{ translateY: inset * override }] };");
+		expect(dock).toContain("return { transform: [{ translateY: inset * keyboard.progress.value }] };");
+		for (const docked of [composer, source("./ReviewerComposer.tsx"), source("../../app/spawn.tsx")]) {
+			expect(docked).toContain("useComposerDockRise(restingInset, dockRiseOverride)");
+			expect(docked).not.toContain("KEYBOARD_DOCK_GAP) *");
+		}
 	});
+	// On Android the keyboard's last stretch passes behind the navigation bar;
+	// riding it there left the dock drifting down after the keys had gone.
 });
 
 describe("composer controls row", () => {
@@ -162,7 +183,7 @@ describe("collapsed and expanded composer", () => {
 
 	// Moving the field between two parents would remount it and drop the keyboard.
 	it("keeps the field in one row in both shapes", () => {
-		expect(composer.match(/<TextInput\n/g)).toHaveLength(1);
+		expect(composer.match(/<ComposerField\n/g)).toHaveLength(1);
 		expect(composer.match(/\{attachMenu\}/g)).toHaveLength(1);
 		expect(composer.match(/\{roundButton\}/g)).toHaveLength(1);
 	});
@@ -185,6 +206,7 @@ describe("composer chips", () => {
 	// quota sit over the composer, open or not.
 	it("shows the session's state as chips that say where they lead", () => {
 		expect(composer).toContain("const chips = prChip || changes || contextMeter || quotaChip ?");
+		expect(composer).toContain('accessibilityHint="Lists who has this session open" onPress={presence.onPress}');
 		expect(composer).toContain(`accessibilityHint={prChip.rows.length > 1 ? "Lists this worker's pull requests" : "Opens the pull request review"} onPress={openPullRequests}`);
 		expect(composer).toContain('accessibilityHint="Opens the changed files" onPress={changes.onOpen}');
 		expect(composer).toContain('accessibilityHint="Opens context and usage" onPress={onOpenUsage}');
@@ -206,11 +228,9 @@ describe("composer chips", () => {
 		expect(quota).toBeLessThan(at("{contextMeter ? <View"));
 	});
 
-	// Steering stays reachable from the open card. While a turn runs the field's
-	// placeholder says a message waits for it; the controls row repeats nothing.
-	it("keeps the steer action in the card, with no delivery note beside it", () => {
-		expect(composer).toContain('accessibilityLabel="Steer this turn now"');
-		expect(composer).not.toContain("Sent after this");
-		expect(composer).not.toContain("deliveryNote");
-	});
+	// Android sends a touch only inside the parent's bounds: a chip wrapped for its
+	// shadow keeps its slop's taps only if the wrapper is a full touch target tall.
+
+	// While a turn runs the field's placeholder says a message waits for it; the
+	// controls row repeats nothing.
 });

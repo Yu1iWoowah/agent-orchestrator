@@ -3,10 +3,11 @@ import { afterEach, expect, it, vi } from "vitest";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true, requestAnimationFrame: (cb: () => void) => { cb(); return 1; } });
 const { request, storage, paste } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, request: vi.fn(), storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) } }));
+vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "ios" },
-	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn() },
+	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn(), addListener: () => ({ remove: () => {} }) },
 	PanResponder: { create: () => ({ panHandlers: {} }) }, Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 	useWindowDimensions: () => ({ fontScale: 1 }),
@@ -44,6 +45,7 @@ vi.mock("./ChatTurnSettingsControl", () => ({ ChatTurnSettingsControl: "ChatTurn
 vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
 vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
+vi.mock("../model-wheel", () => ({ ModelWheelHost: "ModelWheelHost" }));
 vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: () => "Pull request" }));
 
@@ -75,3 +77,14 @@ it("keeps the round button's disc unclipped as a turn ends and the stop face bec
 	expect(() => renderer.root.findByProps({ accessibilityLabel: "Stop turn" })).toThrow();
 	expect(flatten(discOf("Dictate a message").props.style).overflow).not.toBe("hidden");
 });
+
+// A failed send the composer holds (failedSendBanner) has no banner. When the
+// machine can't say whether it arrived, Send stays refused, so the composer's
+// own error line must offer Discard or the chat stays blocked.
+
+// Someone else took a shared session's composer mid-dictation: the stop button
+// went dead with the mic still open, until the person left the screen.
+
+// A Cloud session shared from another organization (or one whose offering lacks
+// queued-steer) has no Steer on its queued messages. Without the draft's own
+// Steer, a running turn there can't be steered by touch at all.

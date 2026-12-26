@@ -22,7 +22,13 @@ vi.mock("expo-router/react-navigation", async () => {
 vi.mock("expo-linking", () => ({ openURL: vi.fn() }));
 vi.mock("../config", () => ({ authHeaders: () => ({ Authorization: "Bearer test" }), httpBase: () => "http://lab:3011", machineIdentity: () => "host.lab-host" }));
 vi.mock("../haptics", () => ({ haptics: { tap: () => {} } }));
-vi.mock("../store", () => ({ useApp: () => ({ config: { host: "lab", httpPort: "3011", muxPort: "", password: "test" }, currentHostId: "lab-host" }) }));
+vi.mock("../store", () => {
+	const app = { config: { host: "lab", httpPort: "3011", muxPort: "", password: "test" }, currentHostId: "lab-host" };
+	return {
+		useApp: () => app,
+		useAppSelector: <T,>(selector: (state: typeof app) => T) => selector(app),
+	};
+});
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: () => "#000" });
 	return { useTheme: () => theme, useThemeState: () => ({ scheme: "dark" }), useThemedStyles: (factory: (t: unknown) => unknown) => factory(theme) };
@@ -30,7 +36,7 @@ vi.mock("../ThemeProvider", () => {
 vi.mock("./RenderSkeleton", () => ({ RenderSkeleton: "RenderSkeleton" }));
 vi.mock("./renderHeightStore", () => ({ startRenderHeightStore: () => {} }));
 
-import {  RenderFrame } from "./RenderFrame";
+import { RenderDocument, RenderFrame } from "./RenderFrame";
 import { notifyRenderViewport } from "./renderFrameModel";
 
 const render = { id: "page", title: "Page", height: 300, path: "/api/v1/sessions/s/renders/page" };
@@ -145,3 +151,14 @@ it("expands into the viewer route for its page and machine", () => {
 	expect(router.push).toHaveBeenCalledWith({ pathname: "/render", params: { path: render.path, title: "Page", hostId: "lab-host" } });
 	expect(renderer!.root.findAll((node) => node.type === ("Modal" as never))).toHaveLength(0);
 });
+
+// An inline frame stays live off screen and a tap opens the viewer instead of
+// reaching the page, so it keeps the default policy (nothing plays with sound
+// unprompted); the fullscreen viewer is the page on screen and plays inline.
+
+// A cloud session's page loads from its control plane through a path that
+// names only it, with no header: never from the machine, never with its credential.
+
+
+// A machine's chat row, or a link, naming a cloud page no cloud conversation
+// in this app named: the phone asks Cloud for nothing and loads nothing.

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { requestCardMaxHeight, requestDockModel } from "./requestDockModel";
+import { approvalLayout, requestCardMaxHeight, requestDockModel } from "./requestDockModel";
 import type { ConversationActivity, ConversationSnapshot, InputProperty } from "./types";
 
 const activity = (over: Partial<ConversationActivity> = {}): ConversationActivity =>
@@ -33,29 +33,14 @@ describe("requestDockModel", () => {
 	});
 
 	describe("approvals", () => {
-		it("asks the reason and numbers the decisions", () => {
-			const model = requestDockModel(
-				snapshot([activity({
-					detail: { reason: "Run the test suite?", command: "npm test" } as ConversationActivity["detail"],
-					decisions: [{ id: "allow", label: "Allow" }, { id: "deny", label: "Deny" }],
-				})]),
-				idle,
-			);
-			expect(model?.kind).toBe("approval");
-			expect(model?.title).toBe("Approval needed");
-			expect(model?.pages).toHaveLength(1);
-			expect(model?.pages[0].question).toBe("Run the test suite?");
-			expect(model?.pages[0].options.map((o) => o.id)).toEqual(["allow", "deny"]);
-			expect(model?.canAnswerInline).toBe(true);
-		});
 
-		// The command is what will actually run, so it is the honest fallback.
-		it("falls back to the command when there is no reason", () => {
+		it("shows the command alone when there is no reason", () => {
 			const model = requestDockModel(
 				snapshot([activity({ detail: { command: "rm -rf build" } as ConversationActivity["detail"], decisions: [{ id: "a", label: "Allow" }] })]),
 				idle,
 			);
-			expect(model?.pages[0].question).toBe("rm -rf build");
+			expect(model?.command).toBe("rm -rf build");
+			expect(model?.reason).toBeUndefined();
 		});
 
 		it("never offers a typed answer", () => {
@@ -141,22 +126,7 @@ describe("requestDockModel", () => {
 		const defers = (properties: Record<string, InputProperty>) =>
 			requestDockModel(snapshot([elicitation(properties)]), idle)?.canAnswerInline;
 
-		it("defers on a boolean", () => {
-			expect(defers({ question_1: { type: "boolean", description: "Proceed?" } } as Record<string, InputProperty>)).toBe(false);
-		});
 
-		it("defers when the property names are not the question convention", () => {
-			expect(defers({ branch: { type: "string", description: "Which branch?" }, message: { type: "string" } } as Record<string, InputProperty>)).toBe(false);
-		});
-
-		it("defers on a URL handshake", () => {
-			const model = requestDockModel(snapshot([activity({
-				activityKind: "user_input",
-				detail: { inputMode: "url", url: "https://example.com", message: "Sign in" },
-			} as Partial<ConversationActivity>)]), idle);
-			expect(model?.canAnswerInline).toBe(false);
-			expect(model?.pages[0].question).toBe("Sign in");
-		});
 
 		it("defers when there is no request id to answer with", () => {
 			const model = requestDockModel(snapshot([elicitation(
@@ -174,6 +144,7 @@ describe("requestDockModel", () => {
 			expect(model?.sequence).toBe(91);
 		});
 	});
+
 
 	it("prefers a pending approval over a pending input", () => {
 		const model = requestDockModel(

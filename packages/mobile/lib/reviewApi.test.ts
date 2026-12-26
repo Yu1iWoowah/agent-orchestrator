@@ -4,7 +4,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
 
-import { ApiError, getSessionPR, killSessionReviewer, mergeSessionPR, requestSessionRereview, resolveSessionReviewComment, switchSessionReviewer, triggerSessionReview } from "./api";
+import { ApiError, changePRState, dequeuePR, getSessionPR, killSessionReviewer, mergeSessionPR, requestSessionRereview, resolveSessionReviewComment, switchSessionReviewer, triggerSessionReview } from "./api";
 import type { ServerConfig } from "./config";
 
 const cfg: ServerConfig = { host: "ao.test", httpPort: "3011", muxPort: "3011", secure: false, password: "secret12" };
@@ -40,12 +40,19 @@ describe("mobile review action API", () => {
 		expect(requests()).toEqual([[
 			"http://ao.test:3011/api/v1/prs/12/merge",
 			"POST",
-			JSON.stringify({ prUrl: "https://github.com/acme/repo/pull/12", expectedHeadSha: sha }),
+			JSON.stringify({ prUrl: "https://github.com/acme/repo/pull/12", expectedHeadSha: sha, method: "squash", allowNoChecks: true }),
 		]]);
 	});
 
+
+
+
+
+
 	it("refuses to merge without a head commit to fence to", async () => {
-		await expect(mergeSessionPR(cfg, { number: 12, url: "https://github.com/acme/repo/pull/12" })).rejects.toThrow("no head commit");
+		const refused = mergeSessionPR(cfg, { number: 12, url: "https://github.com/acme/repo/pull/12" });
+		await expect(refused).rejects.toThrow("no head commit");
+		await expect(refused).rejects.toMatchObject({ code: "PR_HEAD_UNKNOWN" });
 		expect(fetch).not.toHaveBeenCalled();
 	});
 

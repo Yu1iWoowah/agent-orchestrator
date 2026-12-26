@@ -67,6 +67,9 @@ describe("chat under the clear header", () => {
 	});
 });
 
+
+
+
 describe("empty conversation", () => {
 	it("uses the AO mascot instead of a generic chat icon", () => {
 		const emptyConversation = source.slice(source.indexOf("function EmptyConversation"), source.indexOf("function LabelValue"));
@@ -97,10 +100,17 @@ describe("sent human message actions", () => {
 	});
 
 	it("keeps the bubble text unselectable so the long-press opens the menu", () => {
-		expect(human).toContain("<Text style={styles.userText}>{body}</Text>");
+		expect(human).toContain("<Text style={[styles.userText, tintedText]}>{body}</Text>");
 		expect(human).not.toContain("<Text selectable");
 	});
 });
+
+// A comfortable gap over a floating composer, of which the keyboard takes back
+// a little in step with its own animation (the list's keyboard offset).
+
+// One row closes a turn, under its reply, as on the desktop: copy, roll back,
+// and the time. It must never move the conversation: the copy row that came
+// and went under every reply was a band the composer and keyboard jumped over.
 
 describe("jump to latest", () => {
 	// FlatList's scrollToEnd leaves out the content's bottom padding (the composer).
@@ -112,6 +122,23 @@ describe("jump to latest", () => {
 	it("lets only a drag stop following the newest message", () => {
 		expect(source).toContain("if (followsTail.current && (owed || !atTail(event.nativeEvent, scrollInset.current))) requestAnimationFrame(followTail);");
 	});
+	// A follow is queued a frame ahead. Output that arrived just before a drag
+	// queued one that then ran mid-fling, carried the list back to its end, and
+	// that end restarted the follow: the reader could never scroll away.
+	// iOS anchored a long chat's opening follow to the spacer below its tall
+	// replies and scrolled back up by the spacer's offset when it was recycled.
+	// iOS reports each instant step of the jump as momentum ending.
+	// Android reports momentum after every touch-up, even a still one, so output
+	// that lands between letting go at the end and the momentum's end is not
+	// followed. It must not count against coming to rest at the end, and a
+	// follow that resumes catches up on it.
+	// The jump shows whenever the list is not following, on every path: a drag
+	// resting between RESUME_SLOP and TAIL_SLOP neither followed nor offered it,
+	// and with different slops per path it showed on settle and hid on the next
+	// scroll event.
+	// Under a floating composer the list keeps its size and moves its content with the keyboard.
+	// Lines typed into the composer are scroll room, not a lift of the whole
+	// list: lifted, the conversation's start went under the header, out of reach.
 	// The keyboard shrinks the list while the composer rides up by a transform.
 	it("keeps the newest message in view when the list shrinks at its end", () => {
 		expect(source).toContain("const shrank = !measured && viewportHeight.current < previous;");
@@ -119,8 +146,11 @@ describe("jump to latest", () => {
 	});
 	// Each platform's own floating control (see JumpToLatest), not a bordered pill.
 	it("floats the native control over the list", () => {
-		expect(source).toContain("const jumpToLatest = () => { setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
+		expect(source).toContain("const jumpToLatest = () => { releasedAt.current = undefined; setFollowsTail(true); setShowJump(false); scrollToLatest(true); };");
 	});
+	// Android's native follow (nativeFollow, modules/chat-scroll) moves the list
+	// while it follows; every follow JS would make asks it to, so a resume within
+	// RESUME_SLOP or a send's scroll that ended short still reaches the end.
 });
 
 // TurnRollbackButton.test and ElicitationInputField.test render these controls.
@@ -145,7 +175,8 @@ describe("elicitation boolean input", () => {
 	// everywhere else in the flow.
 	it("hosts the universal native switch", () => {
 		expect(source).toContain("<ElicitationInputField key={name}");
-		expect(fieldSource).toContain('import { Host, Switch } from "@expo/ui";');
+		expect(fieldSource).toContain('import { Switch } from "@expo/ui";');
+		expect(fieldSource).toContain('import { InlineHost } from "../native-host";');
 		for (const file of [source, fieldSource]) expect(file).not.toMatch(/import \{[^}]*\bSwitch\b[^}]*\} from "react-native"/);
 	});
 });
@@ -213,7 +244,7 @@ describe("letter case", () => {
 	// Neither HIG nor Material sets labels in tracked capitals; they read as shouting.
 	it("labels in sentence case", () => {
 		for (const label of ["STEERED", "AGENT TYPED", "SUBAGENT", "HISTORY COMPACTED", "STILL CHANGING", "GROWING", "PROGRESS", "FULL"]) expect(source).not.toContain(label);
-		for (const label of [">Agent typed<", "Subagent · {count}", ">Growing<", ">Progress<"]) expect(source).toContain(label);
+		for (const label of [">Agent typed<", "Subagent · {count}", ">Growing<", "label=\"Progress\""]) expect(source).toContain(label);
 		expect(source).not.toContain("{label.toUpperCase()}");
 		expect(source).not.toContain('textTransform: "uppercase"');
 		expect(source).not.toContain("letterSpacing");
@@ -226,7 +257,7 @@ describe("card shape", () => {
 	// r8 with 1px, r12 with a hairline and r16 had grown up side by side.
 	it("gives every card one radius and one edge width", () => {
 		expect(styles).toContain('const card = { borderRadius: radius.md, borderCurve: "continuous", borderWidth: rowDividerWidth } as const;');
-		for (const name of ["systemSignal", "runDetail", "planCard", "requestCard", "errorCard"]) expect(styles).toMatch(new RegExp(`\\n\\t+${name}: \\{ \\.\\.\\.card,`));
+		for (const name of ["systemSignal", "planCard", "requestCard", "errorCard"]) expect(styles).toMatch(new RegExp(`\\n\\t+${name}: \\{ \\.\\.\\.card,`));
 		expect(styles).not.toMatch(/borderRadius: \d/);
 		// The origin message's 2pt bar is a quote mark, not an edge.
 		expect(styles).not.toMatch(/[bB]order(?!LeftWidth: 2)\w*Width: \d/);
@@ -238,7 +269,10 @@ describe("timeline rows", () => {
 	const styles = source.slice(source.indexOf("const makeStyles"));
 
 	it("are touch targets that press the platform's way", () => {
-		for (const row of ["activityRow", "runSummary", "subagentHeader", "planHeader", "fileRowTap", "originMore"]) expect(styles).toMatch(new RegExp(`\\n\\t+${row}: \\{[^}]*minHeight: touchTarget`));
+		for (const row of ["subagentHeader", "planHeader", "fileRowTap", "originMore"]) expect(styles).toMatch(new RegExp(`\\n\\t+${row}: \\{[^}]*minHeight: touchTarget`));
+		// Steps and runs draw at the desktop's compact height and press through the rest of a full target.
+		for (const row of ["activityRow", "runSummary", "liveRow"]) expect(styles).toMatch(new RegExp(`\\n\\t+${row}: \\{ minHeight: STEP_ROW_HEIGHT,`));
+		expect(source.match(/hitSlop=\{STEP_ROW_SLOP\}/g)?.length).toBeGreaterThanOrEqual(7);
 		expect(source.match(/usePressFeedback\("row"\)/g)?.length).toBeGreaterThanOrEqual(10);
 		expect(source).not.toContain("press.opacity");
 		expect(styles).toMatch(/\n\t+statusRow: \{ minHeight: touchTarget,/);
@@ -287,9 +321,12 @@ describe("state in words", () => {
 	it("names a failed command or tool call instead of only turning it red", () => {
 		const command = source.slice(source.indexOf("function GenericActivityRow"), source.indexOf("function TerminalInput"));
 		const tool = source.slice(source.indexOf("function McpToolRow"), source.indexOf("function JsonPayload"));
-		expect(command).toContain('{activity.status === "failed" ? <Text style={styles.runFailed}>failed</Text> : null}');
-		expect(tool).toContain('{failed && activity.status !== "running" ? <Text style={styles.runFailed}>failed</Text> : null}');
+		const state = source.slice(source.indexOf("function StepState"), source.indexOf("function commandHasBody"));
+		expect(command).toContain("<StepState activity={activity} failed={failed} />");
+		expect(tool).toContain("<StepState activity={activity} failed={failed} />");
+		expect(state).toContain('outcome.tone === "exit" ? styles.stepExit : outcome.tone === "failed" ? styles.runFailed : styles.activityStopped');
 	});
+
 
 	it("heads the empty conversation", () => {
 		expect(source).toContain('<Text accessibilityRole="header" style={styles.emptyTitle}>');
@@ -320,8 +357,20 @@ describe("following the newest message", () => {
 		expect(source).toContain("const cap = setTimeout(() => setOpened(true), OPENING_REVEAL_CAP_MS);");
 	});
 
+	// The composer's height comes in after a short settle, later than the list
+	// held still: the conversation showed padded for no composer, and then slid
+	// up by the composer's height on every open.
+
+	// JS busy rendering a long conversation ran the wait out in the same frame
+	// as the opening's scroll to the end, before that scroll had reported: the
+	// conversation showed and then jumped there.
+
+	// Rows still measured in the frames after the list appeared (its next
+	// batch), and following there with a glide read as the conversation
+	// scrolling as it opened. Until it holds still once more, follows snap.
+
 	it("stops following on the person's own drag and resumes only at rest at the end", () => {
-		expect(source).toContain("onScrollBeginDrag={() => { dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
+		expect(source).toContain("onScrollBeginDrag={() => { olderAskedAt.current = undefined; clearTimeout(heldRelease.current); dragging.current = true; setFollowsTail(false); releasedAt.current = undefined; glide.stop(); sendScroll.current.pending = undefined; sendScroll.current.awaiting = undefined; endSendScroll(); }}");
 		expect(source).toContain("onScrollEndDrag={(event) => settle(event, true)}");
 		expect(source).toContain("onMomentumScrollEnd={settle}");
 		expect(source).toContain("if (!dragging.current && resting) setFollowsTail(true);");
@@ -330,6 +379,14 @@ describe("following the newest message", () => {
 		expect(source).not.toMatch(/followsTail\.current = contentSize\.height/);
 		expect(source).toContain("if (followsTail.current && !dragging.current) requestAnimationFrame(followTail);");
 	});
+	// A follow from JS mid-keyboard jumped the list to the keyboard's end and back.
+	// A tap on a reply gives its selectable text focus; the list scrolled that
+	// text into view just as the keyboard began to close.
+
+	// With focus scrolling off, a request form's field reveals itself when it
+	// takes focus, after the keyboard opens, and only when it is hidden. Only the
+	// newest focus scrolls (createFieldReveals, tested in fieldReveal.test.ts).
+
 });
 
 describe("plan activity row", () => {
@@ -342,3 +399,8 @@ describe("plan activity row", () => {
 		expect(planActivity).not.toMatch(/<TurnPlan[^>]*\b(title|live)=/);
 	});
 });
+
+// Each keyboard frame committed the keyboard's transforms through React's
+// shadow tree, and every Compose host re-measured for the keyboard's insets.
+
+

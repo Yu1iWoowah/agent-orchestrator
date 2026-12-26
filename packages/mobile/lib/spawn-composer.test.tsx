@@ -1,4 +1,5 @@
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { useCallback, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({
@@ -15,7 +16,7 @@ const fixtures = vi.hoisted(() => ({
 
 vi.mock("react-native", () => ({
 	Platform: { get OS() { return fixtures.platform; } },
-	ActivityIndicator: "ActivityIndicator", Keyboard: { dismiss: fixtures.dismiss }, Pressable: "Pressable", TextInput: "TextInput", View: "View",
+	ActivityIndicator: "ActivityIndicator", Keyboard: { dismiss: fixtures.dismiss, addListener: () => ({ remove: () => {} }) }, Pressable: "Pressable", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 	useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: fixtures.fontScale }),
 }));
@@ -44,9 +45,9 @@ vi.mock("./chat/ComposerSuggestionPanel", () => ({ ComposerSuggestionPanel: "Com
 vi.mock("./chat/ComposerEditor", () => ({ ComposerEditorHost: "ComposerEditorHost" }));
 vi.mock("./WindowOverlay", () => ({ WindowOverlay: ({ children }: { children?: unknown }) => children }));
 vi.mock("./haptics", () => ({ haptics: { tap: fixtures.tap } }));
-vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { isVisible: () => true } }));
+vi.mock("react-native-keyboard-controller", () => ({ KeyboardController: { isVisible: () => true, setFocusTo: () => {} } }));
 
-import { SpawnComposer,  type SpawnComposerProps } from "./spawn-composer";
+import { SpawnComposer, SpawnSuggestionHost, type SpawnComposerProps, type SpawnSuggestionOverlay } from "./spawn-composer";
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -112,6 +113,13 @@ describe("SpawnComposer", () => {
 		expect(props.onChoosePhoto).toHaveBeenCalledOnce();
 	});
 
+
+	// Pasting an image is a way to attach, as in a conversation's composer.
+
+	// As the chat's (see composerStyles): iOS scrolls a field's padding with its
+	// text, so there the padding is a frame's and the field scrolls whole lines.
+
+
 	it("takes pasted images into the field, and stops while they can't be attached", async () => {
 		const onPasteImages = vi.fn();
 		const root = await render(baseProps({ onPasteImages }));
@@ -133,6 +141,8 @@ describe("SpawnComposer", () => {
 		await act(async () => button.props.onPress());
 		expect(props.onSpawn).toHaveBeenCalledOnce();
 	});
+
+
 
 	it("holds the disc with a spinner while the task starts", async () => {
 		const button = primary(await render(baseProps({ busy: true, disabled: true })));
@@ -196,4 +206,5 @@ describe("SpawnComposer", () => {
 		transitionEnd({ data: { closing: false } });
 		expect(focus).toHaveBeenCalledOnce();
 	});
+
 });

@@ -13,9 +13,12 @@ import type {
 	MessageFile,
 	PlanStep,
 } from "../chat/types";
+import { cloudAgentLabel } from "./agents";
+import { effortLabel } from "../modelEffort";
 import { sameSentence, usageLimitSentence } from "../chat/providerError";
 import { cloudPullRequestAutomation, type PullRequestAutomation } from "../../../shared/chat/pull-request-automation";
 import { agentSwitchedActivity, placeAgentSwitched } from "./agentSwitch";
+import { QUEUED_STEER_STALE_MS } from "./queuedMessages";
 import { cloudDelivery } from "./turnLifecycle";
 import type { CloudClientEvent, CloudSession } from "./types";
 
@@ -211,6 +214,8 @@ export type CloudSnapshotOptions = {
 	partial?: boolean;
 	/** The reader's control-plane user id: a prompt someone else sent in a shared session names them. */
 	viewerUserId?: string;
+	/** When the snapshot is read, for steers of queued messages left unanswered too long. */
+	now?: number;
 };
 
 function authorOf(payload: Payload, viewerUserId: string | undefined): { authorName?: string } {
@@ -271,6 +276,8 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	const activities = new Map<string, ConversationActivity>();
 	const patches = new Map<string, FileChange[]>();
 	const steerable = new Set<string>();
+	const steerRequests = new Map<string, string>();
+	const withdrawn = new Set<string>();
 	const runs = new Map<string, { run: ScriptRun; activity: ConversationActivity }>();
 	const items: ConversationItem[] = [];
 	let usage: ConversationUsage | undefined;
@@ -283,6 +290,37 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 
 	for (const event of events) {
 		const payload = payloadOf(event);
+		if (event.type === "session.model_unavailable") {
+			const model = str(payload.model)?.trim();
+			if (!model) continue;
+			const used = payload.reason === "plan" ? str(payload.usedModel) : undefined;
+			const agent = cloudAgentLabel(str(payload.harness) ?? session.harness);
+			items.push({
+				kind: "activity", id: `cloud-model-unavailable-${event.sequence}`, sequence: event.sequence, revision: 1,
+				activityKind: "system", status: "completed",
+				summary: used ? `${model} isn't on your Google plan. Running ${used} instead.`
+					: `${model} isn't available to your ${agent} account in the cloud, so this session uses the default model.`,
+				detail: { event: "session.model_unavailable" }, createdAt: event.createdAt,
+			});
+			continue;
+		}
+		if (event.type === "session.effort_unavailable" || event.type === "session.reviewer_model_unavailable") {
+			const model = str(payload.model)?.trim();
+			const effort = str(payload.effort)?.trim();
+			const account = `your ${cloudAgentLabel(str(payload.harness) ?? session.harness)} account in the cloud`;
+			const isEffort = event.type === "session.effort_unavailable";
+			if (isEffort ? !effort : !model) continue;
+			const label = effortLabel(effort ?? "");
+			items.push({
+				kind: "activity", id: `cloud-setting-unavailable-${event.sequence}`, sequence: event.sequence, revision: 1,
+				activityKind: "system", status: "completed",
+				summary: !isEffort ? `${model} isn't available to ${account}, so reviews in this session use the default model.`
+					: payload.role === "reviewer" ? `${label} effort isn't available for the reviewer's model on ${account}, so reviews use the model's default effort.`
+						: `${label} effort isn't available for this session's model on ${account}, so it uses the model's default effort.`,
+				detail: { event: "session.model_unavailable" }, createdAt: event.createdAt,
+			});
+			continue;
+		}
 		const turnId = turnIdOf(event);
 		if (turnId && !turns.has(turnId)) {
 			// A turn starts with its prompt. One whose first event here is any other
@@ -298,6 +336,9 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 		}
 		const turn = turnId ? turns.get(turnId) : undefined;
+		const queuedTurnId = str(payload.queuedTurnId);
+		if (queuedTurnId && event.type === "chat.turn_steer_requested") steerRequests.set(queuedTurnId, event.createdAt);
+		else if (queuedTurnId && (event.type === "chat.turn_steered" || event.type === "chat.turn_steer_failed")) steerRequests.delete(queuedTurnId);
 
 		if (turn && event.type === "chat.turn_started") {
 			turn.state = "running";
@@ -309,6 +350,12 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 		}
 		if (turn && event.type === "chat.turn_capabilities") {
 			if (payload.steering === true) steerable.add(turn.id);
+			continue;
+		}
+		if (turn && event.type === "chat.turn_interrupted" && (payload.reason === "deleted" || payload.reason === "steered")) {
+			turn.state = "cancelled";
+			turn.completedAt = event.createdAt;
+			withdrawn.add(turn.id);
 			continue;
 		}
 		if (turn && ENDED.has(event.type)) {
@@ -503,14 +550,17 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 			continue;
 		}
-		if (!text) continue;
+		const steeredFiles = event.type === "chat.turn_steered" ? messageFiles(payload.attachments) : [];
+		if (!text && !steeredFiles.length) continue;
 		if (event.type === "chat.turn_steered") {
+			// A steer of only files names them in its text, for a client that shows text alone.
+			const shown = steeredFiles.length && payload.displayText === "" ? "" : text ?? "";
 			if (turnId) steers.set(turnId, (steers.get(turnId) ?? 0) + 1);
 			items.push({
 				kind: "activity", id: `cloud-steer-${event.sequence}`, turnId, sequence: event.sequence, revision: 1,
-				activityKind: "system", status: "completed", summary: `Steered: ${text}`,
+				activityKind: "system", status: "completed", summary: `Steered: ${text ?? ""}`,
 				detail: {
-					event: "steer", text, clientMessageId: str(payload.clientMessageId),
+					event: "steer", text: shown, ...(steeredFiles.length ? { attachedFiles: steeredFiles } : {}), clientMessageId: str(payload.clientMessageId),
 					// An orchestrator's message steered into a busy worker names only its label.
 					...(payload.origin === "automation" ? { origin: "automation", senderDisplayName: str(payload.senderLabel), ...steeredPullRequestEvent(payload) } : { origin: "human" }),
 					// Deleted while the agent was taking it: it got the message anyway.
@@ -520,7 +570,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 			});
 			continue;
 		}
-		if (event.type !== "chat.assistant_delta") continue;
+		if (!text || event.type !== "chat.assistant_delta") continue;
 		// Older Codex workers persisted this CLI status line as assistant text.
 		if (session.harness === "codex" && text.trim() === "Reading additional input from stdin...") continue;
 		// Output frames carry no message identity, so a turn's text is one reply
@@ -554,7 +604,12 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 	}
 	// Each turn's state is the control plane's (see turnLifecycle.ts): a message
 	// stays queued until a worker takes it, however the session looks.
-	const ordered = [...turns.values()];
+	const ordered = [...turns.values()].filter((turn) => !withdrawn.has(turn.id));
+	const now = options.now ?? Date.now();
+	for (const [queuedTurnId, requestedAt] of steerRequests) {
+		const queued = turns.get(queuedTurnId);
+		if (queued?.state === "queued" && Date.parse(requestedAt) + QUEUED_STEER_STALE_MS > now) queued.steering = true;
+	}
 	const delivery = cloudDelivery(session);
 	const running = new Set(ordered.filter((turn) => turn.state === "running").map((turn) => turn.id));
 	for (const activity of activities.values()) {
@@ -589,7 +644,7 @@ export function cloudConversationSnapshot(session: CloudSession, events: readonl
 							: "connecting",
 		},
 		turns: ordered,
-		items: items.filter((item) => !echoesLimit(item)),
+		items: items.filter((item) => !echoesLimit(item) && !(item.turnId && withdrawn.has(item.turnId))),
 		latestSequence: events.at(-1)?.sequence ?? 0,
 		oldestSequence: events[0]?.sequence ?? 1,
 		hasMoreBefore: partial,

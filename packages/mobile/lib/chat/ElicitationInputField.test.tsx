@@ -11,9 +11,10 @@ vi.mock("../ThemeProvider", () => ({
 	useThemedStyles: (factory: (theme: object) => object) => factory(new Proxy({}, { get: (_, key) => typeof key === "string" ? `theme.${key}` : undefined })),
 	useThemeState: () => ({ scheme: "dark" }),
 }));
-vi.mock("./elicitation-native-controls", () => ({ ElicitationChoiceList: "ElicitationChoiceList", ElicitationTextField: "ElicitationTextField" }));
+vi.mock("./elicitation-native-controls", () => ({ ElicitationChoiceList: "ElicitationChoiceList", ElicitationTextField: "ElicitationTextField", switchModifiers: [] }));
 
 import { ElicitationInputField } from "./ElicitationInputField";
+import { RevealFocusedField } from "./fieldReveal";
 import type { InputProperty } from "./types";
 
 let renderer: ReactTestRenderer | undefined;
@@ -64,7 +65,8 @@ describe("a yes/no field", () => {
 	it("hosts the native switch, hidden from screen readers and toggled by touch", () => {
 		const onChange = render({ type: "boolean" }, true);
 		const host = renderer!.root.findByType("Host" as never);
-		expect(host.parent!.props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" });
+		expect(host.props.ignoreSafeArea).toBe("all");
+		expect(host.parent!.parent!.props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" });
 		const nativeSwitch = host.findByType("Switch" as never);
 		expect(nativeSwitch.props.value).toBe(true);
 		act(() => nativeSwitch.props.onValueChange(false));
@@ -87,4 +89,10 @@ describe("other fields", () => {
 		render({ type: "integer", maxLength: 4 }, 3);
 		expect(renderer!.root.findByType("ElicitationTextField" as never).props).toMatchObject({ label: "Run tests *", numeric: true, maxLength: 4, value: 3 });
 	});
+
+	// The timeline does not scroll a focused child into view, so a text field
+	// asks it to show the field, with its label, above the keyboard.
+	// The input is measured on its own too: a hint too long to fit above the
+	// keyboard must not keep it hidden (see fieldRevealOffset).
+
 });

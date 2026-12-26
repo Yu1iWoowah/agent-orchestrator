@@ -20,6 +20,7 @@ import { cloudErrorMessage } from "./errors";
 import { cloudFollowUpTimeline } from "./turnLifecycle";
 import type { CloudSession } from "./types";
 import { useCloudReviewerConversation } from "./useCloudReviewerConversation";
+import { CloudChatScope } from "../chat/cloudRenderSource";
 
 const newKey = () => Crypto.randomUUID();
 const noop = async () => {};
@@ -78,7 +79,7 @@ function CloudReviewerChat({ reviewId, sessionId, title }: { reviewId: string; s
 
 	return <KeyboardAvoidingView style={[styles.screen, { paddingTop: glassInset }, chatKeyboard.rootStyle]} behavior={chatKeyboard.behavior} keyboardVerticalOffset={chatKeyboard.keyboardVerticalOffset}>
 		{conversation.error ? <Text accessibilityRole="alert" style={styles.error}>{conversation.error}</Text> : null}
-		<ChatTimeline snapshot={timeline?.snapshot ?? conversation.snapshot} loadingOlder={false} onLoadOlder={() => {}} approvalPending={false} inputPending={false} onDecide={noop} onResolveInput={noop} nextTurnId={timeline?.nextTurnId} />
+		<CloudChatScope value><ChatTimeline snapshot={timeline?.snapshot ?? conversation.snapshot} loadingOlder={false} onLoadOlder={() => {}} approvalPending={false} inputPending={false} onDecide={noop} onResolveInput={noop} nextTurnId={timeline?.nextTurnId} /></CloudChatScope>
 		<ReviewerComposer
 			attachmentKey={`reviewer.cloud.${reviewId}`}
 			attachmentsEnabled={false}

@@ -42,6 +42,7 @@ vi.mock("../ThemeProvider", async () => {
 vi.mock("../store", () => ({
 	HostScope: ({ children }: { children: React.ReactNode }) => children,
 	useApp: () => ({ currentHostId: "local" }),
+	useAppSelector: (select: (state: { currentHostId: string }) => unknown) => select({ currentHostId: "local" }),
 }));
 vi.mock("./useFilesBackend", () => {
 	const backend = {

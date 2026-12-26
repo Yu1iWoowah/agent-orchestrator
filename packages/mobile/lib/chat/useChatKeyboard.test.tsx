@@ -1,5 +1,5 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach,  expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Listener = (event?: { height?: number; endCoordinates?: { height: number } }) => void;
 const fixture = vi.hoisted(() => ({
@@ -19,9 +19,9 @@ vi.mock("react-native-keyboard-controller", () => ({
 	KeyboardEvents: { addListener: (name: string, listener: Listener) => { fixture.controller.set(name, listener); return { remove: () => fixture.controller.delete(name) }; } },
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ bottom: 24 }) }));
-vi.mock("expo-router/build/react-navigation/elements", () => ({ useHeaderHeight: () => 64 }));
+vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 64 }));
 import { PLATFORM_KEYBOARD_SETTLE_MS } from "../session/keyboardInset";
-import {  useChatKeyboard } from "./useChatKeyboard";
+import { TOUCH_HOLD_MAX_MS, useChatKeyboard } from "./useChatKeyboard";
 
 let renderer: ReactTestRenderer | undefined;
 let latest: ReturnType<typeof useChatKeyboard> | undefined;
@@ -118,3 +118,21 @@ it("lets the composer ride the keyboard, and lifts it by hand only for an open k
 	expect(latest?.composerLift).toBe(latest?.rootStyle?.paddingBottom);
 	expect(latest?.composerLift).toBeGreaterThan(0);
 });
+
+// A floating composer's conversation moves itself with the keyboard; the root
+// steps in only for an open keyboard-controller (and so the list) never saw.
+
+// A height that only disagrees with an open keyboard-controller reported: the list already made room.
+
+// keyboard-controller can miss a close and then the next open: the root must still make room.
+
+// Android drives the keyboard's animation on this app's UI thread, and the
+// screen re-rendering as the close began stalled its first frames.
+
+// Android: a close React Native saw waits out the keyboard's animation, and the
+// next open can arrive from either source first. keyboard-controller's
+// keyboardWillShow can land before React Native's keyboardDidShow, while
+// Keyboard.isVisible() still says hidden; the stale close must not end it.
+
+// A drag on the chat takes over the keyboard's insets as soon as it moves
+// down, and React Native reads that as a close while the keyboard is still up.

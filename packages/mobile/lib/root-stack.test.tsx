@@ -26,9 +26,10 @@ vi.mock("react-native-keyboard-controller", () => ({ KeyboardProvider: "Keyboard
 vi.mock("./KeyboardResumeResync", () => ({ KeyboardResumeResync: () => null }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaProvider: "SafeAreaProvider" }));
 vi.mock("./ThemeProvider", () => ({ ThemeProvider: "ThemeProvider", useTheme: () => fixtures.theme, useThemeState: () => ({ scheme: "dark" }) }));
-vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }) }));
+const themeStore = vi.hoisted(() => ({ sync: null as { preference: "system"; style: "orchestrate" } | null }));
+vi.mock("./themeStore", () => ({ loadThemeSettings: async () => ({ preference: "system", style: "orchestrate" }), readThemeSettingsSync: () => themeStore.sync }));
 const boardSections = vi.hoisted(() => ({ gate: undefined as Promise<void> | undefined }));
-vi.mock("./boardSectionsStore", () => ({ loadBoardSections: () => boardSections.gate ?? Promise.resolve() }));
+vi.mock("./boardSectionsStore", () => ({ loadBoardSections: () => boardSections.gate ?? Promise.resolve(), hydrateBoardSectionsSync: () => false }));
 vi.mock("./store", () => ({ AppProvider: "AppProvider", startLaunchConnect: () => {} }));
 vi.mock("./KeyboardPreloader", () => ({ KeyboardPreloader: () => null }));
 vi.mock("./warmMainQueueModules", () => ({ warmMainQueueModules: () => {} }));
@@ -36,6 +37,7 @@ vi.mock("./cloud/CloudProvider", () => ({ CloudProvider: "CloudProvider" }));
 vi.mock("./OnboardingGate", () => ({ OnboardingGate: () => null }));
 vi.mock("./RouteRestorer", () => ({ RouteRestorer: () => null }));
 vi.mock("./files/reviewPersistence", () => ({ startReviewPersistence: async () => {} }));
+vi.mock("./incomingShare", () => ({ sweepSharedFiles: () => {} }));
 vi.mock("./TelemetryManager", () => ({ TelemetryManager: () => null }));
 vi.mock("./PushManager", () => ({ PushManager: () => null }));
 vi.mock("./UpdatesManager", () => ({ UpdatesManager: () => null }));
@@ -62,11 +64,12 @@ async function renderRoot(platform: string) {
 
 const pushedPages = ["session/[id]", "review/[sessionId]", "reviewer/[reviewId]", "shell/[handleId]", "preview/[id]", "files/[sessionId]/index", "files/[sessionId]/file", "project/[id]"];
 
+
 describe("root stack", () => {
 	// A cold start on a deep link or a notification tap lands with the board
 	// under it, so the system back button has somewhere to go.
 	it("opens every route above the board", () => {
-		expect(unstable_settings).toEqual({ initialRouteName: "(tabs)" });
+		expect(unstable_settings).toEqual({ anchor: "(tabs)" });
 	});
 
 	// iOS lists the pages under the current one by title in the back button's
@@ -103,6 +106,10 @@ describe("root stack", () => {
 			act(() => renderer.unmount());
 		}
 	});
+
+	// SDK 58 builds let each native screen choose the status bar, so iOS ignores
+	// <StatusBar>: without a style here the clock drew black on a dark board when
+	// the phone itself was light.
 
 	it.each(["ios", "android"])("gives every pushed page the system back button and transition on %s", async (platform) => {
 		const renderer = await renderRoot(platform);

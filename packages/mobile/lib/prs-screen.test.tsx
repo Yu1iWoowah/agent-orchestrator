@@ -2,7 +2,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HostedSession } from "./hostedRows";
 import type { HostSnapshot } from "./otherHosts";
-import type {  SessionPRSummary } from "./api";
+import type { PRStatePage, SessionPRSummary } from "./api";
 
 const fixture = vi.hoisted(() => ({
 	allSessions: [] as HostedSession[], hostStates: [] as HostSnapshot[],
@@ -80,7 +80,7 @@ vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({ sessionsLoaded: tru
 vi.mock("./cloud/useCloudPRSummaries", () => ({ useCloudPRSummaries: () => cloudLookup }));
 
 import PRsScreen from "../app/prs/index";
-import {  resetPRMerges } from "./prMergeTracker";
+import { prMergeKey, resetPRMerges, trackPRMerge } from "./prMergeTracker";
 let renderer: ReactTestRenderer | undefined;
 function session(hostId: string): HostedSession {
 	return {
@@ -104,6 +104,9 @@ beforeEach(() => {
 	resetPRMerges();
 });
 afterEach(() => { act(() => renderer?.unmount()); renderer = undefined; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+// A merge from the PR page used to leave its row under Ready to merge until
+// the next board poll, with nothing saying it was under way.
 
 // A page now, mounted only when opened, so its details load straight away.
 it("loads PR details as the page opens, without reloading them on its first focus", () => {
@@ -154,6 +157,9 @@ it("redraws only the card whose rich summary has loaded", () => {
 	expect(fixture.cardRenders).toHaveLength(1);
 	expect(fixture.cardRenders[0]).toContain("Rich PR title");
 });
+// The app drops a machine's verified connection on every app switch, and the
+// cards read their detail through it: they fell back to their thin version
+// until the connection was verified again.
 
 it("scopes PRs to the requested host and project", () => {
 	fixture.params = { hostId: "windows", projectId: "same-project" };
@@ -205,6 +211,11 @@ it("refreshes without a haptic of its own", async () => {
 	expect(haptics.tap).not.toHaveBeenCalled();
 });
 
+// iOS's refresh control scrolls the list down by its spinner's height when
+// `refreshing` turns on without a pull, and never scrolls it back, so each
+// Retry would leave the page ~60 pt lower.
+
+
 // iOS has no system confirmation for a copy; the page shows one.
 it("confirms a copied pull-request link without redrawing the cards", () => {
 	act(() => { renderer = create(<PRsScreen />); });
@@ -220,9 +231,10 @@ it("confirms a copied pull-request link without redrawing the cards", () => {
 it("leaves by the back button instead of carrying the board's items", () => {
 	fixture.router.back.mockClear();
 	act(() => { renderer = create(<PRsScreen />); });
-	expect(renderer!.root.findAllByType("StackToolbarButton" as never)).toHaveLength(0);
-	const buttons = renderer!.root.findAllByType("NativeHeaderButton" as never);
-	expect(buttons.map((button) => button.props.label)).toEqual(["Back"]);
+	// Its bar holds the way back alone: none of the board's Settings, Pull
+	// Requests or Notifications buttons come along.
+	const buttons = renderer!.root.findAllByType("StackToolbarButton" as never);
+	expect(buttons.map((button) => button.props.accessibilityLabel)).toEqual(["Back"]);
 	act(() => buttons[0].props.onPress());
 	expect(fixture.router.back).toHaveBeenCalledTimes(1);
 });
@@ -245,3 +257,15 @@ it("keeps the plain empty state when a machine fails but Orchestrator Cloud answ
 		delete withCloud.cloud;
 	}
 });
+
+// The poll carries live workers only, so a PR merged or closed by a session
+// that has ended comes from the machine's archive, read as the page opens.
+
+// Merged and All counted only live workers until their filter was first
+// opened, then jumped to include the archive (Merged 19 became Merged 153).
+// The daemon's totals count sessions, and one session can own several PRs, so
+// the counts come from the read rows, the same PRs the list shows.
+
+
+// With viewable-item reporting on, React Native runs the key extractor on
+// section headers too; a row-only extractor crashed the page as it opened.
