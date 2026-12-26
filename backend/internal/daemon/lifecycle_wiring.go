@@ -1086,7 +1086,7 @@ func (r reviewPRRefresher) RefreshPR(ctx context.Context, workerID domain.Sessio
 		return errors.Errorf("%w: pull request %s is not open", reviewcore.ErrInvalid, prURL)
 	case errors.Is(err, sessionsvc.ErrInvalidPRRef), errors.Is(err, sessionsvc.ErrProjectMismatch):
 		return errors.Errorf("%w: %s is not a pull request in this project's repository", reviewcore.ErrInvalid, prURL)
-	case errors.Is(err, sessionsvc.ErrSCMUnavailable):
+	case errors.Is(err, sessionsvc.ErrSCMUnavailable), errors.Is(err, context.DeadlineExceeded):
 		return errors.Errorf("%w: Orchestrator could not fetch %s from the provider; try again shortly", reviewcore.ErrInvalid, prURL)
 	default:
 		return err
