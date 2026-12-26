@@ -225,6 +225,13 @@ final class ProgressController: NSObject, NSApplicationDelegate, NSWindowDelegat
                                     finishedLaunching: app.isFinishedLaunching, visibleWindow: visible)
     }
 
+    // Read Info.plist fresh each time: Bundle caches per process, and a read
+    // taken mid-install would pin the old version.
+    func bundleVersion(_ url: URL?) -> String? {
+        guard let url, let info = NSDictionary(contentsOf: url.appendingPathComponent("Contents/Info.plist")) else { return nil }
+        return info["CFBundleShortVersionString"] as? String
+    }
+
     // Bring the window on screen. Called only on slow-install or stall/failure
     // paths (while orphaned on launchd), never on a fast close-and-reopen.
     func presentWindow() {

@@ -145,6 +145,7 @@ export function ProjectSettingsEditor({
 	defaultReviewer = () => "",
 	modelScope,
 	modelHostId,
+	defaultPermissions,
 	cloudOrgId,
 	intakeDescription,
 	reviewerWarning,
@@ -620,7 +621,7 @@ export function ProjectSettingsEditor({
 											<ProjectRolePermissions
 												role={role}
 												agent={agent}
-												value={draft[fields.permissions]}
+												value={draft[fields.permissions] || (defaultPermissions?.(agent) ?? "")}
 												runtimeDefaults={capabilities.runtimeDefaults}
 												onChange={updatePermissions}
 											/>
