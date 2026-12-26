@@ -336,6 +336,7 @@ type conversation struct {
 	hasDurableTurns    bool
 	detaching          bool
 	terminalEventID    string
+	unackedResultID    string
 	ignorePromptResult bool
 	// onAuthRejected corrects cached auth state when the provider rejects the
 	// credential mid-turn. Nil when the binding does not supply one.
@@ -813,7 +814,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	}
 	c.mu.Lock()
 	closed := c.closed
-	busy := c.prepared != nil || c.activeTurn != "" || c.compactingTurnID != ""
+	busy := c.prepared != nil || c.activeTurn != "" || c.compactingTurnID != "" || c.unackedResultID != ""
 	c.mu.Unlock()
 	if closed {
 		return ports.ChatTurnRef{}, errConversationClosed
@@ -837,7 +838,7 @@ func (c *conversation) SendTurn(ctx context.Context, msg ports.ChatUserMessage) 
 	if c.closed {
 		return ports.ChatTurnRef{}, errConversationClosed
 	}
-	if c.prepared != nil || c.activeTurn != "" || c.compactingTurnID != "" {
+	if c.prepared != nil || c.activeTurn != "" || c.compactingTurnID != "" || c.unackedResultID != "" {
 		return ports.ChatTurnRef{}, ports.ErrChatTurnNotSentBusy
 	}
 	id := uuid.NewString()
@@ -1738,6 +1739,9 @@ func (c *conversation) finishPrompt(
 	if eventID != "" {
 		c.mu.Lock()
 		c.terminalEventID = eventID
+		if c.proc != nil && c.proc.terminate != nil {
+			c.unackedResultID = eventID
+		}
 		c.mu.Unlock()
 	}
 	compactionID := ""
@@ -2711,9 +2715,17 @@ func (c *conversation) AcknowledgeProviderEvent(ctx context.Context, providerEve
 	if lost || providerEventID == "" || providerEventID != terminal || c.proc == nil || c.proc.terminate == nil {
 		return nil
 	}
-	return c.conn.NotifyExtension(ctx, persistenthost.ACPPromptAckMethod, map[string]string{
+	if err := c.conn.NotifyExtension(ctx, persistenthost.ACPPromptAckMethod, map[string]string{
 		"eventId": providerEventID,
-	})
+	}); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	if c.unackedResultID == providerEventID {
+		c.unackedResultID = ""
+	}
+	c.mu.Unlock()
+	return nil
 }
 
 func (c *conversation) watchConnection() {

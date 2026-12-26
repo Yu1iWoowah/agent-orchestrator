@@ -433,10 +433,8 @@ func TestPersistentACPLateAckSurvivesHostLocalPromptRejection(t *testing.T) {
 			if original.TurnState != tc.originalState || original.ProviderEventID == "" {
 				t.Fatalf("original terminal = %#v, want %s with a durable receipt", original, tc.originalState)
 			}
-			replacement := runPersistentACPTurn(t, conv)
-			if replacement.TurnState != domain.TurnStateFailed || replacement.ProviderEventID != "" ||
-				replacement.Err == nil || !strings.Contains(replacement.Err.Error(), "not acknowledged") {
-				t.Fatalf("replacement terminal = %#v, want host-local unacknowledged rejection", replacement)
+			if _, err := conv.SendTurn(context.Background(), ports.ChatUserMessage{Text: "turn"}); !errors.Is(err, ports.ErrChatTurnNotSentBusy) {
+				t.Fatalf("SendTurn before ACK = %v, want ErrChatTurnNotSentBusy", err)
 			}
 			if err := ack.AcknowledgeProviderEvent(context.Background(), original.ProviderEventID); err != nil {
 				t.Fatalf("acknowledge original: %v", err)
