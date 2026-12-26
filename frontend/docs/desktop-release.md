@@ -48,6 +48,16 @@ Windows installers follow the same boundary (#4502): the NSIS maker
 when signing credentials are present in the environment, so the public build
 stays unsigned while the conductor signs with its own credentials downstream.
 
+### Windows ARM64
+
+Windows ARM64 builds are native ARM64 for Electron, the Go daemon and the
+Node-based tooling. `agent-browser` has no native Windows ARM64 binary (0.45.0
+ships only `win32-x64`), so the ARM64 installer bundles the same verified x64
+executable and Windows 11 ARM64 runs it under x64 emulation. The prepare script
+logs this explicitly, and it is **not** native ARM64 support: browser
+automation on ARM64 must be verified on real hardware before it is treated as
+supported.
+
 ## Channels
 
 - **Stable** releases are deliberate production cuts. After all verification
@@ -111,7 +121,7 @@ long quoted strings, and the home directory is shown as `~`. Prompts and termina
 output are never written. Nothing is uploaded.
 
 On Linux, `AO_DAEMON_SCOPE=systemd` (experimental) starts the daemon in its own
-transient user scope in `app-ao.slice`, so the daemon, tmux and agents leave the
+transient user scope in `app-ao.slice`, so the daemon and agents leave the
 desktop app's scope. `AO_DAEMON_MEMORY_HIGH` / `AO_DAEMON_MEMORY_MAX` (systemd
 values such as `12G` or `80%`) limit that scope. Without a reachable systemd user
 manager (Flatpak, containers, non-systemd distros) it raises the daemon's

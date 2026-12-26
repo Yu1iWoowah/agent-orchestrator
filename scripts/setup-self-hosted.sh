@@ -152,16 +152,9 @@ fi
 ao="$resources/daemon/ao"
 node="$resources/acp-runtime/node/bin/node"
 adapter="$resources/acp-runtime/node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js"
-tmux="$resources/tmux/bin/tmux"
 for required in "$ao" "$node" "$adapter"; do
 	[[ -f "$required" ]] || { printf 'Incomplete Orchestrator host package: %s\n' "$required" >&2; exit 1; }
 done
-[[ -f "$tmux" ]] || {
-	printf '%s\n' 'Orchestrator host package is missing its bundled tmux.' >&2; exit 1;
-}
-[[ -x "$tmux" ]] || {
-	printf '%s\n' 'Orchestrator host package bundled tmux is not executable.' >&2; exit 1;
-}
 "$ao" version >/dev/null
 "$ao" remote-host --help >/dev/null || {
 	printf '%s\n' 'This Orchestrator build predates self-hosted remote support; use --bundle from this PR.' >&2
@@ -211,7 +204,9 @@ fi
 
 release="$host_root/releases/$(date +%Y%m%d%H%M%S)-$$"
 mkdir -p "$release/resources"
-cp -R "$resources/daemon" "$resources/acp-runtime" "$resources/tmux" "$release/resources/"
+cp -R "$resources/daemon" "$resources/acp-runtime" "$release/resources/"
+# Packages up to 0.16 still need the tmux they bring.
+[[ ! -d "$resources/tmux" ]] || cp -R "$resources/tmux" "$release/resources/"
 prune_old_releases() {
 	[[ "$prune_allowed" == true ]] || return 0
 	for old in "$host_root"/releases/*; do

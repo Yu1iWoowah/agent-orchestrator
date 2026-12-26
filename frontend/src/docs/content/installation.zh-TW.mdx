@@ -12,6 +12,17 @@ translatedFrom: 7460247266d0
 
 桌面應用程式是主要安裝方式。它會管理本機背景服務，不需要全域的 `ao` 指令，並在啟動後及執行期間檢查更新。
 
+<span id="install-the-cli-only" />
+## 只安裝 CLI
+
+在 macOS 和 Linux（arm64／x64）上，可以不安裝桌面應用程式，只安裝 `ao` 及其背景服務。安裝腳本會從最新版本下載主機套件，驗證 SHA-256，安裝到 `~/.ao/host`，並寫入 `~/.local/bin/ao`。不需要 `sudo`。
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+接著在儲存庫中執行 `ao setup`。之後用 `ao update` 更新。選項請參閱[英文版](https://docs.orchestrator.inc/installation#install-the-cli-only)。
+
 <span id="optional-macos-install-with-homebrew" />
 ## 選用：在 macOS 透過 Homebrew 安裝
 
