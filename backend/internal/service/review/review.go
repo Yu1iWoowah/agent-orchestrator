@@ -535,7 +535,7 @@ func (s *Service) TriggerRequested(ctx context.Context, workerID domain.SessionI
 	if req.Rerun && req.RejectReviewedHead {
 		return TriggerOutcome{}, errors.Errorf("%w: rerun cannot be combined with rejecting an already-reviewed head", ErrInvalid)
 	}
-	branchLookupFoundNone, err := s.refreshPRs(ctx, workerID, strings.TrimSpace(req.PRURL))
+	branchLookupFoundNone, refreshErr, err := s.refreshPRs(ctx, workerID, strings.TrimSpace(req.PRURL))
 	if err != nil {
 		return TriggerOutcome{}, err
 	}
@@ -552,6 +552,9 @@ func (s *Service) TriggerRequested(ctx context.Context, workerID domain.SessionI
 		BranchPRLookupFoundNone: branchLookupFoundNone,
 	})
 	if err != nil {
+		if refreshErr != nil && errors.Is(err, ErrHeadAlreadyReviewed) {
+			return TriggerOutcome{}, refreshErr
+		}
 		return TriggerOutcome{}, err
 	}
 	outcome := TriggerOutcome{TriggerResult: result}
@@ -586,19 +589,21 @@ func (s *Service) TriggerRequested(ctx context.Context, workerID domain.SessionI
 // else to review. Refreshing already-tracked PRs is best effort: on failure the
 // trigger proceeds with the facts AO has, and its same-commit checks still
 // report a push AO has not observed. It reports whether a lookup of the
-// worker's branch ran and found no open PR.
-func (s *Service) refreshPRs(ctx context.Context, workerID domain.SessionID, prURL string) (bool, error) {
+// worker's branch ran and found no open PR, and the first failed refresh of a
+// tracked PR, which the trigger reports instead of calling stale facts reviewed.
+func (s *Service) refreshPRs(ctx context.Context, workerID domain.SessionID, prURL string) (bool, error, error) {
 	if s.prRefresher == nil {
-		return false, nil
+		return false, nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, prRefreshTimeout)
 	defer cancel()
 	tracked, err := s.store.ListPRsBySession(ctx, workerID)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	if prURL == "" && !hasOpenPR(tracked) {
-		return s.attachBranchPR(ctx, workerID)
+		foundNone, err := s.attachBranchPR(ctx, workerID)
+		return foundNone, nil, err
 	}
 	if prURL != "" {
 		known := false
@@ -609,21 +614,26 @@ func (s *Service) refreshPRs(ctx context.Context, workerID domain.SessionID, prU
 			}
 		}
 		if err := s.prRefresher.RefreshPR(ctx, workerID, prURL); err != nil && !known {
-			return false, err
+			return false, nil, err
 		} else if err != nil {
 			slog.Default().WarnContext(ctx, "review trigger: refresh named PR failed; using stored facts", "session", workerID, "err", err)
+			return false, err, nil
 		}
-		return false, nil
+		return false, nil, nil
 	}
+	var refreshErr error
 	for _, pr := range tracked {
 		if pr.Merged || pr.Closed {
 			continue
 		}
 		if err := s.prRefresher.RefreshPR(ctx, workerID, firstNonEmpty(pr.HTMLURL, pr.URL)); err != nil {
 			slog.Default().WarnContext(ctx, "review trigger: refresh PR failed; using stored facts", "session", workerID, "err", err)
+			if refreshErr == nil {
+				refreshErr = err
+			}
 		}
 	}
-	return false, nil
+	return false, refreshErr, nil
 }
 
 // hasOpenPR reports whether any tracked PR is still open. A session whose

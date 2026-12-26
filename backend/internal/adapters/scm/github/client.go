@@ -125,7 +125,12 @@ func NewClient(opts ClientOptions) *Client {
 		bodyOut:    map[string][]byte{},
 	}
 	if c.http == nil {
-		c.http = &http.Client{Timeout: 30 * time.Second}
+		transport := &http.Transport{}
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport = base.Clone()
+		}
+		transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 15 * time.Second}
+		c.http = &http.Client{Timeout: 30 * time.Second, Transport: transport}
 	}
 	if c.restBase == "" {
 		c.restBase = defaultRESTBaseURL
