@@ -368,6 +368,40 @@ ao session resume-agent mer-3
 
 ---
 
+### ao session interrupt
+
+Stop a Chat session the same way as Stop in the app: its current turn, the messages queued behind it, and the subagents still working under it. To stop one subagent instead, pass its session id; the subagents under it stop too. The session, its worktree and its conversation stay.
+
+When the session has no turn of its own but its subagents are working, the command still succeeds once they stop, and its queued messages can stay queued. Check the conversation for what was stopped before sending anything again.
+
+The command does not wake a hibernated session. It exits 1 with a `409` when there is nothing to stop:
+
+| Code | Meaning |
+|---|---|
+| `CHAT_NO_ACTIVE_TURN` | There is no turn in flight to interrupt |
+| `SESSION_MODE_MISMATCH` | The session runs in Terminal UI mode and has no chat conversation |
+| `CHAT_CONTROLLER_NOT_READY` | The agent controller is not running, for example while the session is hibernated |
+
+**Syntax:**
+```
+ao session interrupt <id> [flags]
+```
+
+**Flags:**
+
+| Flag | Meaning | Default / Required |
+|---|---|---|
+| `--json` | Output as JSON (`sessionId`) | - |
+| `-p, --project string` | Project id to scope the lookup | - |
+
+**Examples:**
+
+```bash
+ao session interrupt mer-3
+```
+
+---
+
 ### ao session switch
 
 Change a session's agent, model, effort, or permission mode in place. The

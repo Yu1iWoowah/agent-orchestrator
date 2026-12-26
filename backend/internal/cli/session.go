@@ -314,6 +314,7 @@ func newSessionCommand(ctx *commandContext) *cobra.Command {
 	cmd.AddCommand(newSessionRestoreCommand(ctx))
 	cmd.AddCommand(newSessionExitAgentCommand(ctx))
 	cmd.AddCommand(newSessionResumeAgentCommand(ctx))
+	cmd.AddCommand(newSessionInterruptCommand(ctx))
 	cmd.AddCommand(newSessionRenameCommand(ctx))
 	cmd.AddCommand(newSessionCleanupCommand(ctx))
 	cmd.AddCommand(newSessionDeleteCommand(ctx))
@@ -472,6 +473,32 @@ func newSessionResumeAgentCommand(ctx *commandContext) *cobra.Command {
 				return err
 			}
 			return ctx.resumeSessionAgent(cmd.Context(), cmd, id, opts)
+		},
+	}
+	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
+	ctx.bindJSON(cmd, &opts.json)
+	return cmd
+}
+
+func newSessionInterruptCommand(ctx *commandContext) *cobra.Command {
+	var opts sessionOptions
+	cmd := &cobra.Command{
+		Use:   "interrupt <id>",
+		Short: "Stop a Chat session's current turn, queued messages and working subagents",
+		Long: `Stop a Chat session the same way as Stop in the app: its current turn, the
+messages queued behind it, and the subagents still working under it. To stop
+one subagent instead, pass its session id; the subagents under it stop too.
+
+When the session has no turn of its own but its subagents are working, the
+command still succeeds once they stop, and its queued messages can stay queued.
+Check the conversation before sending anything again.`,
+		Args: oneSessionIDArg,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			id, err := normalizeSessionID(args[0])
+			if err != nil {
+				return err
+			}
+			return ctx.interruptSession(cmd.Context(), cmd, id, opts)
 		},
 	}
 	addSessionProjectFlag(cmd.Flags(), &opts.project, "Project id to scope the lookup")
@@ -1037,6 +1064,22 @@ func (c *commandContext) exitSessionAgent(ctx context.Context, cmd *cobra.Comman
 		return writeJSON(cmd.OutOrStdout(), res)
 	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "agent exited for session %s\n", res.SessionID)
+	return err
+}
+
+func (c *commandContext) interruptSession(ctx context.Context, cmd *cobra.Command, id string, opts sessionOptions) error {
+	if opts.project != "" {
+		if _, err := c.fetchScopedSession(ctx, id, opts.project); err != nil {
+			return err
+		}
+	}
+	if err := c.postJSON(ctx, "sessions/"+url.PathEscape(id)+"/conversation/interrupt", struct{}{}, nil); err != nil {
+		return err
+	}
+	if opts.json {
+		return writeJSON(cmd.OutOrStdout(), map[string]string{"sessionId": id})
+	}
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), "stop requested for session %s: its current turn, queued messages and working subagents; check the conversation before sending anything again\n", id)
 	return err
 }
 
