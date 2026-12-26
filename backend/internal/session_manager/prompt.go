@@ -147,7 +147,7 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		}
 	case sessionPromptRoleWorker:
 		if cfg.Standalone {
-			sections = append(sections, standaloneWorkerSystemPrompt(), subagentsPrompt(cfg.Chat), workerContainerLabelPrompt())
+			sections = append(sections, standaloneWorkerSystemPrompt(), subagentsPrompt(), workerContainerLabelPrompt())
 			break
 		}
 		orchestratorID := strings.TrimSpace(cfg.OrchestratorSessionID)
@@ -164,9 +164,9 @@ func buildSystemPromptText(cfg systemPromptConfig) string {
 		if strings.TrimSpace(cfg.Project.Repo) != "" {
 			sections = append(sections, words(workerNativeReviewPrompt(cfg.Project, orchestratorID != "")))
 		}
-		subagents := subagentsPrompt(cfg.Chat)
+		subagents := subagentsPrompt()
 		if v2Worker {
-			subagents = v2WorkerSubagentsPrompt(cfg.Chat, usersOwn)
+			subagents = v2WorkerSubagentsPrompt(usersOwn)
 		}
 		sections = append(sections, subagents, workerContainerLabelPrompt())
 		if rules := strings.TrimSpace(cfg.ProjectRules); rules != "" {
@@ -705,26 +705,20 @@ func projectValue(value string) string {
 	return "not configured"
 }
 
-func subagentsPrompt(chat bool) string {
-	start := "`subagent_start` starts any installed agent or model (list them with `capabilities` and `agent_models`; if you cannot see these tools, search for them or run `ao subagent start`)."
-	isolate, session := "`isolation: \"worktree\"`", "`session_spawn`"
-	if !chat {
-		start = "`ao subagent start \"<brief>\" --agent <agent>` starts any installed agent (list them with `ao agent ls`; add `--model` to choose a model)."
-		isolate, session = "`--worktree`", "`ao spawn`"
-	}
+func subagentsPrompt() string {
 	return "## Subagents\n\n" +
 		"Split off work that can run on its own: a review, a search, a second opinion, an independent part of the change.\n\n" +
 		"- Your own subagent tool, if you have one, starts the same agent as you.\n" +
-		"- " + start + " It works in this folder, sees your uncommitted changes, and you are woken with its final message.\n\n" +
+		"- `ao subagent start \"<brief>\" --agent <agent>` starts any installed agent (list them with `ao agent ls`; add `--model` to choose a model). It works in this folder, sees your uncommitted changes, and you are woken with its final message.\n\n" +
 		"Use either freely: pick by which agent or model suits the task, or the one the user names. " +
 		"After starting one the second way, finish what you can and end your turn. Do not wait, poll or sleep.\n\n" +
-		"Subagents that would edit the same files: run them one after the other, or pass " + isolate + ". " +
-		"For work that needs its own branch and pull request, start a session with " + session + "."
+		"Subagents that would edit the same files: run them one after the other, or pass `--worktree`. " +
+		"For work that needs its own branch and pull request, start a session with `ao spawn`."
 }
 
 // v2WorkerSubagentsPrompt is subagentsPrompt for a V2 orchestrator's worker: only the orchestrator starts workers.
-func v2WorkerSubagentsPrompt(chat, usersOwn bool) string {
-	text := subagentsPrompt(chat)
+func v2WorkerSubagentsPrompt(usersOwn bool) string {
+	text := subagentsPrompt()
 	i := strings.LastIndex(text, "For work that needs its own branch and pull request")
 	if usersOwn {
 		return text[:i] + "Only the orchestrator starts other workers: when work needs its own branch and pull request, tell the user."
