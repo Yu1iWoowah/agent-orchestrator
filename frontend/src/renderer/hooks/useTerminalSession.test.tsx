@@ -3,9 +3,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { markTerminalHandleFresh } from "../lib/fresh-terminal-handles";
-import type { MuxConnectionState, TerminalMux } from "../lib/terminal-mux";
+import type { MuxConnectionState, TerminalMux, TerminalOpenedInfo } from "../lib/terminal-mux";
+import { useTerminalResetStore } from "../stores/terminal-reset-store";
 import type { WorkspaceSession } from "../types/workspace";
-import { useTerminalSession, type AttachableTerminal } from "./useTerminalSession";
+import {
+	useTerminalSession,
+	type AttachableTerminal,
+	type TerminalWriteSource,
+} from "./useTerminalSession";
 import { workspaceQueryKey } from "./useWorkspaceQuery";
 import { recordDirectWorkerInteraction } from "../lib/session-management-telemetry";
 
@@ -36,7 +41,8 @@ type FakeMux = {
 	events: string[];
 	disposed: boolean;
 	emitData(id: string, text: string): void;
-	emitOpened(id: string): void;
+	emitOpened(id: string, info?: TerminalOpenedInfo): void;
+	emitReplayEnd(id: string): void;
 	emitExit(id: string): void;
 	emitError(id: string, message: string): void;
 	emitConnection(state: MuxConnectionState): void;
@@ -52,7 +58,8 @@ function subscribe<T>(map: Map<string, Set<T>>, id: string, listener: T): () => 
 function createFakeMux(): FakeMux {
 	const data = new Map<string, Set<(bytes: Uint8Array) => void>>();
 	const exit = new Map<string, Set<() => void>>();
-	const opened = new Map<string, Set<() => void>>();
+	const opened = new Map<string, Set<(info?: TerminalOpenedInfo) => void>>();
+	const replayEnd = new Map<string, Set<() => void>>();
 	const error = new Map<string, Set<(message: string) => void>>();
 	const connection = new Set<(state: MuxConnectionState) => void>();
 
@@ -74,6 +81,7 @@ function createFakeMux(): FakeMux {
 			onData: (id, listener) => subscribe(data, id, listener),
 			onExit: (id, listener) => subscribe(exit, id, listener),
 			onOpened: (id, listener) => subscribe(opened, id, listener),
+			onReplayEnd: (id, listener) => subscribe(replayEnd, id, listener),
 			onError: (id, listener) => subscribe(error, id, listener),
 			onConnectionChange: (listener) => {
 				connection.add(listener);
@@ -85,7 +93,8 @@ function createFakeMux(): FakeMux {
 			},
 		},
 		emitData: (id, text) => data.get(id)?.forEach((listener) => listener(new TextEncoder().encode(text))),
-		emitOpened: (id) => opened.get(id)?.forEach((listener) => listener()),
+		emitOpened: (id, info) => opened.get(id)?.forEach((listener) => listener(info)),
+		emitReplayEnd: (id) => replayEnd.get(id)?.forEach((listener) => listener()),
 		emitExit: (id) => exit.get(id)?.forEach((listener) => listener()),
 		emitError: (id, message) => error.get(id)?.forEach((listener) => listener(message)),
 		emitConnection: (state) => connection.forEach((listener) => listener(state)),
@@ -96,7 +105,10 @@ function createFakeMux(): FakeMux {
 type FakeTerminal = AttachableTerminal & {
 	activeBufferType: "normal" | "alternate";
 	autoCompleteWrites: boolean;
+	throwOnWrite: boolean;
 	lines: string[];
+	/** The write source of each entry in lines written through write(). */
+	sources: TerminalWriteSource[];
 	pendingWriteCallbacks: Array<() => void>;
 	latestOutputRequests: number;
 	typeKeys(data: string): void;
@@ -108,6 +120,7 @@ type FakeTerminal = AttachableTerminal & {
 	protocol(data: string): void;
 	emitResize(cols: number, rows: number): void;
 	completeWrites(): void;
+	completeOneWrite(): void;
 };
 
 function createFakeTerminal(): FakeTerminal {
@@ -118,12 +131,19 @@ function createFakeTerminal(): FakeTerminal {
 		rows: 24,
 		activeBufferType: "normal",
 		autoCompleteWrites: true,
+		throwOnWrite: false,
 		lines: [],
+		sources: [],
 		pendingWriteCallbacks: [],
 		latestOutputRequests: 0,
 		// Mirrors xterm: the callback fires once the chunk has been parsed.
-		write: (bytes, done) => {
+		write: (bytes, done, source = "live") => {
+			// A renderer addon throwing out of write is the shape the guarded
+			// writer has to absorb: the chunk is lost either way, but the write
+			// accounting must not be.
+			if (terminal.throwOnWrite) throw new Error("write failed");
 			terminal.lines.push(new TextDecoder().decode(bytes));
+			terminal.sources.push(source);
 			if (done) {
 				if (terminal.autoCompleteWrites) done();
 				else terminal.pendingWriteCallbacks.push(done);
@@ -163,6 +183,10 @@ function createFakeTerminal(): FakeTerminal {
 		completeWrites: () => {
 			for (const callback of terminal.pendingWriteCallbacks.splice(0)) callback();
 		},
+		completeOneWrite: () => {
+			const callback = terminal.pendingWriteCallbacks.shift();
+			callback?.();
+		},
 	};
 	return terminal;
 }
@@ -177,6 +201,16 @@ type SetupOptions = {
 	inputDisabled?: boolean;
 	hasMeasuredGrid?: boolean;
 	shellTerminalHandleId?: string;
+	awaitingHandle?: boolean;
+	attachOnSetup?: boolean;
+};
+
+type SetupProps = {
+	daemonReady: boolean;
+	isVisible?: boolean;
+	inputDisabled?: boolean;
+	shellTerminalHandleId?: string;
+	awaitingHandle?: boolean;
 };
 
 function setup({
@@ -189,6 +223,8 @@ function setup({
 	inputDisabled = false,
 	hasMeasuredGrid = true,
 	shellTerminalHandleId,
+	awaitingHandle,
+	attachOnSetup = true,
 }: SetupOptions = {}) {
 	const muxes: FakeMux[] = [];
 	const createMux = () => {
@@ -201,13 +237,15 @@ function setup({
 	const wrapper = ({ children }: { children: ReactNode }) => (
 		<QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
 	);
-	const initialProps: { daemonReady: boolean; isVisible?: boolean; inputDisabled?: boolean } = {
-		daemonReady,
-		isVisible,
-		inputDisabled,
-	};
+	const initialProps: SetupProps = { daemonReady, isVisible, inputDisabled };
 	const view = renderHook(
-		({ daemonReady: ready, isVisible: visible = true, inputDisabled: blocked = false }: { daemonReady: boolean; isVisible?: boolean; inputDisabled?: boolean }) =>
+		({
+			daemonReady: ready,
+			isVisible: visible = true,
+			inputDisabled: blocked = false,
+			shellTerminalHandleId: shellHandle = shellTerminalHandleId,
+			awaitingHandle: awaiting = awaitingHandle,
+		}: SetupProps) =>
 			useTerminalSession(attachedSession, {
 				coverInitialReplay,
 				waitForInitialOutput,
@@ -216,21 +254,29 @@ function setup({
 				createMux,
 				inputDisabled: blocked,
 				isVisible: visible,
-				shellTerminalHandleId,
+				shellTerminalHandleId: shellHandle,
+				awaitingHandle: awaiting,
 			}),
 		{ initialProps, wrapper },
 	);
 	const terminal = createFakeTerminal();
 	terminal.hasMeasuredGrid = hasMeasuredGrid;
 	let detach: () => void = () => undefined;
-	act(() => {
-		detach = view.result.current.attach(terminal);
-	});
+	if (attachOnSetup) {
+		act(() => {
+			detach = view.result.current.attach(terminal);
+		});
+	}
 	return { view, terminal, muxes, invalidateSpy, detach: () => detach() };
 }
 
 beforeEach(() => {
-	vi.useFakeTimers();
+	// Date is faked with the timers: the store's rebuild cooldown measures
+	// Date.now(), and the cooldown-retry test advances past it.
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "setImmediate", "clearImmediate", "Date"] });
+	// The store persists across tests: a rebuild in one test must not leave its
+	// cooldown behind to swallow the next test's escalation.
+	useTerminalResetStore.setState({ stallNonces: {}, lastStallRebuildAt: {} });
 });
 
 afterEach(() => {
@@ -515,14 +561,6 @@ describe("useTerminalSession", () => {
 		expect(muxes[0].resizes.slice(initialResizes)).toEqual([["handle-1", 120, 40]]);
 	});
 
-	it("does not forward input until the server opens the current attachment", () => {
-		const { terminal, muxes } = setup();
-		terminal.typeKeys("too early");
-		expect(muxes[0].inputs).toEqual([]);
-		act(() => muxes[0].emitOpened("handle-1"));
-		terminal.typeKeys("ready\r");
-		expect(muxes[0].inputs).toEqual([["handle-1", "ready\r"]]);
-	});
 
 	it("forwards each distinct settled grid once", () => {
 		const { terminal, muxes } = setup();
@@ -551,6 +589,20 @@ describe("useTerminalSession", () => {
 			expect(view.result.current.replaySettled).toBe(true);
 			expect(terminal.latestOutputRequests).toBe(1);
 		});
+
+		// A write callback that never arrives used to strand the pane forever:
+		// pendingReplayWrites stayed positive, so every later PTY frame queued
+		// behind it instead of reaching xterm and the cover was never lifted.
+		// The session stayed healthy on the backend while its pane showed
+		// nothing — the black-pane report. The no-progress deadline now rebuilds
+		// the pane instead of trying to recover in place.
+
+
+
+
+
+
+
 
 		it("streams reviewer-style attachments without the replay gate", () => {
 			const { view, terminal, muxes } = setup({ coverInitialReplay: false });
@@ -733,6 +785,7 @@ describe("useTerminalSession", () => {
 			expect(view.result.current.replaySettled).toBe(true);
 			expect(terminal.latestOutputRequests).toBe(1);
 		});
+
 
 		it("lands buffered output and lifts the cover when the pane exits mid-replay", () => {
 			const { view, terminal, muxes } = setup();

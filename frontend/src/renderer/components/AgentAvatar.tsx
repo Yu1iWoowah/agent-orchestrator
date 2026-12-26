@@ -53,12 +53,15 @@ import kimchiLogo from "../assets/agents/kimchi.svg";
 import kiroLogo from "../assets/agents/kiro.svg";
 import museLogo from "../assets/agents/muse.svg";
 import mimoCodeLogo from "../assets/agents/mimo-code.svg";
+import freebuffLogo from "../assets/agents/freebuff.png";
 import memcodeLogo from "../assets/agents/memcode.png";
 import ompLogo from "../assets/agents/omp.svg";
 import openhandsDarkLogo from "../assets/agents/openhands-dark.svg";
 import openhandsLightLogo from "../assets/agents/openhands-light.svg";
 import opencodeDarkLogo from "../assets/agents/opencode-dark.svg";
 import opencodeLightLogo from "../assets/agents/opencode-light.svg";
+// https://www.perplexity.ai/favicon.svg
+import perplexityLogo from "../assets/agents/perplexity.svg";
 import piDarkLogo from "../assets/agents/pi-dark.svg";
 import piLightLogo from "../assets/agents/pi-light.svg";
 import primeAgentDarkLogo from "../assets/agents/prime-agent-dark.svg";
@@ -98,6 +101,8 @@ const LOGOS: AgentLogoSources = {
 	kimi: { light: kimiLightLogo, dark: kimiDarkLogo },
 	muse: museLogo,
 	memcode: memcodeLogo,
+	perplexity: perplexityLogo,
+	freebuff: freebuffLogo,
 	omp: ompLogo,
 	openhands: { light: openhandsLightLogo, dark: openhandsDarkLogo },
 	kiro: kiroLogo,

@@ -13,23 +13,24 @@ const ready = (): Parameters<typeof mergeReadiness>[0] => ({
 
 describe("merge readiness", () => {
 	it("allows an open, green, mergeable, approved PR like desktop", () => {
-		expect(mergeReadiness(ready()).canMerge).toBe(true);
+		expect(mergeReadiness(ready())).toMatchObject({ canMerge: true, tone: "green", label: "Ready to merge" });
 		expect(mergeReadiness({ ...ready(), review: { ...ready().review, decision: "none" } }).canMerge).toBe(true);
 	});
 
-	it("blocks with desktop's reason", () => {
-		expect(mergeReadiness({ ...ready(), review: { ...ready().review, hasUnresolvedHumanComments: true } })).toMatchObject({ canMerge: false, reason: expect.stringContaining("Unresolved review comments") });
-		expect(mergeReadiness({ ...ready(), review: { ...ready().review, decision: "changes_requested" } })).toMatchObject({ canMerge: false, reason: expect.stringContaining("required review") });
-		expect(mergeReadiness({ ...ready(), ci: { state: "failing", failingChecks: [] } })).toMatchObject({ canMerge: false, reason: expect.stringContaining("Failing checks") });
-		expect(mergeReadiness({ ...ready(), mergeability: { state: "conflicting", reasons: [] } })).toMatchObject({ canMerge: false, label: "Conflict" });
-		expect(mergeReadiness({ ...ready(), ci: { state: "pending", failingChecks: [] } })).toMatchObject({ canMerge: false, label: "Checking" });
+	it("blocks with desktop's label and sentence", () => {
+		expect(mergeReadiness({ ...ready(), review: { ...ready().review, hasUnresolvedHumanComments: true } })).toMatchObject({ canMerge: false, tone: "amber", label: "Unresolved threads", blockReason: "threads", reason: "Merging opens once the open review threads are resolved." });
+		expect(mergeReadiness({ ...ready(), review: { ...ready().review, decision: "changes_requested" } })).toMatchObject({ canMerge: false, tone: "amber", label: "Changes requested", reason: "Merging opens once the requested changes are addressed." });
+		expect(mergeReadiness({ ...ready(), review: { ...ready().review, decision: "review_required" } })).toMatchObject({ canMerge: false, tone: "amber", label: "Review required" });
+		expect(mergeReadiness({ ...ready(), ci: { state: "failing", failingChecks: [] } })).toMatchObject({ canMerge: false, tone: "red", label: "Checks failing", reason: "Merging opens once the failing checks pass." });
+		expect(mergeReadiness({ ...ready(), mergeability: { state: "conflicting", reasons: [] } })).toMatchObject({ canMerge: false, tone: "red", label: "Merge conflict" });
+		expect(mergeReadiness({ ...ready(), ci: { state: "pending", failingChecks: [] } })).toMatchObject({ canMerge: false, tone: "muted", label: "Checks running", blockReason: "checking" });
+		expect(mergeReadiness({ ...ready(), state: "draft" })).toMatchObject({ canMerge: false, tone: "muted", label: "Draft", reason: "Mark it ready for review to merge." });
 	});
 
-	it("colors states by meaning, like the rest of the app", () => {
-		expect(mergeReadiness(ready()).tone).toBe("green");
-		expect(mergeReadiness({ ...ready(), mergeability: { state: "conflicting", reasons: [] } }).tone).toBe("red");
-		expect(mergeReadiness({ ...ready(), review: { ...ready().review, hasUnresolvedHumanComments: true } }).tone).toBe("amber");
-	});
+
+
+
+
 
 	it("never merges without the head commit the merge is fenced to", () => {
 		expect(mergeReadiness({ ...ready(), headSha: undefined }).canMerge).toBe(false);

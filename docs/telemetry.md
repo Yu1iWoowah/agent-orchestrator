@@ -400,7 +400,7 @@ session; an earlier start that failed also counts.
 | `ao.agents.missing` | Agent readiness reports zero installed agents | Once per desktop launch |
 | `ao.agents.install_clicked` | User starts an agent install from Settings | One event per accepted click |
 
-`ao.setup.checked` reports the desktop's startup system check: `git`, `tmux`,
+`ao.setup.checked` reports the desktop's startup system check: `git`,
 `gh` and, once the app has already asked GitHub, `gh_signed_in` (booleans),
 `agents_installed` and `agents_signed_in` (counts), and
 `agents_installed_ids` and `agents_signed_in_ids` (sorted, comma-joined agent
@@ -437,7 +437,7 @@ window in memory; the minute sample saves it.
 
 | Property | Meaning |
 | --- | --- |
-| `trigger` | `hourly`, `quit` (desktop quit), `hidden` (desktop window closed to the menu bar; the app keeps running), `shutdown` (daemon stop, including CLI-only use), or `recovered` (a window left unsent by a previous run, sent at the next start and closed at the last minute that run was seen alive) |
+| `trigger` | `hourly`, `quit` (desktop quit), `hidden` (desktop window closed to the tray or menu bar; the app keeps running), `shutdown` (daemon stop, including CLI-only use), or `recovered` (a window left unsent by a previous run, sent at the next start and closed at the last minute that run was seen alive) |
 | `quit_method` | On `quit` and `hidden`: the `method` of `ao.app.quit_requested` |
 | `window_start`, `window_ms` | Window start (RFC 3339) and length |
 | `{status}_entered` | Transitions into each status in the window |
@@ -459,7 +459,7 @@ sent and can be retired once this event is established.
 ### `ao.sessions.state_snapshot` (daemon)
 
 Sent with `trigger: app_quit` when the desktop quits, or `app_hidden` when
-its window is closed to the menu bar, alongside the rollup. `sessions_{status}` counts live sessions in each status (every status
+its window is closed to the tray or menu bar, alongside the rollup. `sessions_{status}` counts live sessions in each status (every status
 but `terminated`), plus `workers_live`, `orchestrators_live` and
 `oldest_needs_input_age_ms` (how long the longest-waiting session has needed
 input, as seen by this daemon run). The same count properties ride the daily
@@ -475,7 +475,7 @@ One event per quit attempt, built and posted by the desktop's main process
 | Property | Values |
 | --- | --- |
 | `method` | `window_close`, `cmd_q`, `app_menu_quit`, `tray_quit_completely` (the tray's Quit item), `update_restart`, `os_shutdown`, `other`. `tray_quit` is reserved: the tray has a single quit item today |
-| `result` | `quit`, `hidden_to_tray` (macOS with the menu bar icon: ⌘Q or the close button hides the app), `cancelled` (the "Quit AO?" dialog declined, or the unsaved-draft guard kept the window) |
+| `result` | `quit`, `hidden_to_tray` (the app stays in the tray or menu bar: the close button, or ⌘Q on macOS), `cancelled` (the "Quit AO?" dialog declined, or the unsaved-draft guard kept the window) |
 | `confirm_shown` | Whether "Quit AO?" was shown |
 | `confirm_answer` | When shown: `quit`, `cancel`, or `second_cmd_q` |
 | `open_ms` | Time since this launch |
@@ -497,7 +497,7 @@ notification (local machine notifications only).
 
 | Property | Values |
 | --- | --- |
-| `type` | `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`, `browser_approval` |
+| `type` | `needs_input`, `ready_to_merge`, `pr_merged`, `pr_closed_unmerged`, `review_completed`, `review_changes_requested`, `orchestrator_message`, `turn_finished` |
 | `channel` | `in_app`, `desktop_os`, `mobile_push` |
 | `notification_id_hash` | Hex SHA-256 of the notification ID |
 | `held_out` | True when a holdout withheld the OS notification or push |
@@ -658,7 +658,7 @@ New (`historical: false`) PR outcomes add:
 
 | Event | When it is sent | Properties |
 | --- | --- | --- |
-| `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below, `requested_output` (`artifact`, or `onboarding` for the first-run chat's agent) when the start asked for one and, for sessions a request started, `surface` |
+| `ao.sessions.spawned` | A session becomes usable: a synchronous start returns, or an asynchronous Chat start finishes its worktree, Setup, controller start and opening prompt | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `created_by`, `mode`, `async`, `model`, the step timings below, `requested_output` (`artifact`) when the start asked for one and, for sessions a request started, `surface` |
 | `ao.sessions.spawn_failed` | A start attempt fails, including an asynchronous Chat start that fails in the background | `kind`, `harness`, `spawn_duration_ms`, `duration_ms`, `error_kind`, `error_code`, `failed_step`, `cause`, `created_by`, `surface`, `mode`, `async`, `model` and the step timings below |
 | `ao.sessions.spawn_cancelled` | A start attempt is cancelled on purpose (`SPAWN_CANCELLED`: the client left, the session was killed while starting, or the daemon shut down) | The same properties as `ao.sessions.spawn_failed` |
 | `ao.sessions.ended` | A session is killed, replaced, torn down after its pull requests merged or its issue closed, or its runtime dies | `kind` (`standalone`, `worker`, or `orchestrator`), `harness`, `outcome`, `duration_ms`, `had_pr`, `waiting_input_count`, `created_by`, `session_telemetry_id`, and for project sessions `project_telemetry_id`. Project sessions use the same grouping IDs as the usage counts; a standalone session's `session_telemetry_id` is a one-way hash of its session ID salted with the installation identifier |
@@ -852,9 +852,14 @@ project name, raw error message, or the people a link is shared with.
 - `content_category` comes from the file's extension: `markdown`, `html`,
   `image`, `video`, `audio`, `pdf`, `document` (doc, docx, odt), `spreadsheet`
   (xls, xlsx, ods), `presentation` (ppt, pptx, odp), `text` (txt, rtf), `log`,
-  `csv` (csv, tsv), `json` (json, jsonl), `yaml` (yaml, yml), `xml`, `toml`, or
-  `other` (a bundle directory is `other`). App versions before these categories
-  count Office files as `other` and every text format as `text`.
+  `csv` (csv, tsv), `json` (json, jsonl), `yaml` (yaml, yml), `xml`, `toml`,
+  `code` (source code, scripts, styles, diffs and patches), `notebook` (ipynb),
+  `archive` (zip, tar, gz, 7z and the like), `bundle` (a bundle directory),
+  `no_extension` (a file with no extension, such as `Makefile` or `.env`), or
+  `other` (an extension none of these list). App versions before these
+  categories count Office files as `other` and every text format as `text`, and
+  before `code` they count code, notebooks, archives, bundle directories and
+  files with no extension as `other`.
 - `size_bucket` is `xs` (under 10 KB), `s` (under 100 KB), `m` (under 1 MB),
   `l` (under 10 MB), or `xl`. A bundle directory's size is that of the files in
   it. It is omitted when the daemon could not list the files.

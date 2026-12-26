@@ -80,6 +80,12 @@ ao session ls [flags]
 | `-p, --project string` | Filter by project ID | - |
 | `-q, --quiet` | Print only session ids, one per line | - |
 
+`--json` prints `{data, meta}`. Each `data[]` entry has `id`, `projectId`,
+`url`, `role`, `displayName`, `status`, `activity`, `branch`, `harness`,
+`model`, `isTerminated`, `provisionState`, `lastTurnError` and `prs[]`
+(`number`, `ci`, `review`, `threads`). `meta.hint` says what was hidden
+(orchestrators, terminated sessions) and how to show it.
+
 **Examples:**
 
 ```bash
@@ -115,7 +121,13 @@ ao session get <id> [flags]
 
 `--transcript` reads the local daemon only. A Terminal UI session has no durable transcript: the command exits 1 and tells you to use `ao session get <id>` for status or to open the terminal. It does not read the terminal, and it does not read Cloud or remote-host sessions.
 
+`--json` prints `{session}` (`{session, transcript}` with `--transcript`); `session` has `id`, `kind`, `status`, `activity.state`,
+`branch`, `url`, `artifactFiles` and `prs[]` (`url`, `number`, `state`, `ci`,
+`review`, `mergeability`). This is where to find a worker's PR URL.
+
 The lines above the entries (turn state, plan progress, diff size, controller, usage) are state the daemon already stores. They are not part of the N count.
+
+Without `--transcript`, a worker's newest report shows as `latest report:`, with its outputs, and as `latestReport` with `--json`. The report is left out when it cannot be read, for example from a host that does not serve reports, so a missing `latest report:` does not prove the worker never reported.
 
 The output ends with the session's `artifacts:`, one file per line. A file the user published with Share in the AO desktop shows its public link, as `(public link: <url>)` and as `shareUrl` in `artifactFiles` with `--json`. Use that link when the user asks you to share or attach a published artifact. Agents cannot publish: only the user can, from the desktop.
 
@@ -190,11 +202,11 @@ ao session wait <id>... [--timeout 10m] [--interval 2s] [--json]
 | Code | Meaning | What to do next |
 |---|---|---|
 | 0 | The agent finished its turn (`idle`) or exited | Read the result with `ao session get <id> --transcript N` |
-| 3 | The session waits for an answer or an approval (`needs_input`) | Read the question in the transcript, then answer it or ask the user |
+| 3 | The session waits for an answer or an approval (`needs_input`) | Read and answer it with `ao session answer <id>`, or ask the user |
 | 4 | No session settled before `--timeout` | Wait again, or report that it is still working |
 | 1 | The session was terminated (`terminated`) or failed to start (`failed`), its agent reports no activity (`no_signal`), the daemon could not verify it after a restart (`unverified`), or the daemon call failed | Read the error; do not wait again |
 
-`--json` prints `{"sessionId","state","status","waitedSeconds"}`.
+`--json` prints `{"sessionId","url","state","status","waitedSeconds","timedOut"}`.
 
 After a daemon restart, a session's activity is not trusted until the daemon
 has verified it; `wait` keeps waiting until then. A check that fails in the
@@ -208,6 +220,29 @@ timeout, `sessionId` lists every session that was waited on.
 `wait` needs the agent to report its activity. Chat sessions always do. A
 Terminal session of an agent that never reports (`no_signal`, about 90 seconds
 after it starts) cannot be waited on: read its transcript instead.
+
+---
+
+### ao session answer
+
+Show the approvals and questions a Chat session waits on, or answer one.
+
+**Syntax:**
+```
+ao session answer <id> [--json]
+ao session answer <id> <answer>... [--request <request-id>]
+ao session answer <id> --decline [--request <request-id>]
+```
+
+With only a session id, it prints what the session waits on and the answers it
+takes. A question that asks several things takes one answer for each, in the
+order shown. An approval needs `--request`. Only the user gives one, so from
+inside a session it is refused with exit 3.
+
+```bash
+ao session answer mer-3
+ao session answer mer-3 "Postgres"
+```
 
 ---
 
@@ -344,6 +379,7 @@ note of the work so far, on `--model` and `--effort` if given and on its
 defaults otherwise. Leave the agent out, or name the one already running, to
 change only `--model`, `--effort`, or `--permission`: a Chat agent takes them
 from its next turn, and a Terminal UI agent restarts on its own conversation.
+In Orchestrator V2, a session cannot give one `bypass-permissions`: ask the user.
 The daemon checks a model and effort against the agent's model list before
 anything stops. A model it does not list only warns on agents that take custom
 models (Claude Code, Codex). A running Chat agent only takes a model from its

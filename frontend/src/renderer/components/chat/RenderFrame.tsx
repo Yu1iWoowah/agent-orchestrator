@@ -153,7 +153,6 @@ function RenderDocument({
 			title={page.title}
 			allow="clipboard-write *"
 			sandbox="allow-scripts allow-forms"
-			loading="lazy"
 			onLoad={postTheme}
 			className={cn("block w-full border-0", className)}
 			style={{ height: clampRenderHeight(contentHeight ?? (heights && width ? measuredRenderHeight(heights, width) : page.height)) }}
@@ -353,9 +352,9 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 		</RenderAction>
 	) : null;
 	return (
-		<div className="group/render relative min-w-0">
-			<RenderDocument page={page} displayMode="inline" wrapContent={wrapContent} onOpenImage={openImage} />
-			<div data-conversation-frame-avoid="" className="absolute end-1 top-1 flex gap-1">
+		<div className="min-w-0">
+			{/* Give the host actions their own row so the page can use every pixel of the iframe. */}
+			<div data-conversation-frame-avoid="" className="flex flex-wrap justify-end gap-1 px-1 pb-1">
 				{wrapAction}
 				{browserPanelAction}
 				<RenderAction
@@ -368,6 +367,7 @@ export function RenderFrame({ render }: { render: RenderRef }) {
 					<Maximize2 className="size-icon-sm" />
 				</RenderAction>
 			</div>
+			<RenderDocument page={page} displayMode="inline" wrapContent={wrapContent} onOpenImage={openImage} />
 			<Dialog open={expanded} onOpenChange={setExpanded}>
 				<DialogContent
 					aria-describedby={undefined}

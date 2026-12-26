@@ -205,11 +205,12 @@ func TestCodexPrepareKeepsLoginAndDaemonPrivate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"config.toml", "sessions", "state_5.sqlite", "thread-writer-locks", "mcp-oauth-locks", "archived_sessions"} {
+	for _, name := range []string{"config.toml", "sessions", "thread-writer-locks", "mcp-oauth-locks", "archived_sessions"} {
 		linksTo(t, filepath.Join(home, name), filepath.Join(device, name))
 	}
 	absent(t, filepath.Join(home, "auth.json"))
 	absent(t, filepath.Join(home, "app-server-daemon"))
+	absent(t, filepath.Join(home, "state_5.sqlite"))
 }
 
 // A fresh computer may not have the files Codex writes on its first run. The

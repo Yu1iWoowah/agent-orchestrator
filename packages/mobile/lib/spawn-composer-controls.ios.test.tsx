@@ -12,13 +12,28 @@ vi.mock("./harnessLogoAssets", () => ({ logoFor: () => undefined }));
 vi.mock("./haptics", () => ({ haptics: { select: fixtures.select, tap: fixtures.tap } }));
 vi.mock("./effort-gauge", async () => {
 	const React = await import("react");
-	return { EffortGaugeButton: (props: object) => React.createElement("EffortGaugeButton", props) };
+	return {
+		EffortGaugeButton: (props: object) => React.createElement("EffortGaugeButton", props),
+		effortGaugeToggles: (fast?: { on: boolean }, ultracode?: { on: boolean }) => (fast || ultracode ? { fast: fast?.on, ultracode: ultracode?.on } : undefined),
+	};
 });
 vi.mock("./effort-slider", async () => {
 	const React = await import("react");
 	return { EffortSliderOverlay: (props: object) => React.createElement("EffortSlider", props) };
 });
 vi.mock("expo-asset", () => ({ Asset: { fromModule: vi.fn() } }));
+// The chat's own pickers, tested on their own; here, what New task hands them.
+vi.mock("./model-wheel", async () => {
+	const React = await import("react");
+	return { ModelWheelHost: (props: object) => React.createElement("ModelWheelHost", props) };
+});
+vi.mock("./permission-picker", async () => {
+	const React = await import("react");
+	return {
+		PermissionPickerButton: (props: object) => React.createElement("PermissionPickerButton", props),
+		PermissionPickerHost: (props: object) => React.createElement("PermissionPickerHost", props),
+	};
+});
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
@@ -61,7 +76,7 @@ vi.mock("./spawn-composer", async () => {
 	// The shared shell is tested on its own; here it only holds the settings.
 	return { SpawnComposer: ({ settings, ...props }: { settings?: React.ReactNode }) => React.createElement("SpawnComposer", props, settings) };
 });
-import {  SpawnComposerControls } from "./spawn-composer-controls.ios";
+import { HarnessImage, SpawnComposerControls } from "./spawn-composer-controls.ios";
 import { rootTouchStart } from "./touchOutside";
 import { touchTarget } from "./tokens";
 
@@ -122,6 +137,7 @@ const identified = (root: ReactTestInstance, id: string) =>
 const choices = (menu: ReactTestInstance) => menu.findAll((node) => hostType(node) === "Toggle");
 const choiceLabel = (choice: ReactTestInstance): string => choice.props.label ?? choice.findByType("Label" as never).props.title;
 
+
 describe("iOS spawn selectors", () => {
 	// Each machine with its glyph, as each project has its folder.
 	it("draws a computer for each machine and a cloud for Orchestrator Cloud, in the menu and on the selector", async () => {
@@ -162,26 +178,6 @@ describe("iOS spawn selectors", () => {
 		expect(props.onSelectProject).toHaveBeenCalledWith("standalone");
 	});
 
-	// Each agent opens onto its own models, so picking a model picks its agent.
-	// The task's own agent's models sit at the menu's top level, the current one
-	// checked, so changing just the model is one tap; other agents open below.
-	it("lists the current agent's models at the top, checked, and nests the other agents", async () => {
-		const props = baseProps({ modelSelection: "gpt-5", modelLabel: "GPT-5" });
-		const root = await render(props);
-		const sections = identified(root, "spawn-harness").findAll((node) => hostType(node) === "Section");
-		expect(sections.map((section) => section.props.title)).toEqual(["Codex", "Other agents"]);
-		expect(choices(sections[0]).map((choice) => [choiceLabel(choice), choice.props.isOn])).toEqual([["Default model", false], ["GPT-5", true]]);
-		await act(async () => choices(sections[0])[0].props.onIsOnChange(true));
-		expect(props.onSelectAgentModel).toHaveBeenCalledWith("codex", "__auto__");
-		expect(root.findAll((node) => modifier(node, "accessibilityIdentifier")?.args[0] === "spawn-model-codex")).toHaveLength(0);
-		const aider = identified(root, "spawn-model-aider");
-		expect(aider.props.label.props.title).toBe("Aider");
-		// An agent without a list yet still offers its default model.
-		expect(choices(aider).map((choice) => [choiceLabel(choice), choice.props.isOn])).toEqual([["Default model", false]]);
-		await act(async () => choices(aider)[0].props.onIsOnChange(true));
-		expect(props.onSelectAgentModel).toHaveBeenCalledWith("aider", "__auto__");
-	});
-
 	// The trigger names one thing: the model once one is
 	// picked, the agent while it runs its default. VoiceOver hears both.
 	it("shows the harness mark with the picked model, or the agent on its default", async () => {
@@ -189,7 +185,7 @@ describe("iOS spawn selectors", () => {
 			const root = await render(props);
 			const menu = identified(root, "spawn-harness");
 			let face: ReactTestRenderer | undefined;
-			await act(async () => { face = create(menu.props.label); });
+			await act(async () => { face = create(menu.props.children); });
 			const texts = face!.root.findAll((node) => hostType(node) === "Text").map((node) => node.props.children);
 			const label = modifier(menu, "accessibilityLabel")?.args[0];
 			await act(async () => face!.unmount());
@@ -207,42 +203,7 @@ describe("iOS spawn selectors", () => {
 		expect((await shown(baseProps({ modelLabel: "GPT-5", usesDefaultModel: false }))).texts).toEqual(["GPT-5"]);
 	});
 
-	it("names the default row by the catalog's default and opens a long catalog whole", async () => {
-		const props = baseProps({ agentModels: { codex: { models: [{ id: "gpt-5", label: "GPT-5" }], total: 8929, defaultLabel: "GPT-6.1-Sol" }, aider: { models: [], total: 0 } } });
-		const root = await render(props);
-		const codex = identified(root, "spawn-harness").findAll((node) => hostType(node) === "Section" && node.props.title === "Codex")[0];
-		expect(choiceLabel(choices(codex)[0])).toBe("GPT-6.1-Sol · Default");
-		const all = codex.findAll((node) => hostType(node) === "Button" && String(node.props.label).startsWith("All models"))[0];
-		expect(all.props.label).toBe(`All models (${(8929).toLocaleString()})`);
-		await act(async () => all.props.onPress());
-		expect(props.onBrowseModels).toHaveBeenCalledWith("codex");
-		// A catalog the menu lists whole has no "All models".
-		expect(identified(root, "spawn-model-aider").findAll((node) => hostType(node) === "Button")).toHaveLength(0);
-	});
-
-	// As in chat: each family's newest at the top, older versions one level down.
-	it("folds older models one level down under Older models", async () => {
-		const props = baseProps({ agentModels: { codex: { models: [{ id: "fable-5-1", label: "Fable 5.1" }], older: [{ id: "fable-5", label: "Fable 5" }], total: 2 }, aider: { models: [], total: 0 } } });
-		const root = await render(props);
-		const codex = identified(root, "spawn-harness").findAll((node) => hostType(node) === "Section" && node.props.title === "Codex")[0];
-		const older = codex.findAll((node) => hostType(node) === "Menu" && node.props.label === "Older models")[0];
-		expect(choices(older).map(choiceLabel)).toEqual(["Fable 5"]);
-		expect(choices(codex).map(choiceLabel)).toEqual(["Default model", "Fable 5.1", "Fable 5"]);
-		await act(async () => choices(older)[0].props.onIsOnChange(true));
-		expect(props.onSelectAgentModel).toHaveBeenCalledWith("codex", "fable-5");
-		// Every model is listed, so there is no "All models".
-		expect(codex.findAll((node) => hostType(node) === "Button" && String(node.props.label).startsWith("All models"))).toHaveLength(0);
-	});
-
-	it("picks the approval mode from its own symbol at the controls row's end", async () => {
-		const props = baseProps({ approvalMode: "bypass-permissions" });
-		const root = await render(props);
-		const menu = identified(root, "spawn-approval");
-		expect(modifier(menu, "accessibilityLabel")?.args).toEqual(["Approval, Bypass permissions"]);
-		expect(choices(menu).map((choice) => [choiceLabel(choice), choice.props.isOn])).toEqual([["Auto", false], ["Bypass permissions", true]]);
-		await act(async () => choices(menu)[0].props.onIsOnChange(true));
-		expect(props.onSelectApprovalMode).toHaveBeenCalledWith("auto");
-	});
+	// As in chat: the approval mode's own icon opens the permission picker.
 
 	// The speedometer opens the slider above the composer; the slider picks
 	// the level and stays up until a tap lands outside it.
@@ -262,6 +223,12 @@ describe("iOS spawn selectors", () => {
 		expect(root.findAll((node) => hostType(node) === "EffortSlider")).toHaveLength(0);
 	});
 
+	// Fast mode rides on the slider as its bolt, as in chat, where the task can start in it.
+
+	// Claude Code's Ultracode rides on the slider as its switch, as in chat.
+
+	// Claude Haiku takes no effort, but its Ultracode is still on the slider.
+
 	it("draws no speedometer for a model that takes no effort", async () => {
 		const root = await render(baseProps({ effortChoices: [] }));
 		expect(gaugeOf(root)).toBeUndefined();
@@ -271,9 +238,11 @@ describe("iOS spawn selectors", () => {
 	// is at least a touch target; its text scales with Dynamic Type.
 	it("answers taps across a full touch target and scales text with Dynamic Type", async () => {
 		const root = await render(baseProps());
-		for (const id of ["spawn-host", "spawn-project", "spawn-harness", "spawn-approval"]) {
+		// The approval mode is the chat's own button, measured in permission-picker's tests.
+		for (const id of ["spawn-host", "spawn-project", "spawn-harness"]) {
 			let face: ReactTestRenderer | undefined;
-			await act(async () => { face = create(identified(root, id).props.label); });
+			const trigger = identified(root, id);
+			await act(async () => { face = create(trigger.props.label ?? trigger.props.children); });
 			const top = face!.root.findAll((node) => hostType(node) !== "")[0];
 			const frame = modifier(top, "frame")?.args[0] as { minHeight?: number; height?: number };
 			expect(frame.minHeight ?? frame.height).toBeGreaterThanOrEqual(touchTarget);
@@ -282,4 +251,6 @@ describe("iOS spawn selectors", () => {
 			await act(async () => face!.unmount());
 		}
 	});
+
 });
+

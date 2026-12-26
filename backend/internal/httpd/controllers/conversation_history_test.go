@@ -516,11 +516,17 @@ func TestConversationHistoryRefusalsAreTypedNeverInternalErrors(t *testing.T) {
 		{"unsupported", chatsvc.ErrRollbackUnsupported, http.StatusConflict, "CHAT_ROLLBACK_UNSUPPORTED"},
 		{"files not restorable", fmt.Errorf("%w: no snapshot", chatsvc.ErrFilesNotRestorable), http.StatusConflict, "CHAT_ROLLBACK_FILES_UNAVAILABLE"},
 		{"files changed since the preview", chatsvc.ErrFilesChanged, http.StatusConflict, "CHAT_ROLLBACK_FILES_CHANGED"},
+		{"rollback across a reordered queue", fmt.Errorf("roll back: %w", chatsvc.ErrRollbackOutOfOrder), http.StatusConflict, "CHAT_ROLLBACK_OUT_OF_ORDER"},
 		{"provider refused", fmt.Errorf("%w: no", chatsvc.ErrProviderRefused), http.StatusConflict, "CHAT_PROVIDER_REFUSED"},
 		// A steer into a lost session is a refusal too, but the client needs the
 		// resume guidance rather than "the conversation is fine".
 		{"refusal for a lost provider session", fmt.Errorf("%w: %w", chatsvc.ErrProviderRefused,
 			fmt.Errorf("%w: Session not found", ports.ErrChatProviderSessionLost)), http.StatusConflict, "CHAT_PROVIDER_SESSION_LOST"},
+		{"diverged rollback", fmt.Errorf("roll back: %w", ports.ErrChatRollbackDiverged), http.StatusConflict, "CHAT_ROLLBACK_DIVERGED"},
+		{"unconfirmed rollback", fmt.Errorf("roll back: %w", ports.ErrChatRollbackUnconfirmed), http.StatusConflict, "CHAT_ROLLBACK_UNCONFIRMED"},
+		// A prompt refused while a rollback is unsettled needs the way out.
+		{"refusal for an unsettled rollback", fmt.Errorf("%w: %w", chatsvc.ErrProviderRefused,
+			ports.ErrChatRollbackUnconfirmed), http.StatusConflict, "CHAT_ROLLBACK_UNCONFIRMED"},
 		{"no controller", chatsvc.ErrNoController, http.StatusConflict, "CHAT_CONTROLLER_NOT_READY"},
 		{"replacement intake held", fmt.Errorf("wrapped: %w", domain.ErrReplacementIntakeFenced), http.StatusConflict, "ORCHESTRATOR_REPLACEMENT_INTAKE_FENCED"},
 		{"replacement active", domain.ErrReplacementInProgress, http.StatusConflict, "ORCHESTRATOR_REPLACEMENT_IN_PROGRESS"},

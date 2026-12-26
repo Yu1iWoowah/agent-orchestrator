@@ -7,13 +7,13 @@ A fork copies a session as one of its turns left it into a new session. The fork
 
 ## Fork a session
 
-In a Chat session, finished turns show **Fork** beside Copy and Roll back. Click it and the fork opens straight away as its own session, named "Fork of *title*". A later fork of the same session is "Fork 2 of *title*", and forking a fork counts against the first session's title.
+In a Chat session, a finished turn has icon buttons under it to copy it, roll back to it and fork it. Hover a button to see what it does. Click the fork icon and the fork opens straight away as its own session, named "Fork of *title*". A later fork of the same session is "Fork 2 of *title*", and forking a fork counts against the first session's title.
 
 - Claude Code and Codex can be forked at any finished turn.
 - Other agents can be forked at their latest turn only.
 - Terminal sessions have no turn rows: choose **Fork session** from the session's menu (⋮ beside its name, or right-click it in the sidebar). They are forked at their current state.
 
-Every agent can be forked. An agent that can copy its own conversation gives the fork that copy. For one that can't, the fork starts a fresh agent and gives it the original's conversation as text: the turns AO recorded, the files that changed, the session's artifacts and, for a terminal session, the end of its screen. Long conversations are shortened to fit, keeping the latest turn whole, and the fork's agent can read the rest with `ao session history <original-id>`. These forks say **Conversation copied as text** in the inspector, and a new Chat fork says so above the composer until its first message.
+Every agent can be forked. An agent that can copy its own conversation gives the fork that copy. For one that can't, the fork starts a fresh agent and gives it the original's conversation as text: the turns Orchestrator recorded, the files that changed, the session's artifacts and, for a terminal session, the end of its screen. Long conversations are shortened to fit, keeping the latest turn whole, and the fork's agent can read the rest with `ao session history <original-id>`. These forks say **Conversation copied as text** in the inspector, and a new Chat fork says so above the composer until its first message.
 
 From the CLI:
 
@@ -37,7 +37,7 @@ When Fork is greyed out, its tooltip, or the line under **Fork session** in the 
 | Attachments and artifacts | Copies, so editing them in the fork leaves the original's alone |
 | Agent and settings | The original's agent, model, effort, permissions, and account |
 
-Files from an older turn come from the snapshot AO saves before each turn. A turn from before this version of AO has no snapshot and can't be forked.
+Files from an older turn come from the snapshot Orchestrator saves before each turn. A turn from before Orchestrator saved these snapshots has none and can't be forked.
 
 ## The original's pull requests
 

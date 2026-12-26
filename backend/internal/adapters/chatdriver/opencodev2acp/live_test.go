@@ -58,8 +58,8 @@ func TestLiveOpenCodeV2ACPSteering(t *testing.T) {
 		}
 		binary = resolved
 	}
-	model := newScriptedModel(t)
-	isolateOpenCodeV2(t, binary, model.url)
+	model := newScriptedModel(t, "")
+	isolateOpenCodeV2(t, binary, model.url, "lab")
 
 	conversation, err := New(opencodev2.New(), nil).Start(ctx, ports.ChatStartConfig{
 		SessionID: "live-opencode-v2-steer", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
@@ -181,10 +181,14 @@ func (m *scriptedModel) request(index int) scriptedRequest {
 // check first." gets one six-second shell command; guidance marked STEER-ME
 // gets a reply that proves the model saw it. Requests without tools are AO's
 // and OpenCode's helper calls (titles) and are not counted.
-func newScriptedModel(t *testing.T) *scriptedModel {
+func newScriptedModel(t *testing.T, requiredKey string) *scriptedModel {
 	t.Helper()
 	model := &scriptedModel{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requiredKey != "" && r.Header.Get("Authorization") != "Bearer "+requiredKey {
+			http.Error(w, "wrong disposable credential", http.StatusUnauthorized)
+			return
+		}
 		var body struct {
 			Tools    []json.RawMessage `json:"tools"`
 			Messages []struct {
@@ -252,7 +256,7 @@ func newScriptedModel(t *testing.T) *scriptedModel {
 
 // isolateOpenCodeV2 gives OpenCode a temporary HOME and XDG directories holding
 // only the scripted provider, and puts the chosen binary first on PATH.
-func isolateOpenCodeV2(t *testing.T, binary, modelURL string) {
+func isolateOpenCodeV2(t *testing.T, binary, modelURL, apiKey string) {
 	t.Helper()
 	root := t.TempDir()
 	bin := filepath.Join(root, "bin")
@@ -265,12 +269,16 @@ func isolateOpenCodeV2(t *testing.T, binary, modelURL string) {
 	if err := os.Symlink(binary, filepath.Join(bin, "opencode")); err != nil {
 		t.Fatal(err)
 	}
+	providerSettings := map[string]string{"baseURL": modelURL + "/v1"}
+	if apiKey != "" {
+		providerSettings["apiKey"] = apiKey
+	}
 	settings, _ := json.Marshal(map[string]any{
 		"update": "disable",
 		"model":  "lab/m",
 		"providers": map[string]any{"lab": map[string]any{
 			"name": "Lab", "package": "aisdk:@ai-sdk/openai-compatible",
-			"settings": map[string]string{"apiKey": "lab", "baseURL": modelURL + "/v1"},
+			"settings": providerSettings,
 			"models": map[string]any{"m": map[string]any{
 				"name": "Lab", "capabilities": map[string]any{"tools": true, "input": []string{"text", "image"}, "output": []string{"text"}},
 				"cost": map[string]int{"input": 0, "output": 0}, "limit": map[string]int{"context": 100000, "output": 10000},
@@ -290,6 +298,12 @@ func isolateOpenCodeV2(t *testing.T, binary, modelURL string) {
 	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin:/bin")
+	t.Setenv("AO_OPENCODE_V2_AUTH_SOURCE_HOME", "")
+	t.Setenv("OPENCODE_DB", "opencode.db")
+	t.Setenv("OPENCODE_DATA_DIR", "")
+	t.Setenv("OPENCODE_CONFIG", "")
+	t.Setenv("OPENCODE_CONFIG_DIR", "")
+	t.Setenv("OPENCODE_DISABLE_MODELS_FETCH", "1")
 	t.Setenv("OPENCODE_DISABLE_AUTOUPDATE", "true")
 	t.Setenv("OPENCODE_MODELS_PATH", models)
 	t.Setenv("OPENCODE_CONFIG_CONTENT", "")

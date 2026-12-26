@@ -414,9 +414,10 @@ func TestInterruptCommitsBatchedDeltasBeforeSettlingTheTurn(t *testing.T) {
 		h.ctrl.Generation(), "stale-turn-id", providerTurnID, h.now()); err != nil {
 		t.Fatalf("AdoptProviderTurn: %v", err)
 	}
-	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: providerTurnID, ProviderItemID: "msg", Delta: "first"})
+	const opening = "opening text past the immediate flush threshold"
+	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: providerTurnID, ProviderItemID: "msg", Delta: opening})
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
-		return len(s.Messages) == 1 && s.Messages[0].Text == "first"
+		return len(s.Messages) == 1 && s.Messages[0].Text == opening
 	})
 	h.conv.emit(ports.ChatEvent{Kind: ports.ChatEventMessageDelta, ProviderTurnID: providerTurnID, ProviderItemID: "msg", Delta: " pending"})
 	for deadline := time.Now().Add(5 * time.Second); len(h.conv.events) > 0; {
@@ -433,7 +434,7 @@ func TestInterruptCommitsBatchedDeltasBeforeSettlingTheTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Messages) != 1 || snapshot.Messages[0].Text != "first pending" || snapshot.Messages[0].Streaming {
+	if len(snapshot.Messages) != 1 || snapshot.Messages[0].Text != opening+" pending" || snapshot.Messages[0].Streaming {
 		t.Fatalf("reply when Stop returned = %+v, want all received text, settled", snapshot.Messages)
 	}
 	if err := h.svc.Stop(ctx, testSession); err != nil {

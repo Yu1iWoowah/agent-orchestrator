@@ -48,6 +48,7 @@ vi.mock("../stores/terminal-shell-store", () => ({
 import {
 	adoptedShellHandle,
 	reloadCloudShellTerminalsForTest,
+	resetFailedShellTerminalsForTest,
 	type ShellTerminal,
 	shellTerminalsQueryKey,
 	shellTerminalsQueryKeyForHost,
@@ -105,6 +106,7 @@ beforeEach(() => {
 	}
 	cloudResumeMock.mockReset();
 	cloudResumeMock.mockResolvedValue({ session: { desiredState: "running" } });
+	resetFailedShellTerminalsForTest();
 	isWindowsMock.mockReturnValue(false);
 	shellStoreMock.load.mockClear();
 	shellStoreMock.setPreference.mockClear();
@@ -266,6 +268,7 @@ describe("useOpenShellTerminal", () => {
 		});
 		await waitFor(() => expect(shellStoreMock.setPreference).toHaveBeenCalledWith({ kind: "auto" }));
 	});
+
 
 	it("creates cloud shell metadata without asking the local daemon", async () => {
 		const queryClient = new QueryClient({

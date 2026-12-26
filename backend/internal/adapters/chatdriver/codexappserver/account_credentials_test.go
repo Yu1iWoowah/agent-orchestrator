@@ -79,7 +79,7 @@ func TestPersistentManagedAccountStartsWithFileStore(t *testing.T) {
 			t.Setenv(key, "fake-ambient-credential")
 			env[key] = "fake-project-credential"
 		}
-		_, _, _ = d.connectSession(context.Background(), "session-1", "/fake/data", "/fake/workspace", env, prepare, "", false)
+		_, _, _ = d.connectSession(context.Background(), "session-1", "/fake/data", "/fake/workspace", env, prepare, "", false, false)
 		if !called {
 			t.Fatal("persistent host was not reached")
 		}

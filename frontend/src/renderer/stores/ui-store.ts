@@ -1,9 +1,11 @@
 import type { ProjectDocumentTarget } from "../lib/session-links";
+import type { ToastArt } from "../components/ui/toast-art";
 import { create } from "zustand";
 import { aoBridge } from "../lib/bridge";
 import { developerModeStorageKey, readStoredWindowTranslucency, windowTranslucencyStorageKey } from "../lib/window-translucency";
 import { applyPointerCursor, pointerCursorStorageKey, readStoredPointerCursor } from "../lib/pointer-cursor";
 import { sessionUiKey } from "../lib/hosts";
+import { markCloudTried } from "../lib/cloud-tried";
 import type { ProjectSettingsSection as ProjectFormSection } from "../components/ProjectSettingsForm";
 import type { TerminalTarget } from "../types/terminal";
 import type { TerminalClickMode } from "../lib/terminal-mouse";
@@ -49,12 +51,13 @@ export type GlobalSettingsSection =
 	| "shortcuts"
 	| "browserProfiles"
 	| "computerUse"
+	| "dictation"
 	| "diagnostics"
 	| "updates"
 	| "help";
 
 /** Project settings pages. */
-export type ProjectSettingsSection = ProjectFormSection | "environment" | "scripts" | "repositories" | "instructions" | "sharing";
+export type ProjectSettingsSection = ProjectFormSection | "environment" | "secrets" | "scripts" | "repositories" | "instructions" | "sharing";
 
 /** Which failure a "Show diagnostics" shortcut is about: the job it produced,
  * if any, and the error the user saw. */
@@ -90,8 +93,12 @@ export type SettingsModal =
 
 /** Worker detail view toggles — Changes (Git rail) is the default. */
 export type WorkbenchTab = "changes" | "files" | "terminal";
-/** A tab's id: a panel, or one pull request's own tab (`pr:<url>`), so several can be open at once. */
-export type InspectorView = "summary" | "reviews" | "browser" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}`;
+/** A tab's id: a panel, one pull request's own tab (`pr:<url>`) or one worker session's chat (`session:<id>`), so several can be open at once. */
+export type InspectorView = "summary" | "reviews" | "browser" | "desktop" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "pr" | "pullRequests" | "computerUse" | `pr:${string}` | `browser:${string}` | `session:${string}`;
+
+export function isBrowserInspectorView(view: InspectorView | undefined | null): boolean {
+	return view === "browser" || Boolean(view?.startsWith("browser:"));
+}
 
 /**
  * A background task listed in the side panel's Background tasks tab. `task` is
@@ -223,14 +230,20 @@ export type GlobalToast = {
 	/** Zero keeps the toast visible until explicitly dismissed. */
 	durationMs?: number;
 	dedupeKey?: string;
-	/** One button on the toast, such as Undo or Open; pressing it dismisses the toast. */
-	action?: { label: string; run: () => void };
+	/** One button on the toast, such as Undo or Open; pressing it dismisses the toast unless `keepOpen`, for work the toast then reports on. */
+	action?: { label: string; run: () => void; keepOpen?: boolean; busy?: boolean };
+	/** Pressing the card itself runs this, then dismisses the toast. */
+	onOpen?: () => void;
+	/** Closing the card with × or a swipe runs this, such as reading the notification it announced. A timeout does not. */
+	onDismiss?: () => void;
+	/** The tile at the toast's start; defaults to the tone's mark. */
+	art?: ToastArt;
 	/** One line until hovered or focused: the body opens on hover or keyboard focus, and the action is the ✕. */
 	compact?: boolean;
 	nonce: number;
 };
 
-export type GlobalToastOptions = Pick<GlobalToast, "tone" | "placement" | "dismissible" | "durationMs" | "dedupeKey" | "action" | "compact">;
+export type GlobalToastOptions = Pick<GlobalToast, "tone" | "placement" | "dismissible" | "durationMs" | "dedupeKey" | "action" | "onOpen" | "onDismiss" | "art" | "compact">;
 
 export type WorkspaceFileOpenRequest = {
 	sessionId: string;
@@ -290,8 +303,10 @@ export type LoginReturn = {
 
 /** What the archive modal shows. */
 export type ArchiveModalRequest = {
+	scope?: "workers" | "all";
 	/** The project it starts scoped to; unset shows every project on the host. */
 	projectId?: string;
+	cloudProject?: boolean;
 	hostId?: string;
 	/** Prefills the search. */
 	query?: string;
@@ -307,6 +322,7 @@ export type ArchiveModalRequest = {
 
 // Monotonic across closes, so a request is never mistaken for the last one.
 let archiveModalNonce = 0;
+let newTaskRequestNonce = 0;
 
 // Selection (which project/session is open) now lives in the URL — the router
 // is the single source of truth, read via route params. This store holds only
@@ -322,6 +338,7 @@ export type UiState = {
 	isCommandPaletteOpen: boolean;
 	/** The new chat page has sent its first message and is waiting to hand off to the session. */
 	newChatSending: boolean;
+	startingStandaloneTitle?: string;
 	settingsModal: SettingsModal | null;
 	accountLogin: string | null;
 	themePreference: ThemePreference;
@@ -343,8 +360,8 @@ export type UiState = {
 	pointerCursor: boolean;
 	/** The PR view: a PR's own tab, its comments, stacks and actions. Only takes effect in Developer mode. Default off. */
 	prView: boolean;
-	/** Compact Quick Details panel, left chat scroll scrubber, and modular right-sidebar tabs. Only takes effect in Developer mode. Default on; only an explicit "false" turns it off. */
-	modularSidebar: boolean;
+	/** Developer Mode preview of the reworked notifications. Off by default; see lib/notifications-revamp. */
+	notificationsRevamp: boolean;
 	/** Developer Mode, macOS only: blur the desktop behind a translucent window. */
 	windowTranslucency: boolean;
 	/** Copy the terminal selection to the clipboard on mouse-up, like native terminals. Default on. */
@@ -362,6 +379,7 @@ export type UiState = {
 	chatSendKeyMode: ChatSendKeyMode;
 	chatFollowUpMode: ChatFollowUpMode;
 	navigationGestures: boolean;
+	prSettingsHintSeen: boolean;
 	/** Typeset `$…$`, `$$…$$`, `\(…\)` and `\[…\]` in markdown. Default off: a lone `$` is also currency. */
 	renderMath: boolean;
 	/** Show each project's repository owner avatar in the sidebar instead of a folder. Default on. */
@@ -384,7 +402,7 @@ export type UiState = {
 	// every request so a repeat press (even for the same project) still re-fires;
 	// the always-mounted NewTaskNavigator consumes it by opening the new chat
 	// page. Selection still lives in the URL — this is a one-shot action.
-	newTaskRequest: { projectId: string; hostId?: string; report?: boolean; nonce: number } | null;
+	newTaskRequest: { projectId: string; hostId?: string; cloudProject?: boolean; report?: boolean; nonce: number } | null;
 	// Bumped after writing the new chat draft from outside the page, so an open
 	// composer reloads it.
 	newChatDraftRevision: number;
@@ -446,7 +464,7 @@ export type UiState = {
 	setSplitPanes: (enabled: boolean) => void;
 	setPointerCursor: (enabled: boolean) => void;
 	setPRView: (enabled: boolean) => void;
-	setModularSidebar: (enabled: boolean) => void;
+	setNotificationsRevamp: (enabled: boolean) => void;
 	setWindowTranslucency: (enabled: boolean) => void;
 	setTerminalCopyOnSelect: (enabled: boolean) => void;
 	setTerminalClickMode: (mode: TerminalClickMode) => void;
@@ -454,6 +472,7 @@ export type UiState = {
 	setChatSendKeyMode: (mode: ChatSendKeyMode) => void;
 	setChatFollowUpMode: (mode: ChatFollowUpMode) => void;
 	setNavigationGestures: (enabled: boolean) => void;
+	markPrSettingsHintSeen: () => void;
 	setRenderMath: (enabled: boolean) => void;
 	setProjectAvatars: (enabled: boolean) => void;
 	/** True while the restart-to-update confirmation is open. */
@@ -468,6 +487,8 @@ export type UiState = {
 	/** `options` as a string is the owning daemon's host ID (remote projects). */
 	openProjectSettings: (projectId: string, options?: string | { section?: ProjectSettingsSection; cloudOrgId?: string; hostId?: string }) => void;
 	closeSettings: () => void;
+	/** Closes Settings entirely, including project settings it was opened over. */
+	leaveSettings: () => void;
 	loginReturn: LoginReturn | null;
 	/** Remember a chat whose agent refused its login while that login is fixed. */
 	startLoginReturn: (intent: Omit<LoginReturn, "loggedInAt" | "settled" | "turnId">) => void;
@@ -530,7 +551,7 @@ export type UiState = {
 	/** Remembers how the session's Artifacts view was left. */
 	setArtifactsView: (sessionId: string, view: RememberedArtifactsView) => void;
 	setCommandPaletteOpen: (open: boolean) => void;
-	setNewChatSending: (sending: boolean) => void;
+	setNewChatSending: (sending: boolean, startingStandaloneTitle?: string) => void;
 	setProjectRestarting: (projectId: string, restarting: boolean, hostId?: string) => void;
 	setProjectProvisioning: (projectId: string, provisioning: boolean, hostId?: string) => void;
 	setAutoStartOrchestrator: (projectId: string, autoStart: boolean) => void;
@@ -540,7 +561,8 @@ export type UiState = {
 	showGlobalToast: (title: string, body?: string, style?: GlobalToast["tone"] | GlobalToast["placement"] | GlobalToastOptions) => void;
 	dismissGlobalToast: (nonce: number) => void;
 	clearGlobalToast: () => void;
-	requestNewTask: (projectId: string, hostId?: string, options?: { report?: boolean }) => void;
+	requestNewTask: (projectId: string, hostId?: string, options?: { cloudProject?: boolean; report?: boolean }) => void;
+	clearNewTaskRequest: () => void;
 	openArchive: (request: Omit<ArchiveModalRequest, "nonce">) => void;
 	closeArchive: () => void;
 	requestWorkspaceFileOpen: (sessionId: string, path: string, hostId?: string, source?: "artifact", line?: number) => void;
@@ -571,13 +593,14 @@ const autoUpdateRemoteHostsStorageKey = "ao.autoUpdateRemoteHosts";
 const diagnosticsStorageKey = "ao.diagnostics";
 const splitPanesStorageKey = "ao.splitPanes";
 const prViewStorageKey = "ao.prView";
-const modularSidebarStorageKey = "ao.modularSidebar";
+export const notificationsRevampStorageKey = "ao.notificationsRevamp";
 const terminalCopyOnSelectStorageKey = "ao.terminalCopyOnSelect";
 const terminalClickModeStorageKey = "ao.terminalClickMode";
 const terminalSelectHintShownStorageKey = "ao.terminalSelectHintShown";
 const chatSendKeyModeStorageKey = "ao.chatSendKeyMode";
 const chatFollowUpModeStorageKey = "ao.chatFollowUpMode";
 const navigationGesturesStorageKey = "ao.navigationGestures";
+export const prSettingsHintSeenStorageKey = "ao.prSettingsHintSeen";
 const renderMathStorageKey = "ao.renderMath";
 const projectAvatarsStorageKey = "ao.projectAvatars";
 // The retired Developer Mode opt-out from the old left sidebar. Ignored, and
@@ -669,10 +692,25 @@ function inspectorState(sessions: Record<string, InspectorSessionState>, session
 export function normalizeInspectorOpenTabs(openTabs?: InspectorView[], includeView?: InspectorView): InspectorView[] {
 	const result: InspectorView[] = [];
 	// A session with no saved tabs yet starts on Summary.
+	const hasSpecificBrowserTab = Boolean(includeView?.startsWith("browser:") && includeView !== "browser:__pending__")
+		|| Boolean(openTabs?.some((tab) => tab.startsWith("browser:") && tab !== "browser:__pending__"));
+	const replacingPendingBrowserTab = Boolean(includeView?.startsWith("browser:") && includeView !== "browser:__pending__");
 	for (const tab of openTabs ?? ["summary"]) {
+		if (tab === "browser" && hasSpecificBrowserTab) {
+			if (includeView?.startsWith("browser:") && !result.includes(includeView)) {
+				result.push(includeView);
+			}
+			continue;
+		}
+		if (tab === "browser:__pending__" && replacingPendingBrowserTab) {
+			if (includeView && !result.includes(includeView)) {
+				result.push(includeView);
+			}
+			continue;
+		}
 		if (!result.includes(tab)) result.push(tab);
 	}
-	if (includeView && !result.includes(includeView)) {
+	if (includeView && !(includeView === "browser" && hasSpecificBrowserTab) && !result.includes(includeView)) {
 		result.push(includeView);
 	}
 	if (result.length === 0) result.push("summary");
@@ -692,11 +730,6 @@ export function mergeVisibleInspectorTabOrder(openTabs: InspectorView[], ordered
 		if (!merged.includes(tab)) merged.push(tab);
 	}
 	return normalizeInspectorOpenTabs(merged);
-}
-
-export function inspectorOpenTabs(sessions: Record<string, InspectorSessionState>, sessionId: string): InspectorView[] {
-	const current = sessions[sessionId];
-	return normalizeInspectorOpenTabs(current?.openTabs, current?.view);
 }
 
 /** Opening a session keeps the inspector closed until the user (or a browser
@@ -783,7 +816,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	splitPanes: getLocalStorage()?.getItem(splitPanesStorageKey) === "true",
 	pointerCursor: readStoredPointerCursor(),
 	prView: getLocalStorage()?.getItem(prViewStorageKey) === "true",
-	modularSidebar: getLocalStorage()?.getItem(modularSidebarStorageKey) !== "false",
+	notificationsRevamp: getLocalStorage()?.getItem(notificationsRevampStorageKey) === "true",
 	windowTranslucency: readStoredWindowTranslucency(),
 	terminalCopyOnSelect: initialTerminalCopyOnSelect(),
 	terminalClickMode: initialTerminalClickMode(),
@@ -791,6 +824,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	chatSendKeyMode: initialChatSendKeyMode(),
 	chatFollowUpMode: initialChatFollowUpMode(),
 	navigationGestures: getLocalStorage()?.getItem(navigationGesturesStorageKey) !== "false",
+	prSettingsHintSeen: getLocalStorage()?.getItem(prSettingsHintSeenStorageKey) === "true",
 	renderMath: getLocalStorage()?.getItem(renderMathStorageKey) === "true",
 	projectAvatars: initialProjectAvatars(),
 	restartingProjectIds: new Set<string>(),
@@ -946,9 +980,13 @@ export const useUiStore = create<UiState>((set, get) => ({
 		getLocalStorage()?.setItem(prViewStorageKey, String(prView));
 		set({ prView });
 	},
-	setModularSidebar: (modularSidebar) => {
-		getLocalStorage()?.setItem(modularSidebarStorageKey, String(modularSidebar));
-		set({ modularSidebar });
+	setNotificationsRevamp: (notificationsRevamp) => {
+		try {
+			getLocalStorage()?.setItem(notificationsRevampStorageKey, String(notificationsRevamp));
+		} catch {
+			// The choice still applies for this run.
+		}
+		set({ notificationsRevamp });
 	},
 	setWindowTranslucency: (windowTranslucency) => {
 		getLocalStorage()?.setItem(windowTranslucencyStorageKey, String(windowTranslucency));
@@ -957,6 +995,14 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setNavigationGestures: (navigationGestures) => {
 		getLocalStorage()?.setItem(navigationGesturesStorageKey, String(navigationGestures));
 		set({ navigationGestures });
+	},
+	markPrSettingsHintSeen: () => {
+		try {
+			getLocalStorage()?.setItem(prSettingsHintSeenStorageKey, "true");
+		} catch {
+			// Storage full or blocked: still dismiss in memory so settings can open.
+		}
+		set({ prSettingsHintSeen: true });
 	},
 	setRenderMath: (renderMath) => {
 		getLocalStorage()?.setItem(renderMathStorageKey, String(renderMath));
@@ -988,7 +1034,11 @@ export const useUiStore = create<UiState>((set, get) => ({
 	},
 	updateInstallPromptOpen: false,
 	moveSessionTarget: null,
-	openMoveSession: (session) => set({ moveSessionTarget: session }),
+	openMoveSession: (session) => {
+		// Any move, from any surface, counts as trying Cloud on this project.
+		markCloudTried(session.workspaceId);
+		set({ moveSessionTarget: session });
+	},
 	closeMoveSession: () => set({ moveSessionTarget: null }),
 	openUpdateInstallPrompt: () => set({ updateInstallPromptOpen: true }),
 	closeUpdateInstallPrompt: () => set({ updateInstallPromptOpen: false }),
@@ -1013,6 +1063,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	})),
 	openProjectSettings: (projectId, options) => {
 		const hostId = typeof options === "string" ? options : options?.hostId;
+		if (!get().prSettingsHintSeen) get().markPrSettingsHintSeen();
 		set({
 			accountLogin: null,
 			settingsModal: {
@@ -1028,6 +1079,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		accountLogin: null,
 		settingsModal: state.settingsModal?.scope === "global" ? state.settingsModal.returnTo ?? null : null,
 	})),
+	leaveSettings: () => set({ accountLogin: null, settingsModal: null }),
 	loginReturn: null,
 	startLoginReturn: (intent) => set({ loginReturn: intent }),
 	completeLoginReturn: (agentId, hostId, accountId) => set((state) => {
@@ -1155,7 +1207,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 	setInspectorView: (sessionId, view) =>
 		set((state) => {
 			const current = inspectorState(state.inspectorSessions, sessionId);
-			const browserUnseen = view === "browser" ? false : current.browserUnseen;
+			const browserUnseen = isBrowserInspectorView(view) ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
 			const canvasUnseen = view === "canvas" ? false : current.canvasUnseen;
 			const computerUseUnseen = view === "computerUse" ? false : current.computerUseUnseen;
@@ -1171,7 +1223,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 		set((state) => {
 			const current = inspectorState(state.inspectorSessions, sessionId);
 			const openTabs = normalizeInspectorOpenTabs(current.openTabs, view);
-			const browserUnseen = view === "browser" ? false : current.browserUnseen;
+			const browserUnseen = isBrowserInspectorView(view) ? false : current.browserUnseen;
 			const artifactsUnseen = view === "artifacts" ? false : current.artifactsUnseen;
 			const canvasUnseen = view === "canvas" ? false : current.canvasUnseen;
 			const computerUseUnseen = view === "computerUse" ? false : current.computerUseUnseen;
@@ -1463,7 +1515,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 			return { inspectorSessions: { ...state.inspectorSessions, [sessionId]: { ...current, artifactsView: view } } };
 		}),
 	setCommandPaletteOpen: (isCommandPaletteOpen) => set({ isCommandPaletteOpen }),
-	setNewChatSending: (newChatSending) => set({ newChatSending }),
+	setNewChatSending: (newChatSending, startingStandaloneTitle) => set({ newChatSending, startingStandaloneTitle }),
 	setProjectRestarting: (projectId, restarting, hostId) =>
 		set((state) => {
 			const restartingProjectIds = new Set(state.restartingProjectIds);
@@ -1523,10 +1575,18 @@ export const useUiStore = create<UiState>((set, get) => ({
 			const tone = options?.tone ?? (style === "error" || style === "info" || style === "success" ? style : "info");
 			const placement = options?.placement ?? (style === "top-center" || style === "bottom-right" || style === "bottom-center" ? style : "bottom-right");
 			const toast = { title, body, tone, placement, nonce, ...options };
-			const globalToasts = toast.dedupeKey
-				? state.globalToasts.filter((existing) => existing.dedupeKey !== toast.dedupeKey)
-				: state.globalToasts;
-			return { globalToast: toast, globalToasts: [...globalToasts, toast], globalToastSequence: nonce };
+			// With the Notifications revamp, a toast with the key of one still showing
+			// replaces it where it is, so work it reports on updates in place instead
+			// of jumping to the front.
+			const index = toast.dedupeKey && state.developerMode && state.notificationsRevamp
+				? state.globalToasts.findIndex((existing) => existing.dedupeKey === toast.dedupeKey)
+				: -1;
+			const globalToasts = index !== -1
+				? state.globalToasts.map((existing, i) => (i === index ? toast : existing))
+				: toast.dedupeKey
+					? [...state.globalToasts.filter((existing) => existing.dedupeKey !== toast.dedupeKey), toast]
+					: [...state.globalToasts, toast];
+			return { globalToast: toast, globalToasts, globalToastSequence: nonce };
 		});
 		// Every error toast in the app passes through here, so this one line counts them all.
 	},
@@ -1548,8 +1608,12 @@ export const useUiStore = create<UiState>((set, get) => ({
 			);
 			return;
 		}
-		set((state) => ({ newTaskRequest: { projectId, hostId, report: options?.report, nonce: (state.newTaskRequest?.nonce ?? 0) + 1 } }));
+		set((state) => {
+			newTaskRequestNonce = Math.max(newTaskRequestNonce, state.newTaskRequest?.nonce ?? 0) + 1;
+			return { newTaskRequest: { projectId, hostId, cloudProject: options?.cloudProject, report: options?.report, nonce: newTaskRequestNonce } };
+		});
 	},
+	clearNewTaskRequest: () => set((state) => (state.newTaskRequest ? { newTaskRequest: null } : state)),
 	openArchive: (request) =>
 		set(() => {
 			archiveModalNonce += 1;

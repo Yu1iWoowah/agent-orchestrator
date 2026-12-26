@@ -1,10 +1,10 @@
+import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useDiagnosticCommit } from "../lib/app-diagnostics-registry";
 import { componentObservation } from "../lib/app-diagnostics-projectors";
 import { useQueryClient } from "@tanstack/react-query";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
-import { paidPlanBadge, useCloudBilling } from "../hooks/useCloudBilling";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams, useRouterState } from "@tanstack/react-router";
+import { useNavigate, useParams, useRouter, useRouterState } from "@tanstack/react-router";
 import {
 	DndContext,
 	KeyboardSensor,
@@ -43,8 +43,8 @@ import {
 	Smartphone,
 	Trash2,
 	TriangleAlert,
-	User,
 	ArrowLeft,
+	User,
 } from "@/components/app-icons";
 import {
 	createContext,
@@ -90,6 +90,7 @@ import {
 import { SessionContextMenuItems, useCopyToClipboard } from "./SessionContextMenuItems";
 import { prefetchEditorHandoffState } from "../hooks/useEditorHandoff";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
+import { nestStackedSessions, reorderById, type SidebarStackPlacement } from "../lib/sidebar-stack";
 import { isArchivedSession } from "../lib/standalone-archive";
 import { apiErrorCode, hasTrustedApiBaseUrl } from "../lib/api-client";
 import { useEdgeFade } from "../hooks/useEdgeFade";
@@ -163,7 +164,8 @@ import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { useSessionImportStore } from "../stores/session-import-store";
 import { isSessionUnread, sessionReadKey, useSessionReadStore, useSessionUnread } from "../stores/session-read-store";
 import { useOrchestratorReplyState } from "../stores/orchestrator-reply-store";
-import { applyOrder, EMPTY_GROUP_ORDER, type GroupOrder, isPinnedWorker, orderGroupSessions, pinnedFirst, pruneGroupOrder, splitGroupOrder } from "../lib/sidebar-order";
+import { isUrgentMarker, useSidebarGroup } from "../hooks/useSidebarGroup";
+import { applyOrder, isPinnedWorker, pinnedFirst, splitGroupOrder } from "../lib/sidebar-order";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { SessionArchiveDialog, type SessionArchiveChoice } from "./SessionArchiveDialog";
@@ -174,10 +176,10 @@ import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
 import { useCloudSession } from "../lib/cloud-session";
 import type { RemoteHost } from "../hooks/useRemoteHosts";
 import { orchestratorNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
+import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
 import { sessionUiKey } from "../lib/hosts";
 import { openPR } from "../lib/pr-tabs";
-import { modularSidebarEnabled } from "../lib/modular-sidebar";
-import { prViewEnabled } from "../lib/pr-view";
+import { stopOwnPointerDown } from "../lib/row-actions-events";
 import { RemoteHostsSection } from "./RemoteHostsSection";
 
 // macOS paints framed chrome: the fixed TitlebarNav cluster carries the
@@ -340,16 +342,6 @@ function reorderAtProjectBoundary(
 	return next.every((id, index) => id === ids[index]) ? null : next;
 }
 
-function reorderById(ids: string[], activeId: string, overId: string): string[] | null {
-	if (activeId === overId) return null;
-	const from = ids.indexOf(activeId);
-	const to = ids.indexOf(overId);
-	if (from < 0 || to < 0) return null;
-	const next = [...ids];
-	const [moved] = next.splice(from, 1);
-	next.splice(to, 0, moved);
-	return next;
-}
 
 function useGrabbingCursor(active: boolean) {
 	useEffect(() => {
@@ -402,20 +394,6 @@ const SIDEBAR_SESSIONS_LIMIT = 5;
 /** Section scrollers fill the height their flex parent leaves them and scroll inside it. */
 const SECTION_SCROLLER_CLASS =
 	"scrollbar-none overflow-y-auto overflow-x-hidden overscroll-contain group-data-[collapsible=icon]:overflow-visible";
-
-/** How many of a group's ordered sessions are pinned: they lead the list. */
-function leadingPinnedCount(sessions: readonly WorkspaceSession[]): number {
-	const index = sessions.findIndex((session) => !isPinnedWorker(session));
-	return index === -1 ? sessions.length : index;
-}
-
-/** A group's saved drag order. When a listed session gains or loses its pin,
- *  it leaves the saved part it was in, so a repin sorts by pin time again. */
-function useGroupOrder(visibleSessions: readonly WorkspaceSession[]) {
-	const [order, setOrder] = useState<GroupOrder>(EMPTY_GROUP_ORDER);
-	useEffect(() => setOrder((current) => pruneGroupOrder(current, visibleSessions)), [visibleSessions]);
-	return [order, setOrder] as const;
-}
 
 /** Caps a sidebar list at `limit` behind Show more/less. The cap lifts on its
  *  own when the active item sits past it, until the user collapses it again. */
@@ -621,20 +599,7 @@ function useSelection() {
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
 const centerPanelEdge = () => document.querySelector(".center-panel-surface");
 
-// A marker that asks the user to act now: the agent's question, or the red alert.
-function isUrgentMarker(marker: ReturnType<typeof getSessionRowIndicator>): boolean {
-	return marker === "input" || marker === "attention";
-}
 
-// Rows with a question or the red alert sit above the rest, but only in the
-// default order: once the user has dragged rows into their own order, it wins.
-// Stable, so the order still holds within each group.
-function floatAttention(sessions: WorkspaceSession[], hasManualOrder: boolean): WorkspaceSession[] {
-	if (hasManualOrder) return sessions;
-	const flagged = sessions.filter((session) => isUrgentMarker(getSessionRowIndicator(session)));
-	if (flagged.length === 0 || flagged.length === sessions.length) return sessions;
-	return [...flagged, ...sessions.filter((session) => !flagged.includes(session))];
-}
 
 // The icons a row or a collapsed project can show, plus the working
 // spinner. 12px with a -2px side margin, so the slot is the 8px the old dot used.
@@ -1018,10 +983,12 @@ export const Sidebar = memo(function Sidebar({
 	// gets its own Sessions section above the project list rather than a
 	// project row appended to the end of it. The person's own Cloud standalone
 	// agents join it there; each keeps its project, which routes it.
+	// In Orchestrator V2 the same list shows each project as its orchestrator.
 	const projectWorkspaces = useMemo(() => {
 		const scratchpads = new Set(ownScratchpadWorkspaces(orderedWorkspaces));
 		return orderedWorkspaces.filter((workspace) => !scratchpads.has(workspace));
 	}, [orderedWorkspaces]);
+	const listedRemoteWorkspaces = remoteWorkspaces;
 	const standaloneWorkspace = useMemo((): WorkspaceSummary => {
 		const scratchpads = ownScratchpadWorkspaces(workspaces);
 		const local = scratchpads.find((workspace) => workspace.kind === STANDALONE_PROJECT_KIND);
@@ -1228,10 +1195,8 @@ export const Sidebar = memo(function Sidebar({
 					<NavRowHighlight />
 					<span className="relative z-[1] flex min-w-0 flex-1 items-center gap-2.5"><ShieldCheck aria-hidden="true" className="size-icon-md" /><span className="group-data-[collapsible=icon]:hidden">{t("protectedSides.title")}</span></span>
 				</button> : null}
-				{settingsPage ? (
-				<SettingsSidebarNav layer={settingsPage} />
-			) : (
-			<>
+				{settingsPage ? <SettingsSidebarNav layer={settingsPage} /> : null}
+			<div className={settingsPage ? "hidden" : "contents"}>
 			{/* Keep Search + section chrome fixed above the scrollable sidebar content. */}
 			<div data-sidebar-topnav="" className="flex shrink-0 flex-col gap-0 px-2 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:px-1.5">
 				<SidebarGroup className="p-0 pb-1 group-data-[collapsible=icon]:pb-1">
@@ -1342,7 +1307,7 @@ export const Sidebar = memo(function Sidebar({
 										))}
 										<RemoteHostsSection
 											hosts={remoteHosts}
-											workspaces={remoteWorkspaces}
+											workspaces={listedRemoteWorkspaces}
 											failedHostIds={remoteFailedHostIds}
 											renderProject={(host, workspace) => {
 												const hostId = host.hostId;
@@ -1404,8 +1369,7 @@ export const Sidebar = memo(function Sidebar({
 					</SidebarGroupContent>
 				</SidebarGroup>
 			</SidebarContent>
-			</>
-			)}
+			</div>
 
 			{/* Footer: update rows on top, then one row with the account on the
 			    left and the Mobile menu (Connect mobile, Stay Awake) and Settings
@@ -1455,6 +1419,7 @@ export const Sidebar = memo(function Sidebar({
 						</div>
 					) : (
 						<FooterAccountRow
+							notifications={null}
 							onConnectMobile={() => selection.goConnectMobile()}
 							onOpenSettings={() => selection.goGlobalSettings()}
 							onOpenUsage={selection.goUsage}
@@ -1653,7 +1618,10 @@ const ProjectItem = memo(function ProjectItem({
 	onProjectDrop,
 }: ProjectItemProps) {
 	const { t } = useTranslation();
-	const nameWithHost = hostLabel ? `${workspace.name} · ${hostLabel}` : workspace.name;
+	// In Orchestrator V2 a local or self-hosted project shows as its
+	// orchestrator: the bot's face and name, and the row opens its chat.
+	const displayName = workspace.name;
+	const nameWithHost = hostLabel ? `${displayName} · ${hostLabel}` : displayName;
 	const isStandalone = workspace.id === STANDALONE_WORKSPACE_ID;
 	// A Cloud standalone agent (here, one shared with the person) is one
 	// session: it has no board, orchestrator or project settings to offer.
@@ -1662,7 +1630,7 @@ const ProjectItem = memo(function ProjectItem({
 	const projectHeaderRef = useRef<HTMLDivElement>(null);
 	const projectSessionsRef = useRef<HTMLDivElement>(null);
 	const dashboardActive = activeProjectMatches && !selection.activeSessionId;
-	const orchestratorActive =
+	const orchestratorSessionActive =
 		activeProjectMatches &&
 		workspace.sessions.some(
 			(session) => session.id === selection.activeSessionId && session.kind === "orchestrator",
@@ -1671,6 +1639,7 @@ const ProjectItem = memo(function ProjectItem({
 	const queryClient = useQueryClient();
 	const [confirmOpen, setConfirmOpen] = useState(false);
 	const [isSpawning, setIsSpawning] = useState(false);
+	const orchestratorActive = orchestratorSessionActive;
 	const projectKey = sessionUiKey(workspace.id, workspace.hostId);
 	const isProjectProvisioning = useUiStore((state) => state.provisioningProjectIds.has(projectKey));
 	const projectActive = dashboardActive || orchestratorActive || (activeProjectMatches && isProjectProvisioning);
@@ -1678,6 +1647,17 @@ const ProjectItem = memo(function ProjectItem({
 	// The session tree rail is part of Interface v2; off, the list keeps its indent.
 	const tree = true;
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const navigate = useNavigate();
+	const router = useRouter({ warn: false });
+	const openProjectNewTask = () =>
+		openNewTask({
+			projectId: workspace.id,
+			hostId: workspace.hostId,
+			isNewChatRoute: router?.state ? isNewChatPathname(router.state.location.pathname) : isNewChatLocation(),
+			localWorkspaces: [workspace],
+			navigate,
+			requestNewTask,
+		});
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const projectIsDragging = isDragged;
 	// Keep completed PR sessions reachable while their runtime still exists.
@@ -1726,14 +1706,8 @@ const ProjectItem = memo(function ProjectItem({
 			: projectHasUnread
 				? ("unread" as const)
 				: null;
-	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
-	// Pinned sessions lead the project's own list; the rest float attention
-	// until the user drags an order of their own.
-	const sessions = useMemo(
-		() => orderGroupSessions(visibleSessions, sessionOrder, (rest) => floatAttention(rest, sessionOrder.pinned.length + sessionOrder.rest.length > 0)),
-		[sessionOrder, visibleSessions],
-	);
-	const pinnedCount = leadingPinnedCount(sessions);
+	const { sessions: orderedSessions, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_PROJECT_SESSION_LIMIT, "project");
+	const { ordered: sessions, placement: stackPlacement } = useMemo(() => nestStackedSessions(orderedSessions), [orderedSessions]);
 	// Publish the order shown here so keyboard navigation follows it.
 	useEffect(() => {
 		const sessionIds = sessions.map((session) => session.id);
@@ -1746,27 +1720,46 @@ const ProjectItem = memo(function ProjectItem({
 		hiddenCount: hiddenSessionCount,
 		showAll: showAllSessions,
 		toggleShowAll: toggleShowAllSessions,
-	} = useShowMoreCap(sessions, Math.max(SIDEBAR_PROJECT_SESSION_LIMIT, pinnedCount), selection.activeSessionId);
+	} = useShowMoreCap(sessions, sessionLimit, selection.activeSessionId);
+	const hasSessions = sessions.length > 0;
 	useLayoutEffect(() => {
 		const header = projectHeaderRef.current;
 		const content = projectSessionsRef.current;
 		const scroller = header?.closest<HTMLElement>("[data-sidebar-section-scroller]");
-		if (!activeProjectMatches || !expanded || !header || !content || !scroller) return;
+		if (!activeProjectMatches || !expanded || !hasSessions || !header || !content || !scroller) return;
 		// Keep the sticky header clear while preventing session rows from painting
 		// through it. Scroll/resize only changes the clip, not the list's layout.
+		const wrapper = scroller.parentElement;
+		let lastFadeOffset: number | null = null;
+		const setFadeOffset = (next: number | null) => {
+			if (next === lastFadeOffset) return;
+			lastFadeOffset = next;
+			if (next === null) {
+				wrapper?.style.removeProperty("--edge-fade-start-offset");
+				scroller.removeAttribute("data-fade-start-offset");
+			} else {
+				wrapper?.style.setProperty("--edge-fade-start-offset", `${next}px`);
+				scroller.setAttribute("data-fade-start-offset", "");
+			}
+		};
 		const updateClip = () => {
-			const covered = Math.max(0, header.getBoundingClientRect().bottom - content.getBoundingClientRect().top);
+			const headerRect = header.getBoundingClientRect();
+			const scrollerRect = scroller.getBoundingClientRect();
+			const covered = Math.max(0, headerRect.bottom - content.getBoundingClientRect().top);
 			content.style.clipPath = `inset(${covered}px 0 0 0)`;
+			setFadeOffset(covered > 0 && headerRect.top >= scrollerRect.top - 1 ? Math.round(headerRect.bottom - scrollerRect.top) : null);
 		};
 		updateClip();
 		scroller.addEventListener("scroll", updateClip, { passive: true });
 		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(updateClip);
 		observer?.observe(header);
 		observer?.observe(content);
+		if (scroller.firstElementChild) observer?.observe(scroller.firstElementChild);
 		return () => {
 			scroller.removeEventListener("scroll", updateClip);
 			observer?.disconnect();
 			content.style.removeProperty("clip-path");
+			setFadeOffset(null);
 		};
 	}, [activeProjectMatches, expanded, showAllSessions]);
 	useDiagnosticCommit(
@@ -2186,7 +2179,7 @@ const ProjectItem = memo(function ProjectItem({
 										aria-hidden="true"
 										className="relative z-[1] hidden size-8 items-center justify-center group-data-[collapsible=icon]:inline-flex"
 									>
-										<ProjectIcon avatarUrl={avatarUrl} className="size-5" expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />
+										{<ProjectIcon avatarUrl={avatarUrl} className="size-5" expanded={expanded} name={workspace.name} seed={workspace.path || workspace.id} />}
 										{projectNeedsInput ? (
 											<span
 												className="absolute right-0.5 top-0.5 size-2 rounded-full bg-status-in-review ring-2 ring-sidebar"
@@ -2248,7 +2241,7 @@ const ProjectItem = memo(function ProjectItem({
 									data-project-actions=""
 									draggable={false}
 									onClick={(event) => event.stopPropagation()}
-									onPointerDown={(event) => event.stopPropagation()}
+									onPointerDown={stopOwnPointerDown}
 								>
 									{showPinAction ? (
 										<Tooltip>
@@ -2278,7 +2271,7 @@ const ProjectItem = memo(function ProjectItem({
 														aria-label={t("shell.openNewAgent")}
 														className={ROW_ACTION_BUTTON_CLASS}
 														disabled={isProjectRestarting}
-														onClick={() => requestNewTask(workspace.id, workspace.hostId)}
+														onClick={openProjectNewTask}
 														type="button"
 													>
 														<Plus aria-hidden="true" />
@@ -2382,6 +2375,7 @@ const ProjectItem = memo(function ProjectItem({
 									hiddenSessionCount > 0 ? "pb-px" : "pb-1",
 								)}
 								sessions={listedSessions}
+								stackPlacement={stackPlacement}
 								sessionIds={listedSessionIds}
 								activeSessionId={selection.activeSessionId}
 								plain={projectDragInProgress}
@@ -2474,14 +2468,20 @@ function ScratchpadSection({
 }) {
 	const { t } = useTranslation();
 	const requestNewTask = useUiStore((state) => state.requestNewTask);
+	const navigate = useNavigate();
+	const router = useRouter({ warn: false });
+	const openStandaloneNewTask = () =>
+		openNewTask({
+			projectId: STANDALONE_WORKSPACE_ID,
+			isNewChatRoute: router?.state ? isNewChatPathname(router.state.location.pathname) : isNewChatLocation(),
+			navigate,
+			requestNewTask,
+		});
 	const visibleSessions = useMemo(
 		() => sortedWorkerSessions(workspace.sessions).filter(scratchpadListsSession),
 		[workspace.sessions],
 	);
-	const [sessionOrder, setSessionOrder] = useGroupOrder(visibleSessions);
-	// Projectless pinned sessions lead this list, as a project's lead its own.
-	const sessions = useMemo(() => orderGroupSessions(visibleSessions, sessionOrder), [sessionOrder, visibleSessions]);
-	const pinnedCount = leadingPinnedCount(sessions);
+	const { sessions, setSessionOrder, sessionLimit } = useSidebarGroup(visibleSessions, SIDEBAR_SESSIONS_LIMIT, "projectless");
 	// Publish the order shown here so keyboard navigation follows it.
 	const scratchpadKey = sessionUiKey(workspace.id, workspace.hostId);
 	useEffect(() => {
@@ -2495,7 +2495,7 @@ function ScratchpadSection({
 		hiddenCount: hiddenSessionCount,
 		showAll,
 		toggleShowAll,
-	} = useShowMoreCap(sessions, Math.max(SIDEBAR_SESSIONS_LIMIT, pinnedCount), selection.activeSessionId, isCollapsed);
+	} = useShowMoreCap(sessions, sessionLimit, selection.activeSessionId, isCollapsed);
 	// Stable while the ids are: a rebuilt array would invalidate every sortable row.
 	const listedSessionIds = useStableArray(useMemo(() => listedSessions.map((session) => session.id), [listedSessions]));
 	// With every session archived, the section keeps one row: the way to them,
@@ -2586,7 +2586,7 @@ function ScratchpadSection({
 													variant="quiet"
 													aria-label={t("shell.openNewAgent")}
 													className={ROW_ACTION_BUTTON_CLASS}
-													onClick={() => requestNewTask(STANDALONE_WORKSPACE_ID)}
+													onClick={openStandaloneNewTask}
 													type="button"
 												>
 													<Plus aria-hidden="true" />
@@ -2601,7 +2601,7 @@ function ScratchpadSection({
 					</div>
 				</ContextMenuTrigger>
 				<ContextMenuContent className="min-w-44">
-					<ContextMenuItem onSelect={() => requestNewTask(STANDALONE_WORKSPACE_ID)}>
+					<ContextMenuItem onSelect={openStandaloneNewTask}>
 						<Plus aria-hidden="true" />
 						{t("shell.openNewAgent")}
 					</ContextMenuItem>
@@ -2639,7 +2639,7 @@ function ScratchpadSection({
 					/>
 				) : null}
 				{showArchivedRow ? (
-					<button
+					<Pressable
 						type="button"
 						aria-label={t("shell.archivedSessionsAria", { count: archivedCount })}
 						className={cn(SECTION_ROW_CLASS, NAV_ROW_HIGHLIGHT_HOST_CLASS, "mb-1 shrink-0 rounded-lg text-left text-muted-foreground")}
@@ -2649,7 +2649,7 @@ function ScratchpadSection({
 						<Archive aria-hidden="true" className="size-icon-sm shrink-0" />
 						<span className="min-w-0 flex-1 truncate">{t("shell.archivedSessions")}</span>
 						<span className="tabular-nums">{archivedCount}</span>
-					</button>
+					</Pressable>
 				) : null}
 			</SectionBody>
 		</div>
@@ -2721,6 +2721,7 @@ function SessionReorderList({
 	tree = false,
 	plain = false,
 	cloudBadge = false,
+	stackPlacement,
 	onReorder,
 	onKilled,
 	onOpen,
@@ -2740,6 +2741,7 @@ function SessionReorderList({
 	 *  otherwise every expanded project's DnD context measures its sortable
 	 *  descendants on drop. */
 	plain?: boolean;
+	stackPlacement?: ReadonlyMap<string, SidebarStackPlacement>;
 	onReorder: (next: string[] | null) => void;
 	onKilled?: (session: WorkspaceSession) => void;
 	onOpen: (sessionId: string) => void;
@@ -2767,7 +2769,7 @@ function SessionReorderList({
 		}
 		// reorderById rejects any id that is not in THIS list, so a stray
 		// cross-list drop leaves both lists' orders untouched.
-		const next = reorderById(sessionIds, sessionId, String(over.id));
+		const next = reorderById(sessionIds, sessionId, String(over.id), stackPlacement);
 		// Commit the destination DOM order before dnd-kit removes its live transform.
 		// Otherwise the row briefly snaps back to its derived (usually top) position
 		// for a frame before the persisted order moves it to the destination.
@@ -2873,8 +2875,6 @@ const SessionRow = memo(function SessionRow({
 	// the shimmer.
 	const indicator = getSessionRowIndicator(session);
 	const working = isSessionRowWorkingIndicator(indicator);
-	// The hover card's PRs open in the app only where a PR view will show them.
-	const prsOpenInApp = useUiStore((state) => prViewEnabled(state) || modularSidebarEnabled(state));
 	// Having the session open reads it, including anything that lands while it is open.
 	const markRead = useSessionReadStore((state) => state.markRead);
 	useEffect(() => {
@@ -3154,7 +3154,7 @@ const SessionRow = memo(function SessionRow({
 					<SessionPreviewCardAdapter
 						// A cloud session's PRs open on the web, as in its quick details, and so
 						// does every PR while no PR view (tab or right-sidebar tab) is on.
-						onOpenPR={session.cloud || !prsOpenInApp ? undefined : (url, section) => {
+						onOpenPR={session.cloud ? undefined : (url, section) => {
 							openPR(sessionUiKey(session.id, session.hostId), url, section);
 							preview.hide();
 							onOpen();
@@ -3245,7 +3245,7 @@ const SessionActions = memo(function SessionActions({
 		<div
 			className="pointer-events-none absolute inset-y-0 right-0 z-chrome"
 			data-session-actions=""
-			onPointerDown={(event) => event.stopPropagation()}
+			onPointerDown={stopOwnPointerDown}
 		>
 			<div
 				className={cn(
@@ -3379,6 +3379,7 @@ function CloudSignInRailButton({ tabIndex }: { tabIndex: number }) {
  * is still loading the left side stays empty at full height, so nothing moves.
  */
 function FooterAccountRow({
+	notifications,
 	onConnectMobile,
 	onOpenSettings,
 	onOpenUsage,
@@ -3388,6 +3389,7 @@ function FooterAccountRow({
 	onConnectMobile: () => void;
 	onOpenSettings: () => void;
 	onOpenUsage: () => void;
+	notifications: ReactNode;
 	tabIndex: number;
 	usageActive: boolean;
 }) {
@@ -3440,6 +3442,7 @@ function FooterAccountRow({
 				<TooltipContent>{t("usage.title")}</TooltipContent>
 			</Tooltip>
 			<FooterMobileMenu onConnectMobile={onConnectMobile} tabIndex={tabIndex} />
+			{notifications}
 			{configured ? (
 				<Tooltip>
 					<TooltipTrigger asChild>
@@ -3542,8 +3545,7 @@ function FooterMobileMenu({ onConnectMobile, tabIndex }: { onConnectMobile: () =
 
 /**
  * The signed-in account's menu; shared by the footer row and the icon rail.
- * The header carries the full name, email and plan, which the one-line footer
- * row leaves out so nothing there has to truncate.
+ * The header (picture, first name, plan) opens the Profile page.
  */
 function CloudAccountMenuContent({ side, onSignOut }: { side: "top" | "right"; onSignOut: () => void }) {
 	const { t } = useTranslation();
@@ -3793,7 +3795,7 @@ function ShowMoreRow({
 	// One button that relabels in place: the label flips in the same frame as
 	// the rows it reveals or hides, and keyboard focus stays on it.
 	return (
-		<button
+		<Pressable
 			aria-label={label}
 			className={cn(
 				SECTION_ROW_CLASS,
@@ -3806,7 +3808,7 @@ function ShowMoreRow({
 		>
 			<NavRowHighlight />
 			<span className="relative z-[1] truncate">{t(expanded ? "shell.showLess" : "shell.showMore")}</span>
-		</button>
+		</Pressable>
 	);
 }
 
@@ -4031,6 +4033,7 @@ function CreateProjectButton({
 	onOpenExistingProject: (path: string) => void | Promise<void>;
 }) {
 	const { t } = useTranslation();
+	// In Orchestrator V2 the "+" and ⌘N make a new orchestrator instead.
 	// Single CreateProjectFlow owner for the sidebar: the header "+" stays mounted
 	// (CSS-hidden when collapsed) so it can own
 	// openSignal for ⌘N on every shell route. The collapsed rail button below
@@ -4041,6 +4044,7 @@ function CreateProjectButton({
 	const [hostId, setHostId] = useState<string>();
 	const host = remoteHosts?.find((candidate) => candidate.hostId === hostId);
 	return (
+		<>
 		<CreateProjectFlow
 			droppedPath={folderDropRequest}
 			existingProjectPaths={existingProjectPaths}
@@ -4084,6 +4088,7 @@ function CreateProjectButton({
 				</Tooltip>
 			)}
 		</CreateProjectFlow>
+		</>
 	);
 }
 
@@ -4110,3 +4115,4 @@ function CreateProjectListItem() {
 		</SidebarMenuItem>
 	);
 }
+

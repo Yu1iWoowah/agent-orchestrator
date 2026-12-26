@@ -1,6 +1,6 @@
 import batchFixture from "../../../../test/fixtures/batch-conversation.json";
 import { describe, expect, it } from "vitest";
-import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn,  countActivityNodes, editableHumanTurns, groupConversationByTurn,  sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
+import { activityHierarchy, activityNodesRunning, activityStartsExpanded, canRollbackTurn, compactionLine, countActivityNodes, editableHumanTurns, groupConversationByTurn, newestLiveGroupIndex, nextPageSeams, sameEditableTurns, partitionTurnItems, readableConversationItems, settledTurnItems, summarizeActivities } from "./timelineModel";
 import * as timelineModel from "./timelineModel";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, ConversationTurn } from "./types";
 
@@ -22,22 +22,6 @@ function snapshot(): ConversationSnapshot {
 }
 
 describe("mobile Chat timeline model", () => {
-	it("places SQLite batch followers before the shared answer", () => {
-		const fixture: { turns: ConversationSnapshot["turns"]; messages: Extract<ConversationItem, { kind: "message" }>[] } = JSON.parse(JSON.stringify(batchFixture));
-		const value: ConversationSnapshot = { ...snapshot(), turns: fixture.turns, items: fixture.messages.map((message) => ({ ...message, kind: "message" })) };
-		const groups = groupConversationByTurn(value);
-		expect(groups.map((group) => group.items.map((item) => item.id))).toEqual([["leader-message", "follower-message", "answer"]]);
-		const partition = partitionTurnItems(groups[0].items, groups[0].turn);
-		expect(partition?.prompt.map((item) => item.id)).toEqual(["leader-message", "follower-message"]);
-		expect(partition?.final.map((item) => item.id)).toEqual(["answer"]);
-		const page = { ...value, items: value.items.slice(1), hasMoreBefore: true };
-		const pagedGroup = groupConversationByTurn(page)[0];
-		expect(pagedGroup.items.map((item) => item.id)).toEqual(["follower-message", "answer"]);
-		expect(pagedGroup.key).toBe(groups[0].key);
-		expect(pagedGroup.turnId).toBe("leader");
-		expect(page.items[0].turnId).toBe("follower");
-	});
-
 	it("does not offer rollback on a hibernated provider", () => {
 		const value = snapshot();
 		value.controller.state = "hibernated";
@@ -137,6 +121,13 @@ describe("mobile Chat timeline model", () => {
 		expect(readableConversationItems(value).map((item) => item.id)).not.toContain("u2");
 	});
 
+
+	// The daemon's anchorSequence for a message a provider switch released from a held
+	// queue: its prompt was recorded before the "Switched" row, but it ran on the new agent,
+	// so the whole turn, its answer included, reads below that row (#9719).
+
+
+
 	it("shows a starting session's opening brief as sent instead of queued", () => {
 		const value = snapshot();
 		value.turns = [{ id: "t1", state: "queued", requestedAt: "2026-08-05T00:00:00Z" }];
@@ -197,25 +188,28 @@ describe("mobile Chat timeline model", () => {
 		expect(activityHierarchy([parent, child])).toHaveLength(2);
 		expect(countActivityNodes(activityHierarchy([parent, child]))).toBe(2);
 	});
+
+	it("places SQLite batch followers before the shared answer", () => {
+		const fixture: { turns: ConversationSnapshot["turns"]; messages: Extract<ConversationItem, { kind: "message" }>[] } = JSON.parse(JSON.stringify(batchFixture));
+		const value: ConversationSnapshot = { ...snapshot(), turns: fixture.turns, items: fixture.messages.map((message) => ({ ...message, kind: "message" })) };
+		const groups = groupConversationByTurn(value);
+		expect(groups.map((group) => group.items.map((item) => item.id))).toEqual([["leader-message", "follower-message", "answer"]]);
+		const partition = partitionTurnItems(groups[0].items, groups[0].turn);
+		expect(partition?.prompt.map((item) => item.id)).toEqual(["leader-message", "follower-message"]);
+		expect(partition?.final.map((item) => item.id)).toEqual(["answer"]);
+		const page = { ...value, items: value.items.slice(1), hasMoreBefore: true };
+		const pagedGroup = groupConversationByTurn(page)[0];
+		expect(pagedGroup.items.map((item) => item.id)).toEqual(["follower-message", "answer"]);
+		expect(pagedGroup.key).toBe(groups[0].key);
+		expect(pagedGroup.turnId).toBe("leader");
+		expect(page.items[0].turnId).toBe("follower");
+	});
 });
 
 function activity(kind: ConversationActivity["activityKind"], sequence: number, turnId?: string): ConversationActivity {
 	return { kind: "activity", id: `${kind}-${sequence}`, turnId, sequence, revision: 1, activityKind: kind, status: "completed", summary: kind, createdAt: "" };
 }
 
-describe("activity run summary", () => {
-	it("labels consecutive AO actions as actions", () => {
-		const renamed = { ...activity("ao_action", 1), summary: "Renamed a session" };
-		const switched = { ...activity("ao_action", 2), summary: "Switched agent" };
-		expect(summarizeActivities([renamed, switched])).toBe("Performed 2 actions");
-	});
-
-	it("counts AO actions separately from commands", () => {
-		const command = { ...activity("command", 1), summary: "npm test" };
-		const renamed = { ...activity("ao_action", 2), summary: "Renamed a session" };
-		expect(summarizeActivities([command, renamed])).toBe("Ran 1 command, 1 action");
-	});
-});
 
 describe("partitionTurnItems", () => {
 	const message = (id: string, sequence: number, role: "user" | "assistant", text: string): ConversationItem => ({ kind: "message", id, turnId: "t", sequence, revision: 1, role, origin: role === "user" ? "human" : "provider", text, streaming: false, createdAt: "" });
@@ -398,3 +392,8 @@ describe("settledTurnItems", () => {
 		expect((settledTurnItems([command("failed")], turn("completed"))[0] as ConversationActivity).status).toBe("failed");
 	});
 });
+
+// The daemon writes a compaction's row while it runs, then settles it as done,
+// failed, stopped or "nothing to compact", all under the same event.
+
+

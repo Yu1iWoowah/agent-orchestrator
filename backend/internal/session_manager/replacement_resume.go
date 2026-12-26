@@ -130,7 +130,7 @@ func (m *Manager) ResumeReplacementSuccessor(ctx context.Context, expected domai
 			ctx = context.WithValue(ctx, replacementResumeLookupKey{}, true)
 		}
 		launcherEntered = true
-		resumed, err := m.resumeChatController(ctx, "orchestrator replacement native probe", rec, project, ws, true, !allowNew, p.ResumeGeneration, domain.SessionInterfaceTransitionHistoryStrict)
+		resumed, err := m.resumeChatController(ctx, "orchestrator replacement native probe", rec, project, ws, true, !allowNew, p.ResumeGeneration)
 		if err != nil {
 			return zero, err
 		}

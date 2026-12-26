@@ -1,7 +1,7 @@
-// Reads a session's project "always Temporary" browser setting from the local
-// daemon. A failed lookup is retried once; if it still fails it answers false,
-// with a warning, so the browser falls back to the default profile instead of
-// blocking.
+// Reads whether a session was started with a Temporary browser, or its project
+// is always Temporary, from the local daemon. A failed lookup is retried once;
+// if it still fails it answers false, with a warning, so the browser falls back
+// to the default profile instead of blocking.
 
 const LOOKUP_TIMEOUT_MS = 3_000;
 // Right after launch the daemon may not be ready yet. Wait for it briefly
@@ -66,6 +66,7 @@ export function createProjectBrowserTemporaryLookup(
 	const read = async (port: number, sessionId: string): Promise<boolean> => {
 		const sessionBody = await getJSON(port, `/api/v1/sessions/${encodeURIComponent(sessionId)}`);
 		const session = isRecord(sessionBody) ? sessionBody.session : undefined;
+		if (isRecord(session) && session.browserTemporary === true) return true;
 		const projectId = isRecord(session) ? session.projectId : undefined;
 		if (typeof projectId !== "string" || !projectId) return false;
 		const projectBody = await getJSON(port, `/api/v1/projects/${encodeURIComponent(projectId)}`);

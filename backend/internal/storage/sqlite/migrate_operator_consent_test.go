@@ -46,7 +46,8 @@ func TestOperatorConsentPrepareOnFullSchemaEmitsSafeCDC(t *testing.T) {
 	store := sqlitestore.NewStore(db, db)
 	ctx := context.Background()
 	const projectID = "c0-project"
-	if err := store.UpsertProject(ctx, domain.ProjectRecord{ID: projectID, Path: "/projects/c0", RegisteredAt: time.Now().UTC()}); err != nil {
+	// The store's project upsert now names later columns; seed the row in this schema directly.
+	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id, path, registered_at) VALUES (?, ?, ?)`, projectID, "/projects/c0", time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 		t.Fatal(err)
 	}
 	plan := domain.OperatorActionPlan{

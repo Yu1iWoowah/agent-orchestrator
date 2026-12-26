@@ -41,6 +41,10 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if len(os.Args) >= 3 && os.Args[1] == "acp" && os.Args[2] == "--trust-workspace" && os.Getenv("MUSE_EXPERIMENTAL_ACP") == "on" {
+		runFakeMuseACP()
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 
@@ -302,4 +306,25 @@ func readACPReplayHost(t *testing.T, dataDir string) persistenthost.Descriptor {
 		t.Fatal(err)
 	}
 	return descriptor
+}
+
+func runFakeMuseACP() {
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		var request struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if json.Unmarshal(scanner.Bytes(), &request) != nil {
+			continue
+		}
+		switch request.Method {
+		case "initialize":
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"resume":{}}},"authMethods":[]}}`+"\n", request.ID)
+		case "session/new":
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"muse-live-session","configOptions":[{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"onRequest","options":[{"value":"onRequest","name":"On Request"},{"value":"allowAll","name":"Allow All"}]},{"id":"model","name":"Model","category":"model","type":"select","currentValue":"muse-ember-1.1","options":[{"value":"muse-ember-1.1","name":"muse-ember-1.1"}]}]}}`+"\n", request.ID)
+		case "session/set_mode", "session/set_config_option":
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", request.ID)
+		}
+	}
 }

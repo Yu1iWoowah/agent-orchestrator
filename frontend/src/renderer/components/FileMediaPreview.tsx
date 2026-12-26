@@ -6,6 +6,7 @@ import { getApiBaseUrl } from "../lib/api-client";
 import { artifactContentUrl } from "../lib/artifact-content-url";
 import { useArtifactZoomTarget } from "../lib/artifact-zoom";
 import { mediaCrossOrigin, type FileMediaKind } from "../lib/file-media";
+import { MediaContextMenu } from "./MediaContextMenu";
 import { PdfPreview } from "./PdfPreview";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { ZoomableImage } from "./ZoomableImage";
@@ -61,7 +62,11 @@ export function FileMediaPreview({ hostId, kind, mediaUrl, path, sessionId, sour
 	return (
 		<div className={cn("grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)] place-items-center overflow-hidden", !(kind === "video" && source.kind === "artifact") && "p-3")}>
 			{kind === "image" && imageZoom.controller ? (
-				<ZoomableImage controller={imageZoom.controller} crossOrigin={crossOrigin} alt={path} aria-label={path} key={src} onError={onError} src={src} />
+				<MediaContextMenu cors={crossOrigin !== undefined} kind="image" label={path} onStale={refreshLink} src={src}>
+					<div className="size-full min-h-0 min-w-0">
+						<ZoomableImage controller={imageZoom.controller} crossOrigin={crossOrigin} alt={path} aria-label={path} key={src} onError={onError} src={src} />
+					</div>
+				</MediaContextMenu>
 			) : kind === "image" ? (
 				<img crossOrigin={crossOrigin} alt={path} aria-label={path} className="size-full min-h-0 min-w-0 object-contain" key={src} onError={onError} src={src} />
 			) : kind === "video" ? (

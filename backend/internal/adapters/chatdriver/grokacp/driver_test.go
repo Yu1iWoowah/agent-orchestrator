@@ -51,10 +51,10 @@ func TestConfigureLaunchArguments(t *testing.T) {
 		mode ports.PermissionMode
 		want []string
 	}{
-		{"", []string{"agent", "stdio"}},
-		{ports.PermissionModeDefault, []string{"agent", "stdio"}},
-		{ports.PermissionModeAuto, []string{"agent", "stdio"}},
-		{ports.PermissionModeBypassPermissions, []string{"agent", "--always-approve", "stdio"}},
+		{"", []string{"--no-auto-update", "agent", "stdio"}},
+		{ports.PermissionModeDefault, []string{"--no-auto-update", "agent", "stdio"}},
+		{ports.PermissionModeAuto, []string{"--no-auto-update", "agent", "stdio"}},
+		{ports.PermissionModeBypassPermissions, []string{"--no-auto-update", "agent", "--always-approve", "stdio"}},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			args, env, err := configure(context.Background(), acpdriver.LaunchConfig{

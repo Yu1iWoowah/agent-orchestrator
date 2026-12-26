@@ -33,6 +33,7 @@ describe("reviewer control integration", () => {
 		expect(actions).toContain("request === modelRequest.current");
 	});
 
+
 	it("does not warn or save when the selected reviewer settings are unchanged", () => {
 		expect(actions).toContain("reviewerSelectionChanged(reviewerOverride, reviewerConfig, id, agentConfig)");
 	});
@@ -47,6 +48,7 @@ describe("reviewer control integration", () => {
 		expect(actions).toContain('import { ReviewActionsSheet } from "../../lib/review-actions-sheet";');
 		expect(sheetAndroid).toMatch(/<ScrollView[^>]*nestedScrollEnabled/);
 	});
+
 
 	it("only offers reviewers that can run, like the spawn sheet", () => {
 		expect(actions).toContain(".filter((agent) => agent.selectable || agent.id === reviewerOverride)");
@@ -76,6 +78,7 @@ describe("reviewer control integration", () => {
 		expect(actions).toContain("setPR(matchedPR)");
 		expect(actions).not.toContain("?? prs[0]");
 	});
+
 
 	it("never presents the in-app browser on top of the actions sheet", () => {
 		// The sheet holds the reviewer's settings now; whatever link it opens must say it comes from a sheet.
@@ -108,12 +111,14 @@ describe("reviewer control integration", () => {
 	// A native menu nested in the row's Pressable lost its tap to the row, which
 	// opened the reviewer instead of the menu.
 	it("lays the reviewer's button and menu over its row instead of nesting them", () => {
-		const start = detail.indexOf("onPress={openReviewer} android_ripple=");
+		const start = detail.indexOf("<ReviewerStatusRow ");
 		const end = detail.indexOf("{closedNote ?");
 		expect(start).toBeGreaterThanOrEqual(0);
 		expect(end).toBeGreaterThan(start);
 		const row = detail.slice(start, end);
-		expect(row.indexOf("</Pressable>")).toBeLessThan(row.indexOf("<ItemActionsMenu"));
+		const rowClose = row.indexOf("/>");
+		expect(rowClose).toBeGreaterThan(0);
+		expect(rowClose).toBeLessThan(row.indexOf("<ItemActionsMenu"));
 		expect(detail).toContain('<View style={styles.overlaySlot} pointerEvents="box-none">');
 	});
 
@@ -138,11 +143,11 @@ describe("reviewer control integration", () => {
 	});
 
 	it("merges like desktop: only when ready, fenced to the head commit, after confirmation", () => {
-		expect(detail).toContain("const merge = pr ? mergeReadiness(pr) : undefined;");
-		expect(detail).toContain("await trackPRMerge(mergeKey, () => live.merge(sessionId, pr))");
-		expect(backend).toContain("merge: (_sessionId, pr) => mergeSessionPR(config, pr),");
+		expect(detail).toContain("const merge = pr ? mergeReadiness(pr, now) : undefined;");
+		expect(detail).toContain("await trackPRMerge(mergeKey, async () => { queued = (await live.merge(sessionId, pr, { method })).queued; return { queued }; })");
+		expect(backend).toContain("merge: (_sessionId, pr, options) => mergeSessionPR(config, pr, options),");
 		expect(backend).toContain("await client.mergePullRequest(orgId, sessionId, pr.number, pr.url, pr.headSha);");
-		expect(detail).toContain("This will squash-merge PR #${pr.number} in the remote repository.");
+		expect(detail).toContain('This will ${method === "squash" ? "squash-merge" : method === "rebase" ? "rebase and merge" : "merge"} PR #${pr.number} in the remote repository.');
 	});
 
 	// A raw message can be an engine string or a bare HTTP status; the shared
@@ -155,6 +160,11 @@ describe("reviewer control integration", () => {
 		expect(detail).toContain('setError(userFacingError(value, "Could not load this review."))');
 		expect(actions).toContain('setError(userFacingError(cause, "Could not load review actions."))');
 	});
+
+	// A reviewer asked again from a row is not offered again until the provider's next read.
+
+	// GitHubComment's links read the chat's session directory; without its provider
+	// the PR page threw on its first comment (the render tests stand GitHubComment in).
 
 	it("keys automatic-review dismissal to the stable run id", () => {
 		expect(detail).toContain("const autoReviewFailureId = autoReviewFailure?.id");

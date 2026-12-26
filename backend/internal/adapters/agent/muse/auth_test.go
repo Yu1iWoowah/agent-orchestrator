@@ -140,5 +140,7 @@ func clearMuseAuthEnv(t *testing.T) {
 	t.Helper()
 	t.Setenv(museAPIKeyEnvVar, "")
 	t.Setenv("MUSE_AUTH_PATH", "")
-	t.Setenv("XDG_CONFIG_HOME", "")
+	// An empty config root keeps the probe off the developer's real
+	// ~/.config/muse/auth.json.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 }

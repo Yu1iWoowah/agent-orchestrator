@@ -120,7 +120,13 @@ type testClient struct {
 	parser *MessageParser
 }
 
+// newTestClient drops MsgReplayEnd so older tests read the stream they always did.
 func newTestClient(t *testing.T, addr string) *testClient {
+	t.Helper()
+	return dialTestClient(t, addr, false)
+}
+
+func dialTestClient(t *testing.T, addr string, keepReplayEnd bool) *testClient {
 	t.Helper()
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
@@ -134,6 +140,9 @@ func newTestClient(t *testing.T, addr string) *testClient {
 		}, 64),
 	}
 	tc.parser = NewMessageParser(func(msgType byte, payload []byte) {
+		if msgType == MsgReplayEnd && !keepReplayEnd {
+			return
+		}
 		tc.frameC <- struct {
 			typ     byte
 			payload []byte

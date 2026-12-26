@@ -10,7 +10,7 @@ func TestMigrateAgentSettingsJournalPreservesExistingFacts(t *testing.T) {
 	if _, err := db.Exec("INSERT INTO projects(id,path,registered_at) VALUES('journal','/fake',CURRENT_TIMESTAMP)"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec("INSERT INTO sessions(id,project_id,num,harness,activity_last_at,created_at,updated_at,session_mode) VALUES('legacy','journal',1,'claude-code',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'chat')"); err != nil {
+	if _, err := db.Exec("INSERT INTO sessions(id,project_id,num,harness,activity_last_at,created_at,updated_at,session_mode,terminate_on_pr_merge) VALUES('legacy','journal',1,'claude-code',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'chat',1)"); err != nil {
 		t.Fatal(err)
 	}
 	for _, phase := range []string{"pending", "applied"} {

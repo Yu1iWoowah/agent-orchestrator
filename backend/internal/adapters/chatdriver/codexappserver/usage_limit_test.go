@@ -127,7 +127,7 @@ func TestCodexUsageLimitNotificationOrdering(t *testing.T) {
 		{"child failure cannot borrow root deadline", []string{start, window, childFailure, failure, completed}, []int64{0, reset, reset}},
 		{"other bucket invalidates earlier codex observation", []string{start, window, otherBucket, failure, completed}, []int64{0, 0}},
 		{"later codex update cannot resolve bucket ambiguity", []string{start, otherBucket, window, failure, completed}, []int64{0, 0}},
-		{"partial update invalidates earlier complete observation", []string{start, window, sparse, failure, completed}, []int64{0, 0}},
+		{"partial update keeps earlier complete observation", []string{start, window, sparse, failure, completed}, []int64{reset, reset}},
 		{"malformed update invalidates earlier complete observation", []string{start, window, `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":"invalid"}}}`, failure, completed}, []int64{0, 0}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -209,6 +209,10 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	return errors.Join(problems...)
 }
 
+func ownerChanged(definition domain.Automation, session domain.SessionRecord) bool {
+	return definition.OwnerID != "" && session.OwnerID != definition.OwnerID
+}
+
 func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerStore, now time.Time) error {
 	runs, err := store.ListActiveAutomationRuns(ctx)
 	if err != nil {
@@ -276,13 +280,21 @@ func (s *Service) completeAndAdoptActive(ctx context.Context, store schedulerSto
 }
 
 func (s *Service) rollbackIncompleteLaunch(ctx context.Context, store schedulerStore, run domain.AutomationRun, session domain.SessionRecord, now time.Time) error {
+	definition, found, err := s.store.GetAutomation(ctx, run.AutomationID)
+	if err != nil || !found {
+		return err
+	}
+	if ownerChanged(definition, session) {
+		_, err = store.FailAutomationRun(ctx, run.ID, "Recovered incomplete session launch", now)
+		return err
+	}
 	if s.spawner == nil {
 		return fmt.Errorf("cannot roll back incomplete automation session %s: session spawner is unavailable", session.ID)
 	}
 	if _, err := s.spawner.Kill(ctx, session.ID); err != nil {
 		return fmt.Errorf("roll back incomplete automation session %s: %w", session.ID, err)
 	}
-	_, err := store.FailAutomationRun(ctx, run.ID, "Recovered incomplete session launch", now)
+	_, err = store.FailAutomationRun(ctx, run.ID, "Recovered incomplete session launch", now)
 	return err
 }
 

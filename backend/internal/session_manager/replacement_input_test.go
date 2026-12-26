@@ -66,7 +66,7 @@ func TestReplacementTUIOrdinarySendQueuesButReportAndInterruptRemainDeferred(t *
 			case "ordinary", "retired":
 				err = f.manager.SendWithOptions(ctx, f.op.SourceSessionID, "preserve this instruction", nil, ports.MessageDeliveryOptions{AuthoredByUser: true, SenderSessionID: "worker-source"})
 			case "semantic report":
-				err = f.manager.SendSemantic(ctx, f.op.SourceSessionID, "pending report", "report-batch:original")
+				_, err = f.manager.SendSemantic(ctx, f.op.SourceSessionID, "pending report", "report-batch:original")
 			case "interrupt":
 				err = f.manager.InterruptTUI(ctx, f.op.SourceSessionID)
 			}

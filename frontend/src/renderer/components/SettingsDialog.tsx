@@ -39,6 +39,7 @@ import { LOCAL_HOST, refKey } from "../lib/hosts";
 import { globalSettingsItem, teamsPageFor, type TeamsPage, visibleGlobalSettings } from "./settings/settingsCatalog";
 import { fetchMobileStatus, mobileStatusQueryKey } from "./settings/ConnectMobileContent";
 import { fetchDevices, mobileDevicesQueryKey } from "./settings/MobileDevicesSection";
+import { noteSettingsNavigation } from "../lib/app-links";
 import { findSettingsTarget, highlightSettingsTarget, SETTINGS_FOCUS_HIGHLIGHT_MS } from "../lib/settings-focus";
 import { useEdgeFade } from "../hooks/useEdgeFade";
 
@@ -245,6 +246,7 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 	};
 
 	const selectGlobalSection = (id: GlobalSettingsSection) => {
+		if (id !== activeSection) noteSettingsNavigation();
 		globalHistory.visit(id);
 		setFocusAgentId(undefined);
 	};
@@ -272,13 +274,13 @@ function useSettingsLayer(settingsModal: SettingsModal | null) {
 		back: () => {
 			if (navigationBlocked) return;
 			if (isProjectSettings && projectHistory.previous !== undefined) selectProjectSection(projectHistory.previous, projectHistory.back);
-			else if (!isProjectSettings && globalHistory.previous !== undefined) { globalHistory.back(); setFocusAgentId(undefined); }
+			else if (!isProjectSettings && globalHistory.previous !== undefined) { noteSettingsNavigation(); globalHistory.back(); setFocusAgentId(undefined); }
 			else closeSettingsDialog();
 		},
 		forward: () => {
 			if (navigationBlocked) return;
 			if (isProjectSettings && projectHistory.next !== undefined) selectProjectSection(projectHistory.next, projectHistory.forward);
-			else if (!isProjectSettings) { globalHistory.forward(); setFocusAgentId(undefined); }
+			else if (!isProjectSettings && globalHistory.next !== undefined) { noteSettingsNavigation(); globalHistory.forward(); setFocusAgentId(undefined); }
 		},
 	};
 	const showSaveStatus = isProjectSettings && activeProjectSection !== "sharing";

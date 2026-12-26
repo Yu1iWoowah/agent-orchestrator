@@ -7,7 +7,10 @@ const { AgentLogo, Text, View } = vi.hoisted(() => ({
 }));
 
 vi.mock("../AgentLogo", () => ({ AgentLogo }));
+vi.mock("../orchestrator/OrchestratorFace", () => ({ OrchestratorFace: "OrchestratorFace" }));
+vi.mock("../orchestrator/WorkingOrchestratorFace", () => ({ WorkingOrchestratorFace: "WorkingOrchestratorFace" }));
 vi.mock("react-native", () => ({
+	Pressable: "Pressable",
 	StyleSheet: { create: (styles: unknown) => styles },
 	Text,
 	useWindowDimensions: () => ({ width: 390, height: 844 }),
@@ -22,7 +25,7 @@ vi.mock("../ThemeProvider", () => ({
 	}),
 }));
 
-import { ConversationTitle, conversationStateLabel } from "./ConversationTitle";
+import { ConversationTitle, conversationStateLabel, conversationTitleAccessibilityLabel } from "./ConversationTitle";
 
 type Element = { type: unknown; props: Record<string, unknown> & { children?: unknown } };
 const childrenOf = (element: Element): Element[] => [element.props.children].flat(Infinity).filter(Boolean) as Element[];
@@ -39,11 +42,19 @@ describe("ConversationTitle", () => {
 		expect(children[0].props).toMatchObject({ harness: "claude-code", size: 22 });
 	});
 
+
+
+	// The bar shows the state as a dot only; the word is for screen readers.
+
 	it("leaves the state out until the conversation reports one", () => {
 		const element = ConversationTitle({ title: "Say hi", subtitle: "meetyou" }) as unknown as Element;
 		expect(textsOf(element)).toEqual(["Say hi", "meetyou"]);
 		expect(element.props.accessibilityLabel).toBe("Say hi, meetyou");
 	});
+
+	// The logo inside the header is not announced, so the label names the agent.
+
+	// The row is laid out before a state or subtitle arrives, so the title does not jump.
 
 	it("has a word for every controller state", () => {
 		expect(["connecting", "ready", "busy", "recovering", "hibernated", "stopped"].map(conversationStateLabel))

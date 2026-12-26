@@ -1,6 +1,7 @@
 package shellagent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/process"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -46,6 +48,7 @@ type Runtime interface {
 var (
 	screenLines            = 60
 	screenReadTimeout      = 3 * time.Second
+	foregroundReadTimeout  = 3 * time.Second
 	initialWatchRetryDelay = 500 * time.Millisecond
 	watchRetryMax          = 30 * time.Second
 	// maxWatchFailures ends a watch whose host keeps refusing connections:
@@ -312,4 +315,34 @@ func looksLikeApprovalPrompt(screen string) bool {
 		}
 	}
 	return approvalPrompt.MatchString(strings.Join(kept, "\n"))
+}
+
+// ShellRunsProgram is false for a terminal that can never name its foreground program.
+func (m *Manager) ShellRunsProgram(ctx context.Context, handleID string) bool {
+	ctx, cancel := context.WithTimeout(ctx, foregroundReadTimeout)
+	defer cancel()
+	fg, err := m.readForeground(ctx, handleID)
+	if err != nil {
+		return !errors.Is(err, ports.ErrTerminalForegroundUnavailable)
+	}
+	return fg.PGID > 0 && !process.LeadsSession(fg.PGID)
+}
+
+func (m *Manager) readForeground(ctx context.Context, handleID string) (ports.TerminalForeground, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	readings := make(chan ports.TerminalForeground, 1)
+	err := m.rt.WatchTerminalForeground(ctx, ports.RuntimeHandle{ID: handleID}, func(fg ports.TerminalForeground) {
+		select {
+		case readings <- fg:
+		default:
+		}
+		cancel()
+	})
+	select {
+	case fg := <-readings:
+		return fg, nil
+	default:
+		return ports.TerminalForeground{}, cmp.Or(err, context.DeadlineExceeded)
+	}
 }

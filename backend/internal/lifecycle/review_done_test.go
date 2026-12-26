@@ -50,6 +50,16 @@ func (s *noticeStore) MarkReviewRunNoticeSent(_ context.Context, id string) (boo
 	return false, nil
 }
 
+func (s *noticeStore) ClearReviewRunNotice(_ context.Context, id string) (bool, error) {
+	for i := range s.runs {
+		if s.runs[i].ID == id && s.runs[i].WorkerNotice == domain.ReviewWorkerNoticePending {
+			s.runs[i].WorkerNotice = domain.ReviewWorkerNoticeNone
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *noticeStore) RecordReviewRunNoticeFailure(_ context.Context, id, sendErr string, at time.Time) (bool, error) {
 	for i := range s.runs {
 		if s.runs[i].ID == id && s.runs[i].WorkerNotice == domain.ReviewWorkerNoticePending {
@@ -722,7 +732,7 @@ func TestReviewDoneChangesRequestedBeforeSCMObservation(t *testing.T) {
 			m.SweepReviewDoneNotices(ctx)
 			m.SweepReviewDoneNotices(ctx)
 			var done []string
-			for _, message := range msg.msgs {
+			for _, message := range batchItems(msg.msgs) {
 				if strings.HasPrefix(message, "AO review done:") {
 					done = append(done, message)
 				}

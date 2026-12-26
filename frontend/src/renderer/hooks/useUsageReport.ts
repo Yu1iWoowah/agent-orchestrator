@@ -11,7 +11,7 @@ export function localTimeZone(): string {
 	return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
-export function useUsageReport(days: number, offset: number, projectId: string | undefined) {
+export function useUsageReport(days: number, offset: number, projectId: string | undefined, enabled = true) {
 	const timeZone = localTimeZone();
 	return useQuery({
 		queryKey: [...usageReportQueryKey, days, offset, timeZone, projectId ?? ""],
@@ -24,6 +24,7 @@ export function useUsageReport(days: number, offset: number, projectId: string |
 		},
 		placeholderData: keepPreviousData,
 		refetchInterval: 60_000,
+		enabled,
 	});
 }
 

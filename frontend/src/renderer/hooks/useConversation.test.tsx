@@ -1289,6 +1289,7 @@ describe("conversation branching commands", () => {
 	});
 });
 
+
 describe("steering refusals", () => {
 	it("posts native image attachments with steer guidance", async () => {
 		postMock.mockResolvedValue({
@@ -1402,6 +1403,7 @@ describe("steering refusals", () => {
 		expect(outcome).toEqual({
 			status: "not-accepted",
 			reason: "The turn finished before this landed. Send it as a message instead.",
+			code: "CHAT_NO_ACTIVE_TURN",
 		});
 	});
 
@@ -1415,6 +1417,7 @@ describe("steering refusals", () => {
 		await expect(result.current.steer("wait for the switch", undefined, "transition-steer-1")).resolves.toEqual({
 			status: "not-accepted",
 			reason: "The session is switching interfaces. This guidance was not delivered; send it after the switch finishes.",
+			code: "CHAT_INTERFACE_TRANSITION",
 		});
 	});
 
@@ -1699,7 +1702,7 @@ describe("toSnapshot", () => {
 		if (expectedAction) expect(item.inputResponse?.content).toEqual(content);
 	});
 
-	it("keeps the sender's clientMessageId on a user message so its echo can be matched", () => {
+	it("keeps the client ID and routing when a queued message replaces its echo", () => {
 		const snapshot = toSnapshot({
 			conversationId: "c1",
 			sessionId: "s1",
@@ -1707,7 +1710,7 @@ describe("toSnapshot", () => {
 			mode: "chat",
 			controller: "ready",
 			latestSequence: 1,
-			turns: [],
+			turns: [{ id: "t1", state: "queued", requestedAt: "2026-10-08T00:00:00Z", switchTo: "codex", resetContext: true }],
 			messages: [
 				{
 					kind: "message",
@@ -1729,6 +1732,7 @@ describe("toSnapshot", () => {
 
 		const message = snapshot.items.find((item) => item.kind === "message");
 		expect(message).toMatchObject({ id: "m1", clientMessageId: "client-1" });
+		expect(snapshot.turns[0]).toMatchObject({ id: "t1", switchTo: "codex", resetContext: true });
 	});
 });
 
@@ -2015,4 +2019,5 @@ describe("opening a local chat it has cached", () => {
 		await act(async () => {});
 		expect(getMock).toHaveBeenCalledTimes(1);
 	});
+
 });

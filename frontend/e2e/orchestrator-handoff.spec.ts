@@ -19,7 +19,7 @@ for (const { locale, refusal } of cases) {
 	test(`AO handoff never sends a provider message (${locale}, ${refusal ? "refused" : "accepted"}) @T0`, async ({ page }, testInfo) => {
 		await installFakeAgent(page, { projectId, projectName: "Handoff renderer", workers: [] });
 		await page.addInitScript((locale) => {
-			window.ao!.uiSettings.get = async () => ({ locale, soundNotificationsEnabled: false, terminalShell: { kind: "auto" } });
+			window.ao!.uiSettings.get = async () => ({ locale, notificationsEnabled: true, soundNotificationsEnabled: false, notificationFilters: { mutedKinds: [], mutedSources: [] }, terminalShell: { kind: "auto" } });
 			const fake = window.__aoFakeAgent!;
 			const snapshot = fake.snapshot;
 			fake.snapshot = () => snapshot().map((value) => {

@@ -412,10 +412,13 @@ func (f fakePRs) ListPRsBySession(_ context.Context, _ domain.SessionID) ([]doma
 	return f.prs, nil
 }
 
-type fakeProjects struct{ cfg domain.ProjectConfig }
+type fakeProjects struct {
+	cfg  domain.ProjectConfig
+	path string
+}
 
 func (f fakeProjects) GetProject(_ context.Context, id string) (domain.ProjectRecord, bool, error) {
-	return domain.ProjectRecord{ID: id, Config: f.cfg}, true, nil
+	return domain.ProjectRecord{ID: id, Path: f.path, Config: f.cfg}, true, nil
 }
 
 type chatReviewAdapter struct{}
@@ -498,12 +501,20 @@ type fakeLauncher struct {
 	onSpawn          func(LaunchSpec)
 	onRestore        func(LaunchSpec)
 	onNotify         func(string, LaunchSpec)
+	onAlive          func(context.Context) error
 	// reportsActivity opts the fake's harness into the run lifecycle's
 	// first-activity and idle rules.
 	reportsActivity bool
 	// killOnDestroy makes Destroy confirm the kill, as a real process-group
 	// kill does.
 	killOnDestroy bool
+	// policyStale makes PolicyCurrent return false so tests can simulate a live
+	// pane launched before a required launch-time policy change.
+	policyStale bool
+}
+
+func (f *fakeLauncher) PolicyCurrent(context.Context, domain.ReviewerHarness, string, string) bool {
+	return !f.policyStale
 }
 
 func (f *fakeLauncher) ReportsActivity(domain.ReviewerHarness) bool { return f.reportsActivity }
@@ -563,8 +574,13 @@ func (f *fakeLauncher) Notify(_ context.Context, handleID string, spec LaunchSpe
 	}
 	return f.notifyErr
 }
-func (f *fakeLauncher) Alive(_ context.Context, _, _ string) (bool, error) {
+func (f *fakeLauncher) Alive(ctx context.Context, _, _ string) (bool, error) {
 	f.aliveChecked = true
+	if f.onAlive != nil {
+		if err := f.onAlive(ctx); err != nil {
+			return false, err
+		}
+	}
 	return f.alive || f.spawned || f.restored, f.aliveErr
 }
 func (f *fakeLauncher) Reusable(domain.ReviewerHarness) bool {

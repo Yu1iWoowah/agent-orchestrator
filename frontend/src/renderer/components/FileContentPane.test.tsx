@@ -363,9 +363,11 @@ describe("FileContentPane", () => {
 
 	it("prompts for a selection when no path is chosen", () => {
 		renderWithQuery(<FileContentPane annotation={noopAnnotation()} path={null} sessionId="sess-1" split={false} />);
-		expect(screen.getByText("Select a file to preview.")).toBeInTheDocument();
+		expect(screen.getByText("Select a file to preview")).toBeInTheDocument();
+		expect(document.querySelector('[data-ruto-scene="selectFile"]')).not.toBeNull();
 		expect(getMock).not.toHaveBeenCalled();
 	});
+
 
 	it("explains an outside-workspace path without fetching or offering Retry", () => {
 		renderWithQuery(<FileContentPane annotation={noopAnnotation()} path="/Users/me/notes/plan.md" sessionId="sess-1" split={false} />);

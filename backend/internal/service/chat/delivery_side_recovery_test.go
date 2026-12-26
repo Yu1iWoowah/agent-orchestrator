@@ -142,7 +142,7 @@ func (s *observedSideClaimStore) ClaimNextSideTurn(ctx context.Context, runID st
 }
 func TestSideUnknownCompactionRejectsRetryUntilOriginalSettles(t *testing.T) {
 	ctx := t.Context()
-	svc := New(Options{AppRunID: "compact-retry", Sessions: sideSessionReader{}, NewID: func() string { return "queued-turn" }})
+	svc := New(Options{AppRunID: "compact-retry", Store: engagedStore{}, Sessions: sideSessionReader{}, NewID: func() string { return "queued-turn" }})
 	observed := &observedSideClaimStore{SideStore: svc.sides.store, checked: make(chan string, 1)}
 	svc.sides.store = observed
 	defer svc.sides.stopAll()

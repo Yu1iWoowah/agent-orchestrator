@@ -1015,7 +1015,7 @@ async function sanitizeRendererContextProperties(properties?: TelemetryPropertie
 
 // Values the cloud funnel events may carry. Anything outside a vocabulary is
 // reported as "other" so a free-form string can never leak through.
-const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "docker", "nodeops", "ecs", "daytona", "default"]);
+const CLOUD_PROVIDERS = new Set(["coder", "freestyle", "boat", "docker", "nodeops", "ecs", "daytona", "default"]);
 const CLOUD_SIGN_IN_METHODS = new Set(["workos", "local"]);
 const CLOUD_SESSION_KINDS = new Set(["worker", "orchestrator"]);
 const CLOUD_FAILURE_STAGES = new Set(["create", "startup"]);
@@ -1138,7 +1138,7 @@ const SESSION_STATE_COUNT_KEYS = [
 	"oldest_needs_input_age_ms",
 ] as const;
 // backend/internal/domain/notification.go.
-const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "browser_approval"]);
+const NOTIFICATION_TYPE_SET = new Set<string>(["needs_input", "ready_to_merge", "pr_merged", "pr_closed_unmerged", "review_completed", "review_changes_requested", "orchestrator_message", "turn_finished"]);
 const TOPBAR_VIEW_SET = new Set<string>(TOPBAR_VIEWS);
 const SESSION_IMPORT_SURFACE_SET = new Set(["onboarding", "project_board"]);
 const SESSION_IMPORT_SOURCE_SET = new Set(["home_folders", "onboarding", "project_offer", "project_dialog", "settings"]);
@@ -1181,7 +1181,7 @@ export async function sanitizeRendererProperties(
 			if (properties?.reason === "none_installed") safe.reason = properties.reason;
 			break;
 		case "ao.setup.checked":
-			for (const key of ["git", "tmux", "gh", "gh_signed_in"] as const) {
+			for (const key of ["git", "gh", "gh_signed_in"] as const) {
 				if (typeof properties?.[key] === "boolean") safe[key] = properties[key];
 			}
 			for (const key of ["agents_installed", "agents_signed_in"] as const) {
@@ -1750,6 +1750,7 @@ export async function captureRendererException(error: unknown, properties?: Reco
 	captureExceptionToSentry(normalizeException(error), {
 		category: source === "react-error-boundary" ? "render_crash" : undefined,
 		operation: typeof properties?.operation === "string" ? properties.operation : undefined,
+		queryKeyHash: typeof properties?.query_key_hash === "string" ? properties.query_key_hash : undefined,
 		unhandled: properties?.unhandled === true,
 	});
 }

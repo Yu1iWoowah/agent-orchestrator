@@ -18,6 +18,7 @@ import {
 import {
 	DropdownMenu,
 	DropdownMenuContent,
+	DropdownMenuGroup,
 	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuRadioGroup,
@@ -167,11 +168,15 @@ export function AutomationsView() {
 	// Projects that own at least one automation, so the filter never offers an empty choice.
 	const projectOptions = [...new Set(automations.map((item) => item.projectId))].map((id) => ({ id, name: projectName(id) }));
 	const needle = search.trim().toLocaleLowerCase();
+	const matchesSearch = (item: Automation) => {
+		const text = `${item.displayName} ${projectName(item.projectId)}`.toLocaleLowerCase();
+		return text.includes(needle) || text.normalize("NFC").includes(needle.normalize("NFC"));
+	};
 	const visibleAutomations = sortAutomations(
 		automations.filter((item) =>
 			(status === "all" || (status === "enabled" ? item.enabled : !item.enabled)) &&
 			(!projectId || item.projectId === projectId) &&
-			`${item.displayName} ${projectName(item.projectId)}`.toLocaleLowerCase().includes(needle)),
+			matchesSearch(item)),
 		sort,
 	);
 	const hasAutomations = automations.length > 0;
@@ -312,22 +317,23 @@ function NewAutomationMenu({ onCreate }: { onCreate: (template?: AutomationTempl
 					<ChevronDown aria-hidden="true" className="size-icon-sm" />
 				</Button>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="min-w-52" data-browser-native-overlay="true">
+			<DropdownMenuContent align="end" className="menu-keeps-icons min-w-52" data-browser-native-overlay="true">
 				<DropdownMenuItem onSelect={() => onCreate()}>
 					<Plus aria-hidden="true" className="size-icon-sm" />
 					{t("automations.new.scratch")}
 				</DropdownMenuItem>
 				<DropdownMenuSeparator />
-				<DropdownMenuLabel>{t("automations.templates.label")}</DropdownMenuLabel>
-				{AUTOMATION_TEMPLATES.map((template) => {
-					const Icon = TEMPLATE_ICONS[template.id];
-					return (
-						<DropdownMenuItem key={template.id} onSelect={() => onCreate(template.id)}>
-							<Icon aria-hidden="true" className="size-icon-sm" />
-							{t(`automations.template.${template.id}`)}
-						</DropdownMenuItem>
-					);
-				})}
+				<DropdownMenuGroup aria-label={t("automations.templates.label")} className="flex flex-col gap-px">
+					{AUTOMATION_TEMPLATES.map((template) => {
+						const Icon = TEMPLATE_ICONS[template.id];
+						return (
+							<DropdownMenuItem key={template.id} onSelect={() => onCreate(template.id)}>
+								<Icon aria-hidden="true" className="size-icon-sm" />
+								{t(`automations.template.${template.id}`)}
+							</DropdownMenuItem>
+						);
+					})}
+				</DropdownMenuGroup>
 			</DropdownMenuContent>
 		</DropdownMenu>
 	);

@@ -3,6 +3,8 @@ import type { AoBridge } from "../../preload";
 import { coerceUiSettings, DEFAULT_UI_SETTINGS } from "../../shared/ui-locale";
 import { createWebSideCloseBridge } from "./web-side-close";
 import { SIDE_CLOSE_PROTOCOL_VERSION } from "../../shared/side-close";
+import { readLimitedBody } from "../../shared/limited-body";
+
 export type { FeatureBuild } from "../../main/feature-builds";
 
 
@@ -26,6 +28,8 @@ export const aoBridge: AoBridge =
 		app: {
 			getVersion: async () => "0.0.0-preview",
 			chooseDirectory: async () => null,
+			chooseDirectories: async () => [],
+			chooseZipFile: async () => null,
 			checkGitRepository: async () => true,
 			openExternal: async (url: string) => {
 				window.open(url, "_blank", "noopener,noreferrer");
@@ -58,6 +62,8 @@ export const aoBridge: AoBridge =
 			onCloseShellTerminalShortcut: () => () => undefined,
 			setCloseShellTerminalShortcutEnabled: () => undefined,
 			setChatDraftRisk: () => undefined,
+			onChatDraftFlushRequest: () => () => undefined,
+			resolveChatDraftFlush: () => undefined,
 			onOpenSettingsShortcut: () => () => undefined,
 			onPreviousSessionShortcut: () => () => undefined,
 			onNextSessionShortcut: () => () => undefined,
@@ -103,6 +109,9 @@ export const aoBridge: AoBridge =
 					window.removeEventListener("blur", onBlur);
 				};
 			},
+			dragStart: () => undefined,
+			dragMove: () => undefined,
+			dragEnd: () => undefined,
 		},
 		theme: {
 			set: async () => undefined,
@@ -160,7 +169,6 @@ export const aoBridge: AoBridge =
 				},
 			};
 		})(),
-		// Publishing reads local files in the main process: desktop only.
 		cloudShare: {
 			available: async () => false,
 			inspect: async () => {
@@ -192,10 +200,10 @@ export const aoBridge: AoBridge =
 			onProgress: () => () => undefined,
 		},
 		cloudArtifact: {
-			fetch: async (url: string) => {
+			fetch: async (url: string, maxBytes?: number) => {
 				const response = await fetch(url);
 				if (!response.ok) throw new Error(`Artifact request failed (${response.status})`);
-				return new Uint8Array(await response.arrayBuffer());
+				return maxBytes === undefined ? new Uint8Array(await response.arrayBuffer()) : readLimitedBody(response, maxBytes);
 			},
 			fetchShared: async () => {
 				throw new AoError("SHARED_ARTIFACT_NEEDS_DESKTOP", "Reading a shared artifact needs the desktop app");
@@ -263,10 +271,10 @@ export const aoBridge: AoBridge =
 				throw new Error("Desktop app is required to open a workspace.");
 			},
 			openArtifacts: async () => {
-				throw new Error("Desktop app is required to open artifacts.");
+				throw new AoError("ARTIFACT_OPEN_DESKTOP_REQUIRED", "Desktop app is required to open artifacts.");
 			},
 			openArtifactInBrowser: async () => {
-				throw new Error("Desktop app is required to open artifacts.");
+				throw new AoError("ARTIFACT_OPEN_DESKTOP_REQUIRED", "Desktop app is required to open artifacts.");
 			},
 			copyWorkspacePath: async () => {
 				throw new Error("Desktop app is required to copy a workspace path.");
@@ -403,6 +411,7 @@ export const aoBridge: AoBridge =
 			getTabs: async (viewId: string) => ({ viewId, activeTabId: "t1", tabs: [] }),
 			selectTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			closeTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
+			detachAgentTabs: async (viewId: string) => ({ viewId, activeTabId: "", tabs: [] }),
 			muteTab: async ({ viewId, tabId }) => ({ viewId, activeTabId: tabId, tabs: [] }),
 			openTab: async ({ viewId }) => ({ viewId, activeTabId: "", tabs: [] }),
 			getProfile: async (viewId) => ({ viewId, profileId: null, temporary: true }),
@@ -411,6 +420,8 @@ export const aoBridge: AoBridge =
 			notifyPanelUsed: () => undefined,
 			notifyPanelBlur: () => undefined,
 			onUsage: () => () => undefined,
+			setNewTabsInCloud: () => undefined,
+			onNewTab: () => () => undefined,
 			onFocusLocation: () => () => undefined,
 			onFindOpen: () => () => undefined,
 			onReopenClosedTab: () => () => undefined,
@@ -461,6 +472,7 @@ export const aoBridge: AoBridge =
 			usage: async () => ({ sessions: [] }),
 			delete: async () => ({}),
 			setDefault: async () => undefined,
+			hasSiteData: async () => true,
 			discoverImportSources: async () => ({ sources: [] }),
 			import: async () => ({ sourceName: "", entries: [] }),
 			onImportProgress: () => () => undefined,
@@ -484,6 +496,7 @@ export const aoBridge: AoBridge =
 		},
 		appState: {
 			firstRunLaunch: () => false,
+			sideBySide: () => false,
 			getMigration: async () => ({ status: "pending" }),
 			setMigration: async () => undefined,
 			getExperimentCohort: async () => null,
@@ -546,6 +559,7 @@ export const aoBridge: AoBridge =
 			disconnect: async () => undefined,
 			computerName: async () => { throw new Error("remote hosts need the desktop app"); },
 			previewUrl: async (_hostId: string, _sessionId: string, sourceUrl: string) => sourceUrl,
+			previewUrls: async (_hostId: string, requests: Array<{ sessionId: string; sourceUrl: string }>) => requests.map(({ sourceUrl }) => sourceUrl),
 			resolvePreviewUrl: async (_hostId: string, _sessionId: string, viewedUrl: string) => viewedUrl,
 			agentBrowserUrl: async () => "",
 			externalUrl: async (_hostId: string, url: string) => url,
@@ -589,6 +603,7 @@ export const aoBridge: AoBridge =
 			closeStream: () => undefined,
 			onStreamEvent: () => () => undefined,
 			agentBrowserUrl: async () => "",
+			desktopEndpoint: async () => null,
 		},
 		// Never used: without the preload, local streams stay closed and the UI
 		// relies on polling (see daemon-event-source.ts).

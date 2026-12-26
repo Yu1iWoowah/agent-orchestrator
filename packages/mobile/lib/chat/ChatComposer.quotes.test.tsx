@@ -5,10 +5,11 @@ import { Keyboard, TextInput } from "react-native";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true, IS_REACT_NATIVE_TEST_ENVIRONMENT: true, requestAnimationFrame: (cb: () => void) => { cb(); return 1; } });
 const { request, storage, paste } = vi.hoisted(() => ({ paste: { handler: null as null | ((assets: unknown[]) => void) }, request: vi.fn(), storage: { getItem: vi.fn(async (_key: string) => null as string | null), setItem: vi.fn(async (_key: string, _value: string) => {}), removeItem: vi.fn(async (_key: string) => {}) } }));
+vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: storage }));
 vi.mock("react-native", () => ({
 	Platform: { OS: "ios" },
-	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn() },
+	ActivityIndicator: "ActivityIndicator", Image: "Image", Keyboard: { dismiss: vi.fn(), addListener: () => ({ remove: () => {} }) },
 	PanResponder: { create: () => ({ panHandlers: {} }) }, Pressable: "Pressable", ScrollView: "ScrollView", Text: "Text", TextInput: "TextInput", View: "View",
 	StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} },
 	useWindowDimensions: () => ({ fontScale: 1 }),
@@ -47,6 +48,7 @@ vi.mock("./ChatTurnSettingsControl", () => ({ ChatTurnSettingsControl: "ChatTurn
 vi.mock("./RequestCard", () => ({ RequestCard: "RequestCard" }));
 vi.mock("../effort-slider", () => ({ EffortSliderOverlay: "EffortSliderOverlay" }));
 vi.mock("../permission-picker", () => ({ PermissionPickerHost: "PermissionPickerHost", PermissionPickerButton: "PermissionPickerButton" }));
+vi.mock("../model-wheel", () => ({ ModelWheelHost: "ModelWheelHost" }));
 vi.mock("../pull-request-picker", () => ({ PullRequestPickerOverlay: "PullRequestPickerOverlay" }));
 vi.mock("./PRChip", () => ({ PRChipContent: "PRChipContent", prChipAccessibilityLabel: () => "Pull request" }));
 
@@ -137,7 +139,7 @@ it("saves an immediately submitted reply and quote before an old host rejects it
 	p.machine = "host.draft-rejection-host";
 	function Harness({ quote = true }: { quote?: boolean }) {
 		const conversation = useMobileConversation(p.config, p.machine, p.sessionId);
-		return <ChatComposer {...p} onSend={conversation.send} onAcknowledgeSend={conversation.acknowledgeSend}
+		return <ChatComposer {...p} onSend={(text, images, resources, excerpts, typed) => conversation.send(text, images, resources, excerpts, undefined, typed)} onAcknowledgeSend={conversation.acknowledgeSend}
 			quoteRequest={quote ? { id: "immediate", text: "Quoted context", source, composerKey: "session" } : undefined} />;
 	}
 	await act(async () => { renderer = create(<Harness />); });
@@ -250,6 +252,7 @@ it("sends on hardware Return and keeps the field focused for the next message", 
 	expect(focus).toHaveBeenCalledOnce();
 });
 
+
 it("turns hardware Return off while the agent is stopped", async () => {
 	const p = props();
 	await act(async () => { renderer = create(<ChatComposer {...p} snapshot={{ ...p.snapshot, controller: { state: "stopped" } } as typeof p.snapshot} />); });
@@ -304,3 +307,36 @@ it("steers on Cmd+Return only when the draft can steer, and sends otherwise", as
 	await act(async () => renderer.root.findByType(HardwareReturn).props.onReturn({ ...noModifiers, control: true }));
 	expect(steering.onSteer).toHaveBeenCalledWith("Use the other branch");
 });
+
+// Ultracode is Claude Code's: a send that switches the chat to another agent
+// goes to that agent, which must not get a prefix nobody typed. It is a switch
+// apart from the level, so it asks at High on a model with no Extra High.
+
+// Ultracode and Fast mode over the slider, kept on the phone as the store would.
+const keptOnPhone = () => {
+	const stored = new Map<string, string>();
+	storage.getItem.mockImplementation(async (key: string) => stored.get(key) ?? null);
+	storage.setItem.mockImplementation(async (key: string, value: string) => { stored.set(key, value); });
+	storage.removeItem.mockImplementation(async (key: string) => { stored.delete(key); });
+	return stored;
+};
+const sliderHost = () => renderer.root.findAll((node) => node.props.overKeyboard === true && node.props.onRelease && "ultracode" in node.props)[0];
+const sendText = async (text: string) => {
+	act(() => renderer.root.findByType(TextInput).props.onChangeText(text));
+	await act(async () => renderer.root.findByType(HardwareReturn).props.onReturn(noModifiers));
+};
+const chatOn = (harness: string, model: string) => ({ harness, turns: [], items: [], controller: { state: "idle" }, capabilities: [], settings: { model } });
+
+// Desktop offers Ultracode on a pending switch to Claude Code, asks for it in
+// the message that switches, and keeps it on after (SessionChatSurface's
+// switched()). A pick for the agent already running is no switch, so this
+// starts from Codex.
+
+// Desktop turns Ultracode off with a switch away; a switch back to Claude Code
+// must not bring back a flag nobody turned on again.
+
+// The same holds when the chat moves to another agent elsewhere (the desktop,
+// another phone) while this composer is up.
+
+// With a switch picked, the bolt is the switch's Fast mode (desktop's pending
+// switch), sent with it: never the running agent's.

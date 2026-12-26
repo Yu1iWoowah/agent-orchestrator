@@ -1,9 +1,9 @@
 ---
 title: Dashboard
-description: Use the AO desktop app to supervise projects, sessions, pull requests, reviews, and previews.
+description: Use the Orchestrator desktop app to supervise projects, sessions, pull requests, reviews, artifacts, and previews.
 ---
 
-The Orchestrator desktop app is where you manage projects and sessions. Open a worker's Chat or terminal, review its pull request and changed files, and preview its web app.
+The Orchestrator desktop app is where you manage projects and sessions. Open a worker's Chat or terminal, review its pull request and changed files, open its artifacts, and preview its web app.
 
 ## The app shell
 
@@ -18,33 +18,49 @@ Orchestrator remembers the session's committed interface mode. Opening a Chat se
 
 Open **Automations** from the sidebar to create recurring work, edit its prompt and schedule, enable or pause it, delete a definition, and inspect run history. Local schedules run in the daemon: keep the host awake and Orchestrator running. See [schedule behavior](/configuration/lifecycle-automation#what-ao-handles).
 
+Open **Artifacts** to see the files agents produced as deliverables across every session. See [Artifacts](/guides/artifacts).
+
 Projectless standalone tasks do not need a Git project. Cloud sessions appear only when the build and account enable that integration; their execution and data live remotely.
 
 ## Read session state
 
 Orchestrator does not persist a display-status label. It derives what you see from durable facts such as agent activity, termination, controller state, and current pull-request checks, reviews, and mergeability.
 
-Common activity signals include:
+Common activity labels include:
 
-- **Active**: the controller is currently working.
+- **Working**: the agent is running a turn.
 - **Idle**: it is alive and ready for another instruction.
-- **Waiting for input**: the agent is at an empty prompt and can receive a follow-up.
-- **Blocked**: an approval or permission decision is pending; automation will not inject input.
+- **Needs input**: the agent is at an empty prompt and can receive a follow-up.
+- **Blocked**: an approval or permission decision is pending; automation does not inject input.
 - **Exited**: the controller reported that it ended.
+
+Board cards also show what is happening inside a column, such as **Fixing CI failures**, **Addressing comments**, **Reviewing**, or **Merge conflicts**.
 
 A failed or unknown runtime probe alone is not proof that a session is dead.
 
 ## Work in Chat
 
-Chat sessions show durable messages, provider activities, commands, plans, changed files, approvals, structured questions, usage, and compaction state. History loads in bounded pages so long-running sessions remain responsive.
+<Annotated src="/docs/images/desktop/session-chat.jpg" alt="A Chat session: the prompt, a folded Worked for row with the agent's steps, its reply, and the composer" width={2160} height={1350}>
+	<Mark x={43.8} y={11.1} title="Your prompt">Each message you send starts a turn.</Mark>
+	<Mark x={41.0} y={21.4} title="Worked for">A settled turn folds its tool calls here. Open it to see each step.</Mark>
+	<Mark x={49.0} y={32.3} title="Steps">Commands, searches and file edits, grouped. Open a group to see its output and changed files.</Mark>
+	<Mark x={36.1} y={52.9} title="Copy and Fork">Copy the reply, or [fork the session](/guides/session-forks) from this turn.</Mark>
+	<Mark x={52.8} y={87.4} title="Composer">Type `/` for skills and commands, `@` to add files as context. Attach images and files with **+**.</Mark>
+	<Mark x={43.1} y={94.3} title="Agent and model">Choose the agent, model and reasoning effort where the provider supports it (Cmd+Shift+M).</Mark>
+	<Mark x={67.0} y={94.3} title="Permissions">How much the agent may do without asking you first.</Mark>
+</Annotated>
+
+Chat sessions show durable messages, provider activities, commands, plans, changed files, approvals, structured questions, usage, and compaction state. A settled turn folds its tool calls behind a **Worked for** row; open it to see each step. History loads in bounded pages so long-running sessions remain responsive. Press Cmd+F (Ctrl+F) to search the whole conversation.
 
 The composer sends a provider turn through the daemon. A Chat session can also open a session-scoped worktree shell without creating an agent TUI pane.
 
-Chat controls depend on the provider. Where supported, choose a model, reasoning effort, and permissions; attach images; inspect skills and Model Context Protocol (MCP) tools; and use slash commands such as compaction. Session links and reported artifacts keep related work together.
+Chat controls depend on the provider. Where supported, choose the agent, model, reasoning effort, and permissions (Cmd+Shift+M opens the model picker); attach images and files; inspect skills and Model Context Protocol (MCP) tools; and use slash commands such as compaction. When the agent offers a suggested next message, press Tab to use it. **Settings → General → While agent is working** decides whether a message sent mid-turn is queued for the next turn or steers the running one.
+
+Type `/btw` followed by a question to ask it in a [side chat](/guides/side-chats) without interrupting the main conversation. Finished turns offer **Fork** to [copy the session from that turn](/guides/session-forks).
 
 ## Work in Terminal UI
 
-Terminal UI sessions keep the selected agent's native terminal experience available through Orchestrator. New macOS/Linux sessions use Orchestrator's native terminal host. Older sessions and fallback launches can use tmux. Windows uses ConPTY.
+Terminal UI sessions keep the selected agent's native terminal experience available through Orchestrator. macOS/Linux sessions use Orchestrator's native terminal host. Windows uses ConPTY.
 
 Use the terminal for native prompts and interactive tools. Use Orchestrator's message controls for routine follow-ups so lifecycle reactions can apply the correct delivery policy.
 
@@ -64,7 +80,7 @@ Provider approvals and input requests show a summary. Choose **Go to original re
 
 ## Switch interfaces
 
-Supported sessions show **Switch to chat UI** or **Switch to terminal UI**. Which action appears depends on the agent, the current interface, and whether it is working. Orchestrator keeps the same session and worktree and replaces one controller at a time.
+Supported sessions show **Switch to chat UI** or **Switch to terminal UI** in the session tab's **⋮** menu and in the command palette. Which action appears depends on the agent, the current interface, and whether it is working. Orchestrator keeps the same session and worktree and replaces one controller at a time.
 
 When offered, **Finish work, then switch** waits for accepted work. **Stop now and switch** interrupts it. Some terminal sessions require **Terminate and then switch**. Read the dialog before continuing because drafts, attachments, or queued turns may need to be sent again.
 
@@ -79,27 +95,53 @@ Once a session has a linked pull request, the inspector shows a concise summary:
 - Reviewer information and unresolved-review counts.
 - Mergeability and reasons the pull request is not ready.
 
+To merge, use the button at the bottom of the pull request card. It turns green when the pull request can merge; a blocked pull request gets a grey button with the reason in its tooltip. The button is labelled with the merge method, **Squash and merge** by default. Pick another under **Merge method** in its menu (**Squash and merge**, **Create a merge commit** or **Rebase and merge**); Orchestrator keeps that choice for the repository until you quit the app. A draft shows **Ready for review** instead. A repository with a merge queue shows **Add to merge queue**, and its menu lists no methods, only "The merge queue sets the merge method." When the branch has work to do first, such as uncommitted changes, unpushed commits or conflicts with the base, the button shows that step and the merge moves into its menu.
+
 Orchestrator can run configured reviewer agents, send review findings back to the worker, resolve review comments, and request a merge. Raw CI logs and full review bodies are not part of the concise desktop summary.
 
 Enable **Auto review** for one session, or set the project default for new sessions. Orchestrator starts a review only when the pull request is eligible and the worker is idle. This does not enable automatic merge.
 
-In **Files**, choose workspace changes or pull-request changes. You can inspect commits where available. Looking at local changes does not publish a review to the repository.
+In **Files**, choose which changes to review: uncommitted changes, all commits, or selected commits. Looking at local changes does not publish a review to the repository.
 
 ## Browser preview
 
-The Browser tab displays the preview target explicitly selected for the session with `ao preview`, `ao preview <url>`, or `ao preview start`. The default temporary browser profile is isolated per session. Named browser profiles persist cookies and storage and can be reused across sessions; sessions using the same named profile deliberately share that browser state.
+The Browser tab shows the page selected for the session with `ao preview`, `ao preview <url>`, or `ao preview start`, and any tabs you or the agent open in it. Orchestrator does not pick a preview target on its own when a worker starts.
+
+<Annotated src="/docs/images/desktop/session-browser.jpg" alt="The Browser tab showing a worker's local app next to its terminal" width={2160} height={1350}>
+	<Mark x={43.0} y={19.8} title="Pick the page">`ao preview <url>` in the session selects what the Browser tab shows.</Mark>
+	<Mark x={65.3} y={3.6} title="Address bar">Copy the address or open it in your own browser.</Mark>
+	<Mark x={57.9} y={8.1} title="Tabs and navigation">Back, forward, reload, and **+** for another tab.</Mark>
+	<Mark x={90.9} y={8.1} title="Tools">**Annotate page** to send feedback to Chat, pop the view out, take a screenshot, open DevTools, or switch profile.</Mark>
+	<Mark x={72.3} y={59.5} title="The page">You and the agent drive the same page: the agent can click, type and take snapshots here.</Mark>
+</Annotated>
+
+Sessions that have not chosen a profile use the default browser profile, or a temporary browser when no default is set. A temporary browser starts signed out and is discarded when the session ends. Named profiles keep cookies and storage and can be reused across sessions; sessions using the same named profile deliberately share that browser state. In project settings, **Sessions start in** picks the default profile or a temporary browser for that project's new sessions.
 
 Orchestrator's browser bridge can support agent-driven navigation, snapshots, clicks, typing, screenshots, console inspection, and temporary network-metadata capture. Network capture is off by default, bounded, omits bodies and sensitive values, and expires automatically.
 
-Use the Browser toolbar to select a profile, open DevTools, pop out the view, or annotate the page and send feedback to Chat. Orchestrators can open a browser on demand. Keep the panel visible for screenshots and human-style pointer actions.
+Use the Browser toolbar to open tabs, switch profiles, take a screenshot, open DevTools, pop out the view, or **Annotate page** and send feedback to Chat. Orchestrators can open a browser on demand. Keep the panel visible for screenshots and human-style pointer actions.
 
-In **Settings → Browser**, manage named profiles and downloads. Import can copy supported data from Chrome, Firefox, or Safari into Orchestrator-owned storage; availability and cookie support vary by OS/browser. Orchestrator reads the source profile without modifying it, and not every login transfers. Deleting an Orchestrator profile removes its saved browser state; choosing a different profile changes the cookies used by the view.
+In **Settings → Browser**, manage named profiles, saved passwords, and downloads, and set up Chrome mode so agents can browse in your own Chrome. Import can copy supported data from Chrome, Firefox, or Safari into Orchestrator-owned storage; availability and cookie support vary by OS/browser. Orchestrator reads the source profile without modifying it, and not every login transfers. Deleting an Orchestrator profile removes its saved browser state; choosing a different profile changes the cookies used by the view.
+
+## Archive and restore sessions
+
+Archive a session from the session tab's **⋮** menu, its sidebar row menu, or with Cmd+Shift+A (Ctrl+Shift+A). When the session has artifacts, the dialog offers **Also delete** them; leave it unchecked to keep them on the Artifacts page. Archiving stops the agent and removes the session's worktree; a worktree with uncommitted changes is kept.
+
+Open **Archived sessions** at the bottom of the **Sessions** list or from a project's row menu. The list is searchable; choose **Restore** to bring a session back, or **Delete permanently** to remove it. **Settings → General → Archive on merge** (for a session on a remote host or in Cloud, the switch in its inspector, together with that host's own **Archive on merge** setting) archives a worker once all its pull requests merge. Merging a PR manually in the desktop inspector counts as using the local session, so it stays open for follow-up work. After 7 days of inactivity, the session can archive automatically. **Delete archived sessions** sets how long archived sessions are kept.
+
+Closing a terminal or switching views does not archive a session. Some detached terminal and Chat processes can survive a daemon restart; reconnecting depends on the computer and provider state. Stopping only its agent leaves a session you can resume. See [session commands](/cli#ao-session) for resume, restore, and cleanup.
 
 ## Notifications
 
-The notification center keeps alerts for sessions that need input, pull requests ready to merge, merged pull requests, and pull requests closed without merging. Open the bell to see the newest alerts first, then choose one to open its session or pull request.
+The bell at the top right of the board and session views keeps alerts such as an agent that needs you, a pull request that opened, a review that finished or asked for changes, a pull request ready to merge, and pull requests that merged or closed without merging. Open the bell to see the newest alerts first, then choose one to open its session or pull request. With **Developer mode** on, the experimental **Notifications revamp** switch in **Settings → General** moves the bell to the sidebar footer.
 
-Opening the panel marks loaded unread alerts as read, but leaves them in the feed. Use **Clear all** or an alert's clear control to remove records. Scroll down to load older alerts. There are no separate Unread/All tabs or individual mark-read buttons. Orchestrator also shows desktop toasts while it is running.
+Opening the panel marks loaded unread alerts as read, but leaves them in the feed. Use **Clear all** or an alert's clear control to remove records. Scroll down to load older alerts. Orchestrator also shows desktop alerts while it is running.
+
+Choose which kinds of alerts you get, and from which machines, in **Settings → Notifications → Manage notifications**. These settings are for this computer only; the phone keeps its own.
+
+## Usage
+
+Open **Usage** from the sidebar footer to see cost, tokens, and subscription limits for a period, filtered by project and by where sessions ran (local or Cloud).
 
 ## Connect Mobile
 
@@ -107,15 +149,15 @@ In **Settings → Connect Mobile**, enable access and wait until pairing is read
 
 Paired phones can receive push notifications when they have permission and the daemon can reach the push service. Turn notifications off on the phone, or remove it in Connect Mobile. On supported Macs, **Keep awake** can help keep the computer reachable.
 
-## Project settings
+The command palette (Cmd+K or Ctrl+K) reaches every session, chat, file and command by name, and lists sessions that need you first.
 
-Project settings configure worker and orchestrator roles without changing the registered repository identity. The desktop app writes through the daemon API; it does not directly edit the database or run session logic in the renderer.
+<Annotated src="/docs/images/desktop/command-palette.jpg" alt="The command palette with New task, Open orchestrator and Project settings, and sessions that need attention" width={1680} height={1100} />
 
-GitHub and GitLab provide pull-request and issue data.
+Press Cmd+/ (Ctrl+/) to list every shortcut. Change or add bindings in **Settings → Shortcuts**. Common defaults:
 
 Use **General** to choose the default session interface. **Harness** shows setup and readiness, and the subscription accounts of Claude Code and Codex. **Browser** manages profiles and downloads. Project settings hold role-specific model, effort, permission, and rules overrides.
 
-Closing a terminal or switching views does not archive a session. Some detached terminal and Chat processes can survive a daemon restart; reconnecting depends on the computer and provider state. **Archive** ends the Orchestrator session. Stopping only its agent leaves a session you can resume. See [session commands](/cli#ao-session) for resume, restore, and cleanup.
+On Windows and Linux, a focused terminal keeps plain Ctrl+T, Ctrl+W, and Ctrl+B for itself; use the Shift variants there.
 
 <span id="next" />
 

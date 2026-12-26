@@ -32,9 +32,9 @@ const fixtures = vi.hoisted(() => {
 		sessions: [] as Record<string, unknown>[],
 		interfaceSwitch: interfaceSwitch(),
 		freshInterfaceSwitch: interfaceSwitch,
-		mux: undefined as { handlers: Handlers } | undefined,
+		mux: undefined as { handlers: Handlers; sendInput: ReturnType<typeof vi.fn> } | undefined,
 		xterm: { injectJavaScript: vi.fn(), write: vi.fn(), resize: vi.fn() },
-		navigation: { setOptions: vi.fn() },
+		navigation: { setOptions: vi.fn(), addListener: () => () => {}, getState: () => undefined },
 		router: { push: vi.fn(), back: vi.fn(), replace: vi.fn(), canGoBack: () => true },
 		alert: vi.fn(),
 		backOr: vi.fn(),
@@ -42,6 +42,8 @@ const fixtures = vi.hoisted(() => {
 		killSession: vi.fn(async () => {}),
 		restore: vi.fn(async (_id: string) => {}),
 		refresh: vi.fn(async () => {}),
+		setWorkerRead: vi.fn(async (_id: string, _read: boolean, _replyAt?: string | null) => {}),
+		focused: true,
 	};
 });
 
@@ -74,8 +76,10 @@ vi.mock("expo-router", async () => {
 		Stack: { Toolbar },
 		// Session-open timing only (useSessionContentShown); not exercised here.
 		useFocusEffect: () => {},
+		useIsFocused: () => fixtures.focused,
 		useLocalSearchParams: () => fixtures.params,
 		useNavigation: () => fixtures.navigation,
+		useRoute: () => ({ key: "terminal" }),
 		useRouter: () => fixtures.router,
 	};
 });
@@ -87,6 +91,7 @@ vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ t
 vi.mock("../api", () => ({
 	ApiError: class ApiError extends Error {},
 	getPreview: fixtures.getPreview,
+	getSessionDevice: vi.fn(async () => null),
 	killSession: fixtures.killSession,
 	killSessionReviewer: vi.fn(async () => {}),
 	sendMessage: vi.fn(async () => {}),
@@ -117,15 +122,21 @@ vi.mock("../mux", () => ({
 	},
 }));
 vi.mock("../native-header-items", () => ({ glassHeaderControl: () => ({}) }));
-vi.mock("../store", () => ({
-	useApp: () => ({
+vi.mock("../store", () => {
+	const currentApp = () => ({
 		sessions: fixtures.sessions,
 		orchestrators: [],
 		restore: fixtures.restore,
 		refresh: fixtures.refresh,
+		setWorkerRead: fixtures.setWorkerRead,
 		config: fixtures.config,
-	}),
-}));
+	});
+	return {
+		useApp: currentApp,
+		useAppSnapshot: () => currentApp,
+		useAppSelector: <T,>(selector: (state: ReturnType<typeof currentApp>) => T) => selector(currentApp()),
+	};
+});
 vi.mock("../voice/useVoiceInput", () => ({ useVoiceInput: () => ({ state: "idle", partial: "", mode: "hold", error: undefined }) }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, key) => `#${String(key)}` });
@@ -189,6 +200,9 @@ import { InterfaceSwitchCard } from "./InterfaceSwitchCard";
 import { INTERFACE_HANDOFF_WAIT_MS } from "./useInterfaceHandoff";
 import { TERMINAL_PAINT_WAIT_MS } from "./terminalPaint";
 import { ARCHIVE_SESSION_CONFIRM } from "../worker-action-model";
+import { sendMessage } from "../api";
+import { MOBILE_EVENTS } from "../telemetry/events";
+import { setMessageSentSink } from "../telemetry/messagesSent";
 
 let renderer: ReactTestRenderer | undefined;
 
@@ -196,6 +210,8 @@ beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.os = "ios";
 	fixtures.params = { id: "worker-1" };
+	fixtures.focused = true;
+	fixtures.setWorkerRead.mockClear();
 	fixtures.config = { host: "dev.local" };
 	fixtures.sessions = [{ id: "worker-1", projectId: "project-1", status: "working", activity: "idle" }];
 	fixtures.interfaceSwitch = fixtures.freshInterfaceSwitch();
@@ -308,6 +324,7 @@ describe("the terminal screen's header", () => {
 	});
 });
 
+
 describe("the terminal screen without a paired machine", () => {
 	it("offers no menu, since there is nothing to zoom or archive", async () => {
 		fixtures.config = { host: "" };
@@ -395,6 +412,8 @@ describe("opening and leaving the terminal", () => {
 		expect(texts()).not.toContain("Starting terminal…");
 	});
 
+	// Output can arrive while the WebView is still coming up; it is not on screen until drained.
+
 	it("keeps the switch card up, not a terminated session, while the switch stops the terminal", async () => {
 		fixtures.interfaceSwitch.transition = { id: "t-1", phase: "source_stopping", targetMode: "chat" };
 		await mount();
@@ -464,3 +483,6 @@ describe("opening and leaving the terminal", () => {
 		expect(find(InterfaceSwitchCard as never)).toHaveLength(0);
 	});
 });
+
+// The composer waits for the field to settle before it calls the send it took at the tap.
+

@@ -290,10 +290,10 @@ it("rereads the saved hosts when the saved list changes", async () => {
 	await waitFor(() => expect(result.current.hosts.map(({ hostId, status }) => [hostId, status])).toEqual([["box-a", "connected"], ["box-b", "connected"]]));
 });
 
-it("backs off reconnect attempts from 1 s to 10 s", () => {
-	expect([0, 1, 2, 3, 4, 9].map((attempt) => retryDelayMs(attempt, 1))).toEqual([1_000, 2_000, 4_000, 8_000, 10_000, 10_000]);
+it("backs off reconnect attempts from 1 s to 30 s", () => {
+	expect([0, 1, 2, 3, 4, 9].map((attempt) => retryDelayMs(attempt, 1))).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 30_000]);
 	expect(retryDelayMs(0, 0)).toBe(500);
-	expect(retryDelayMs(9, 0)).toBe(5_000);
+	expect(retryDelayMs(9, 0)).toBe(15_000);
 });
 
 it("checks only the host whose read failed, and leaves an offline host to its backoff", async () => {

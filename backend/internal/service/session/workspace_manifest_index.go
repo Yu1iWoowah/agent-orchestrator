@@ -6,7 +6,10 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 )
 
 type workspaceManifestIndexEntry struct {
@@ -191,23 +194,38 @@ func (s *Service) RefreshWorkspaceManifest(ctx context.Context, id domain.Sessio
 	type refreshResult struct {
 		manifest WorkspaceManifest
 		fresh    bool
+		retry    bool
+	}
+	load := func() (any, error) {
+		generation := s.workspaceManifests.beginRefresh(id)
+		manifest, err := s.computeWorkspaceManifest(ctx, id)
+		if err != nil {
+			s.workspaceManifests.fail(id)
+			if ctxErr := ctx.Err(); ctxErr != nil && errors.Is(err, ctxErr) {
+				// Live callers can start another scan with their own context.
+				return refreshResult{retry: true}, nil
+			}
+			return refreshResult{}, err
+		}
+		return refreshResult{manifest: manifest, fresh: s.workspaceManifests.publish(id, manifest, generation)}, nil
 	}
 	for {
-		v, err, _ := s.manifestGroup.Do(string(id), func() (any, error) {
-			generation := s.workspaceManifests.beginRefresh(id)
-			manifest, err := s.computeWorkspaceManifest(ctx, id)
-			if err != nil {
-				s.workspaceManifests.fail(id)
-				return refreshResult{}, err
-			}
-			return refreshResult{manifest: manifest, fresh: s.workspaceManifests.publish(id, manifest, generation)}, nil
-		})
-		if err != nil {
+		done := s.manifestGroup.DoChan(string(id), load)
+		var r singleflight.Result
+		select {
+		case <-ctx.Done():
+			return WorkspaceManifest{}, ctx.Err()
+		case r = <-done:
+		}
+		if err := ctx.Err(); err != nil {
 			return WorkspaceManifest{}, err
 		}
-		result, ok := v.(refreshResult)
+		if r.Err != nil {
+			return WorkspaceManifest{}, r.Err
+		}
+		result, ok := r.Val.(refreshResult)
 		if !ok {
-			return WorkspaceManifest{}, fmt.Errorf("refresh workspace manifest: unexpected singleflight result type %T", v)
+			return WorkspaceManifest{}, fmt.Errorf("refresh workspace manifest: unexpected singleflight result type %T", r.Val)
 		}
 		if result.fresh {
 			return result.manifest, nil

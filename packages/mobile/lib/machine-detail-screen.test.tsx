@@ -14,6 +14,7 @@ const fixtures = vi.hoisted(() => ({
 	configForHost: vi.fn((_id: string): unknown => null),
 	ping: vi.fn(async (_config: unknown) => {}),
 	phoneOffline: false,
+	v2: false,
 	routeId: "a",
 	routeKey: undefined as string | undefined,
 	forget: vi.fn(),
@@ -94,6 +95,8 @@ vi.mock("./store", () => ({
 	}),
 }));
 vi.mock("./haptics", () => ({ haptics: fixtures.haptics }));
+vi.mock("./experiments/store", () => ({ useExperiment: () => fixtures.v2 }));
+vi.mock("./orchestratorMode", () => ({ useOrchestratorMode: () => (fixtures.v2 ? "v2" : "v1") }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("./ui", () => ({ EmptyState: "EmptyState" }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
@@ -126,6 +129,7 @@ beforeEach(() => {
 	for (const mock of [fixtures.loadHosts, fixtures.activeHost, fixtures.switchHost, fixtures.reloadConfig, fixtures.reloadHostMetadata, fixtures.refresh, fixtures.refreshHost, fixtures.configForHost, fixtures.ping, fixtures.forget, fixtures.alert, fixtures.push, fixtures.back, fixtures.setParams, fixtures.setSheetOptions, fixtures.setPageOptions, fixtures.copy, ...Object.values(fixtures.haptics)]) mock.mockReset();
 	fixtures.focused.current = true;
 	fixtures.phoneOffline = false;
+	fixtures.v2 = false;
 	fixtures.routeId = "a";
 	fixtures.routeKey = undefined;
 	fixtures.followHostId.mockReset();
@@ -174,6 +178,7 @@ describe("a machine's page on iOS", () => {
 		act(() => edit.props.onPress());
 		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]/edit", params: { id: "a" } });
 	});
+
 
 	// Each new options object sets the header again, and the page re-renders on
 	// every fleet poll.
@@ -305,6 +310,20 @@ describe("a machine's page on iOS", () => {
 		expect(takeEnvironmentNotice()).toBeUndefined();
 	});
 
+	// Settings opens a machine with no id yet (carried over from the
+	// single-server config) at a stand-in address; its editor opens there too.
+
+	// It connects while its page is open and adopts an id (adoptHostIdentity).
+	// Holding the empty one, Forget removed nothing yet said it had, Edit found
+	// no machine, and the status went missing. The page follows it instead.
+
+	// Two reads overlap (a return to the page and a machine adopting its id):
+	// the older one, reading the list from before the adoption, must not
+	// replace the machine the newer one found with "Machine not found".
+
+	// Settings was open while the machine adopted an id, so it opened the page
+	// at the stand-in route: the key it sent finds the machine at its new id.
+
 	it("says so when the machine is no longer paired", async () => {
 		fixtures.loadHosts.mockResolvedValue([b]);
 		await open();
@@ -334,6 +353,7 @@ describe("a machine's page on Android", () => {
 		return handlers;
 	}
 	const click = (node: ReactTestInstance) => (modifiersOf(node).find((m) => m.$type === "clickable")?.args[0] as (() => void) | undefined);
+
 
 	it("expands the other routes in place", async () => {
 		await render();

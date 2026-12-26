@@ -294,6 +294,10 @@ describe("side delivery draft ownership", () => {
 		});
 	});
 
+
+
+
+
 	it("propagates a rejected main-to-side handoff so the main composer retains its draft", async () => {
 		const hook = renderHook(() => useIndependentSideChats("session", [], [], async () => [], false));
 		await waitFor(() => expect(hook.result.current.activeId).toBe("side"));
@@ -451,7 +455,7 @@ describe("side panel navigation and recovery", () => {
 		await act(async () => pending.get("side")!(page("side", true)));
 		expect(screen.queryByText("Old answer side")).not.toBeInTheDocument();
 		const count = get.mock.calls.filter(([, opts]) => opts?.params?.query?.before).length;
-		await userEvent.click(screen.getByRole("button", { name: "Load earlier messages" }));
+		await userEvent.click(screen.getByRole("button", { name: "Loading" }));
 		expect(get.mock.calls.filter(([, opts]) => opts?.params?.query?.before)).toHaveLength(count);
 		await act(async () => pending.get("other")!(page("other", true)));
 		expect(await screen.findByText("Old answer other")).toBeInTheDocument();
@@ -576,7 +580,7 @@ describe("side panel navigation and recovery", () => {
 	it("shows the quick-question description without info or collapse controls", async () => {
         render(<SidePanelHarness />);
         await screen.findByLabelText("Side chat question");
-        expect(screen.getByText("Explore a quick question without interrupting the main chat.")).toBeVisible();
+        expect(await screen.findByText("Explore a quick question without interrupting the main chat.")).toBeVisible();
         expect(screen.queryByRole("button", { name: "About side-chat isolation" })).not.toBeInTheDocument();
         expect(screen.queryByRole("button", { name: "Hide side chat" })).not.toBeInTheDocument();
     });

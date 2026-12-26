@@ -2,6 +2,15 @@
 
 Reviewed 4 October 2026. The public desktop guide uses [v0.13.3](https://github.com/Untrivial-ai/agent-orchestrator/releases/tag/v0.13.3), published 1 October 2026 UTC. The original source checks used PR #6166 at `44c6ca8a1f8a9492101f6928033fa7aa830b162f`. The 4 October follow-up checked `f8a8416c5` and incorporated main at `b2461dc59`. The follow-up changes edit documentation, not product behavior. Contributor guides describe that checkout. Cloud availability also depends on the deployed service and the signed-in account.
 
+## 19 December 2026 refresh
+
+The public manual's baseline moved to [v0.16.1](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.16.1), published 17 December 2026 UTC, checked against `main` after the v0.16.1 release. Claims were compared with the Cobra command tree, `scripts/install.sh`, the `using-ao` skill, the registries and the renderer strings; nothing was exercised on a fresh machine.
+
+- The agent-facing pages were the most out of date. The [agent setup page](../frontend/src/docs/content/agent-setup.mdx) described the one-line installer as a Homebrew or download-link helper; it now installs the headless `ao` under `~/.ao/host`. It also stopped at "the task started" with no way to wait for a result (`ao task wait --until done`), and had no exit-code table, no error-object format and no MCP or skill setup.
+- The hand-written CLI page listed about 25 of the 232 public commands. The [command reference](../frontend/src/docs/content/cli/commands.mdx) is now generated from the CLI at build time (`go run ./cmd/docsref cli`), so it cannot fall behind the release it is built from.
+- The `using-ao` skill, which CI keeps in step with the CLI, is published at `/skills/using-ao/` and linked from `llms.txt`, which now opens with an agent quick start.
+- Features marked "Unreleased" (agent tokens, `ao triage`, `ao mcp`, `ao skills`) shipped in v0.16.1, and the labels were removed.
+
 ## What was checked
 
 | Area | Documentation | Evidence | Remaining check |
@@ -13,7 +22,7 @@ Reviewed 4 October 2026. The public desktop guide uses [v0.13.3](https://github.
 | Notifications | [Dashboard notifications](../frontend/src/docs/content/plugins/notifiers/dashboard.mdx) and [STATUS](STATUS.md) | `NotificationCenter.tsx` implements one feed with automatic acknowledgement of loaded unread items | Native toast delivery was not exercised |
 | Mobile | [Connect Mobile](../frontend/src/docs/content/configuration/remote-access.mdx) | Desktop Connect Mobile component, daemon bridge, and phone source under `packages/mobile/`, including onboarding, QR v2 pairing, multiple desktops, and the incomplete Tailscale enablement path | [Real-device acceptance and screenshots, #6178](https://github.com/Untrivial-ai/agent-orchestrator/issues/6178) |
 | Cloud sessions | [Cloud guide](../frontend/src/docs/content/guides/cloud.mdx) | Desktop auth, organization selection, project/task UI, Archive/Restore, and control-plane handlers | [Authenticated deployment walkthrough and account limits, #6179](https://github.com/Untrivial-ai/agent-orchestrator/issues/6179) |
-| Cloud development and deployment | Private `OrchestratorInc/ao-control-plane` repository (README, `docs/development.md`, `docs/deployment.md`) | The control plane, worker, local stack and deploy scripts moved out of this repository | Not covered here; see the private repository |
+| Cloud development and deployment | Private `OrchestratorInc/ao-control-plane` repository | The control plane, worker, local stack and deploy scripts moved out of this repository | Not covered here; see the private repository |
 | Cloud API contract | [OpenAPI](../contracts/cloud/openapi.yaml) and generated Cloud client types | Personal provider GET/PUT/DELETE and session wake checked against registered handlers; credential/provider values checked against their registries | [Remaining route coverage, #6220](https://github.com/Untrivial-ai/agent-orchestrator/issues/6220) |
 | Telemetry | [Product telemetry](telemetry.md), README, and public FAQ | PostHog sink's shared installation ID, GitHub username event/person fields, and enabled GeoIP setting | No production analytics account or stored event data was inspected |
 | Website and translated introductions | README, translated READMEs, and public links | Canonical docs host and capability catalog links; current landing-page copy | [Landing-page companion change, #6180](https://github.com/Untrivial-ai/agent-orchestrator/issues/6180) |

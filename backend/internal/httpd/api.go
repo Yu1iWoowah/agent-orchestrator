@@ -12,13 +12,13 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
-	"github.com/aoagents/agent-orchestrator/backend/internal/approval"
 	"github.com/aoagents/agent-orchestrator/backend/internal/artifactsnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/canvas"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/clienttz"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
@@ -43,6 +43,10 @@ type APIDeps struct {
 	AgentSettings  controllers.AgentSettingsReader
 	AppDiagnostics controllers.AppDiagnosticsService
 
+	// OrchestratorMode is the app's orchestrator mode; in V2 worker sessions cannot run orchestrator-only commands. Nil means V1.
+	OrchestratorMode func(context.Context) domain.OrchestratorMode
+	// LoadOrchestratorMode is OrchestratorMode with its read error, for checks that must fail closed. Nil falls back to OrchestratorMode.
+	LoadOrchestratorMode func(context.Context) (domain.OrchestratorMode, error)
 	// SessionForks serves the experimental fork routes. Nil refuses them.
 	SessionForks controllers.SessionForkService
 	UsageFlush   func(context.Context)
@@ -74,14 +78,10 @@ type APIDeps struct {
 	UsageComposition  controllers.UsageCompositionService
 	HCGDelegation     controllers.HCGDelegationService
 
-	Bots       controllers.BotService
-	BotFolders controllers.BotFolderService
 	// LifetimeWork counts worker and standalone sessions ever started.
 	LifetimeWork func(context.Context) (int64, error)
 	// DaemonVersion is this daemon's release, reported to a paired phone.
 	DaemonVersion string
-	// Approvals is the gate that holds consequential agent actions for the user.
-	Approvals controllers.ApprovalService
 	// PRPreview reads any GitHub pull request a chat links to; nil leaves
 	// the route answering 501.
 	PRPreview controllers.PRPreviewService
@@ -93,10 +93,14 @@ type APIDeps struct {
 	SessionMemory      controllers.SessionMemoryService
 	SessionSteps       controllers.SessionStepsReader
 	LatestMessages     controllers.SessionLatestMessageReader // chat rows' latest transcript line; optional
+	SessionReads       controllers.SessionReadStateStore      // reply and read positions; optional
 	PRs                prsvc.ActionManager
 	Reviews            reviewsvc.Manager
+	AutoReview         controllers.AutoReviewInspector
 	Notifications      controllers.NotificationService
 	Reports            controllers.ReportService
+	FollowUps          controllers.FollowUpService
+	Routines           controllers.RoutineStatusService
 	NotificationStream controllers.NotificationStream
 	Push               controllers.PushRegistry
 	// Attention records whether the person is at a desktop app; nil answers 501.
@@ -106,17 +110,27 @@ type APIDeps struct {
 	Directories    controllers.DirectoryBrowserService
 	ShellTerminals controllers.ShellTerminalService
 	Questions      controllers.QuestionService
+	RepoSetup      controllers.RepoSetupService
+	// AOMCP serves Orchestrator's built-in MCP tools over loopback Streamable HTTP.
+	AOMCP AOMCPHandler
 	// Conversations is nil until a Chat driver is wired; the controller then
 	// answers 501 rather than panicking, matching the other optional surfaces.
 	Conversations controllers.ConversationService
+	BotMentions   controllers.BotMentioner
 	// ConversationSearch is the chat full-text index; nil answers 501.
 	ConversationSearch controllers.ConversationSearch
+	// TaskStatus evaluates GET /sessions/{id}/task; nil answers 501.
+	TaskStatus controllers.TaskStatusFunc
 	// Settings is the daemon-owned preference surface.
-	Settings  controllers.SettingsService
-	DevImport controllers.DevImportService
-	CDC       cdc.Source
-	Events    cdcSubscriber
-	Telemetry ports.EventSink
+	Settings controllers.SettingsService
+	// ClaudeInChrome reports the Claude in Chrome settings page; nil answers 501.
+	ClaudeInChrome controllers.ClaudeInChromeStatusSource
+	DevImport      controllers.DevImportService
+	CDC            cdc.Source
+	Events         cdcSubscriber
+	TaskChanges    taskSubscription
+	ChatDeltas     chatDeltaSubscription
+	Telemetry      ports.EventSink
 	// TelemetryIdentity is the live telemetry identity, served to the phone by
 	// GET /api/v1/telemetry/identity and updated by the desktop over loopback.
 	TelemetryIdentity ports.TelemetryIdentityStore
@@ -199,6 +213,12 @@ func normalizeAPIDeps(deps APIDeps, log *slog.Logger) APIDeps {
 	return deps
 }
 
+// AOMCPHandler serves Orchestrator's built-in MCP tools over loopback Streamable HTTP.
+type AOMCPHandler interface {
+	ServeSession(w http.ResponseWriter, r *http.Request, sessionID string)
+	ServeSide(w http.ResponseWriter, r *http.Request, hostID string)
+}
+
 // API owns one controller per resource and is the single Register call the
 // router invokes to mount the /api/v1 surface.
 type API struct {
@@ -226,6 +246,9 @@ type API struct {
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
 	questions     *controllers.QuestionsController
+	repoSetup     *controllers.RepoSetupController
+	followUps     *controllers.FollowUpsController
+	routines      *controllers.RoutinesController
 	push          *controllers.PushController
 	attention     *controllers.AttentionController
 	imports       *controllers.ImportController
@@ -243,9 +266,6 @@ type API struct {
 	telemetryID   *controllers.TelemetryIdentityController
 	systemInstall *controllers.SystemInstallController
 	computerUse   *controllers.ComputerUseController
-	bots          *controllers.BotsController
-	botFolders    *controllers.BotFoldersController
-	approvals     *controllers.ApprovalsController
 	prPreview     *controllers.PRPreviewController
 	agentAuth     *controllers.AgentAuthController
 	linkPreview   *controllers.LinkPreviewController
@@ -301,22 +321,26 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 			AgentBrowserToken:        cfg.AgentBrowserToken,
 			HostID:                   deps.HostID,
 			LatestMessages:           deps.LatestMessages,
+			ReadStates:               deps.SessionReads,
 		},
 		automations:    &controllers.AutomationsController{Svc: deps.Automations},
 		desktop:        &controllers.DesktopWorkspaceController{Svc: deps.DesktopWorkspaces},
 		usage:          &controllers.UsageController{Svc: deps.UsageSummary, Events: deps.UsageEvents, Composition: deps.UsageComposition, Log: loggerOrDefault(log), Memory: deps.SessionMemory, Steps: deps.SessionSteps, Pressure: memoryPressure(deps.SessionMemory), Report: deps.UsageReport, LimitHistory: deps.UsageLimitHistory, LimitHistorySetting: deps.UsageLimitSetting, Prices: deps.UsagePrices},
 		prs:            &controllers.PRsController{Svc: deps.PRs},
-		reviews:        &controllers.ReviewsController{Svc: deps.Reviews},
+		reviews:        &controllers.ReviewsController{Svc: deps.Reviews, AutoReview: deps.AutoReview},
 		notifications:  &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:        &controllers.ReportsController{Svc: deps.Reports},
 		questions:      &controllers.QuestionsController{Svc: deps.Questions},
+		followUps:      &controllers.FollowUpsController{Svc: deps.FollowUps},
+		routines:       &controllers.RoutinesController{Svc: deps.Routines, Pauser: routinePauser(deps.Projects)},
+		repoSetup:      &controllers.RepoSetupController{Svc: deps.RepoSetup},
 		push:           &controllers.PushController{Registry: deps.Push, Devices: deps.AccessDevices},
 		attention:      &controllers.AttentionController{Tracker: deps.Attention},
 		imports:        &controllers.ImportController{Svc: deps.Import},
 		fs:             &controllers.FSController{Svc: deps.Directories},
 		shellTerms:     &controllers.ShellTerminalsController{Svc: deps.ShellTerminals},
-		conversations:  &controllers.ConversationsController{Svc: deps.Conversations, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions)},
-		settings:       &controllers.SettingsController{Svc: deps.Settings},
+		conversations:  &controllers.ConversationsController{Svc: deps.Conversations, BotMentions: deps.BotMentions, Renders: attachmentstore.New(cfg.DataDir), Search: deps.ConversationSearch, UserMessages: userMessageRecorder(deps.Sessions), Models: deps.Agents, Tasks: deps.TaskStatus},
+		settings:       &controllers.SettingsController{Svc: deps.Settings, ClaudeInChrome: deps.ClaudeInChrome, DataDir: cfg.DataDir, Orchestrators: orchestratorModeMarker(deps.Sessions)},
 		dev:            &controllers.DevController{Import: deps.DevImport},
 		appDiagnostics: &controllers.AppDiagnosticsController{Svc: deps.AppDiagnostics},
 
@@ -331,15 +355,12 @@ func newAPIWithLogger(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		telemetryID:   &controllers.TelemetryIdentityController{Source: deps.TelemetryIdentity, LifetimeSessions: deps.LifetimeSessions, LifetimeWork: deps.LifetimeWork, DaemonVersion: deps.DaemonVersion},
 		systemInstall: &controllers.SystemInstallController{Installer: deps.Installer},
 		computerUse:   &controllers.ComputerUseController{Svc: deps.ComputerUse},
-		bots:          &controllers.BotsController{Svc: deps.Bots},
-		botFolders:    &controllers.BotFoldersController{Svc: deps.BotFolders},
-		approvals:     &controllers.ApprovalsController{Svc: deps.Approvals},
 		prPreview:     &controllers.PRPreviewController{Svc: deps.PRPreview},
 		agentAuth:     &controllers.AgentAuthController{Svc: deps.AgentAuth},
 		linkPreview:   &controllers.LinkPreviewController{Svc: deps.LinkPreview},
 		sessionSearch: &controllers.SessionSearchController{Svc: deps.SessionSearch},
 		github:        &controllers.GitHubController{Svc: deps.GitHub},
-		events:        &EventsController{Source: deps.CDC, Live: deps.Events},
+		events:        &EventsController{Source: deps.CDC, Live: deps.Events, TaskChanges: deps.TaskChanges, ChatDeltas: deps.ChatDeltas},
 	}
 }
 
@@ -383,6 +404,32 @@ func serveWithSetupBudget(next http.Handler, w http.ResponseWriter, req *http.Re
 // Register mounts the bounded /api/v1 REST surface. Long-lived surfaces such
 // as muxed terminal streams stay outside this timeout group.
 func (a *API) Register(root chi.Router) {
+	root.HandleFunc("/mcp/s/{sessionId}/ao", func(w http.ResponseWriter, r *http.Request) {
+		if a.deps.AOMCP == nil {
+			http.NotFound(w, r)
+			return
+		}
+		sessionID := chi.URLParam(r, "sessionId")
+		if r.URL.RawPath != "" {
+			if unescaped, err := url.PathUnescape(sessionID); err == nil {
+				sessionID = unescaped
+			}
+		}
+		a.deps.AOMCP.ServeSession(w, r, sessionID)
+	})
+	root.HandleFunc("/mcp/side/{hostId}/ao", func(w http.ResponseWriter, r *http.Request) {
+		if a.deps.AOMCP == nil {
+			http.NotFound(w, r)
+			return
+		}
+		hostID := chi.URLParam(r, "hostId")
+		if r.URL.RawPath != "" {
+			if unescaped, err := url.PathUnescape(hostID); err == nil {
+				hostID = unescaped
+			}
+		}
+		a.deps.AOMCP.ServeSide(w, r, hostID)
+	})
 	timeout := a.cfg.RequestTimeout
 	if timeout <= 0 {
 		timeout = config.DefaultRequestTimeout
@@ -401,6 +448,7 @@ func (a *API) Register(root chi.Router) {
 				upload := middleware.Timeout(max(timeout, 10*time.Minute))(next)
 				clone := middleware.Timeout(max(timeout, 30*time.Minute))(next)
 				computerUse := middleware.Timeout(max(timeout, 2*time.Minute))(next)
+				question := middleware.Timeout(max(timeout, 2*time.Minute))(next)
 				stackMerge := middleware.Timeout(max(timeout, 3*time.Minute))(next)
 				browserCommand := middleware.Timeout(max(timeout, browserCommandBudget))(next)
 				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -408,8 +456,8 @@ func (a *API) Register(root chi.Router) {
 					// which takes minutes for a large repository.
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/projects/clone" ||
 						pattern == "/api/v1/projects/clone/prepare" || pattern == "/api/v1/projects/clone/prepare/stream" ||
-						// Setting up a bot repo pushes the whole folder to GitHub.
-						pattern == "/api/v1/bots/repos/apply" || pattern == "/api/v1/bots/repos/apply/stream" {
+						// Setting up a repo pushes the whole folder to GitHub.
+						pattern == "/api/v1/repo-setup/apply" || pattern == "/api/v1/repo-setup/apply/stream" {
 						clone.ServeHTTP(w, req)
 						return
 					}
@@ -423,10 +471,12 @@ func (a *API) Register(root chi.Router) {
 					// A stack merge waits up to two minutes for the provider to land
 					// it (stackMergeWait in the GitHub adapter), after the layers'
 					// own readiness reads.
-					// A consequential browser action waits for the user's approval
-					// (browsersvc.DefaultApprovalTimeout) before it runs.
 					if pattern := chi.RouteContext(req.Context()).RoutePattern(); pattern == "/api/v1/browser/commands" || pattern == "/api/v1/browser/remote-commands" {
 						browserCommand.ServeHTTP(w, req)
+						return
+					}
+					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/sessions/{sessionId}/conversation/questions" {
+						question.ServeHTTP(w, req)
 						return
 					}
 					if chi.RouteContext(req.Context()).RoutePattern() == "/api/v1/prs/{id}/stack/merge" {
@@ -464,7 +514,8 @@ func (a *API) Register(root chi.Router) {
 						pattern == "/api/v1/attachment-uploads" ||
 						pattern == "/api/v1/sessions/{sessionId}/preview/files/*" ||
 						pattern == "/api/v1/sessions/{sessionId}/preview/artifacts/*" ||
-						pattern == "/api/v1/sessions/{sessionId}/artifact-files/*" {
+						pattern == "/api/v1/sessions/{sessionId}/artifact-files/*" ||
+						pattern == "/api/v1/sessions/{sessionId}/media/{mediaId}" {
 						next.ServeHTTP(w, req)
 						return
 					}
@@ -494,12 +545,15 @@ func (a *API) Register(root chi.Router) {
 			a.notifications.Register(r)
 			a.reports.Register(r)
 			a.questions.Register(r)
+			a.followUps.Register(r)
+			a.routines.Register(r)
 			a.push.Register(r)
 			a.attention.Register(r)
 			a.imports.Register(r)
 			a.sessionImport.Register(r)
 			a.fs.Register(r)
 			a.shellTerms.Register(r)
+			a.repoSetup.Register(r)
 			a.conversations.Register(r)
 			a.settings.Register(r)
 			a.dev.Register(r)
@@ -515,24 +569,19 @@ func (a *API) Register(root chi.Router) {
 			a.linkPreview.Register(r)
 			a.sessionSearch.Register(r)
 			a.github.Register(r)
-			a.bots.Register(r)
-			a.botFolders.Register(r)
-			a.approvals.Register(r)
 			a.prPreview.Register(r)
 			// Sibling REST controllers plug in here.
 		})
 		// Long-lived streams intentionally bypass the REST timeout middleware.
 		a.notifications.RegisterStream(r)
-		a.approvals.RegisterStream(r)
 		a.codexAccounts.RegisterStreams(r)
 		a.sessions.RegisterStreams(r)
 		a.events.Register(r)
 	})
 }
 
-// browserCommandBudget covers a command's own run plus the time it may wait
-// for the user to approve it.
-const browserCommandBudget = approval.BrowserCommandBudget
+// Covers Chrome mode's 120s first-use session consent prompt plus command execution.
+const browserCommandBudget = 3 * time.Minute
 
 // sessionImportRoute covers the scan and the import: both read every chosen history.
 func sessionImportRoute(req *http.Request) bool {
@@ -570,6 +619,7 @@ func attachmentUploadRoute(req *http.Request) bool {
 		"/api/v1/sessions/{sessionId}/send",
 		"/api/v1/sessions/{sessionId}/conversation/messages",
 		"/api/v1/sessions/{sessionId}/provider-switch",
+		"/api/v1/sessions/{sessionId}/conversation/fresh-session",
 		"/api/v1/sessions/{sessionId}/conversation/steer",
 		"/api/v1/sessions/{sessionId}/conversation/steer-or-send",
 		"/api/v1/sessions/{sessionId}/conversation/turns/{turnId}/queue/edit",
@@ -628,6 +678,11 @@ func agentBrowserURL(raw string) *url.URL {
 
 // userMessageRecorder reuses the session service, which owns session telemetry,
 // to report human chat sends. Nil when the service cannot record.
+func orchestratorModeMarker(sessions any) controllers.OrchestratorModeMarker {
+	marker, _ := sessions.(controllers.OrchestratorModeMarker)
+	return marker
+}
+
 func userMessageRecorder(sessions any) controllers.UserMessageRecorder {
 	recorder, _ := sessions.(controllers.UserMessageRecorder)
 	return recorder
@@ -640,4 +695,11 @@ func artifactSnapshots(dataDir string) *artifactsnapshot.Store {
 		return nil
 	}
 	return artifactsnapshot.New(filepath.Join(dataDir, "artifact-snapshots"))
+}
+
+func routinePauser(projects any) controllers.RoutinePauser {
+	if p, ok := projects.(controllers.RoutinePauser); ok {
+		return p
+	}
+	return nil
 }

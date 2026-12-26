@@ -56,11 +56,14 @@ type limitsAccountFactory struct {
 	ports.CodexAccountClientFactory
 	client *limitsAccountClient
 	home   string
+	opens  int
+	err    error
 }
 
 func (f *limitsAccountFactory) Open(_ context.Context, account ports.CodexAccountContext) (ports.CodexAccountClient, error) {
 	f.home = account.Home
-	return f.client, nil
+	f.opens++
+	return f.client, f.err
 }
 
 type limitsAccountClient struct {

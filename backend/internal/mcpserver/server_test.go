@@ -142,7 +142,7 @@ func TestMCPListsBothTools(t *testing.T) {
 	t.Setenv("AO_SESSION_ID", "aa-47")
 	all := runMCP(t, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)[0].Result.Tools
 	tools := withoutCanvas(all)
-	if len(all) != 3+len(canvasTools) || len(tools) != 3 || tools[0].Name != "html_preview" || tools[1].Name != "html_render" || tools[2].Name != "media_post" {
+	if len(all) != 4+len(canvasTools) || len(tools) != 4 || tools[0].Name != "ask_user" || tools[1].Name != "html_preview" || tools[2].Name != "html_render" || tools[3].Name != "media_post" {
 		t.Fatalf("tools = %+v", all)
 	}
 	canvasNames := []string{}
@@ -154,6 +154,7 @@ func TestMCPListsBothTools(t *testing.T) {
 	if len(canvasNames) != len(canvasTools) {
 		t.Fatalf("canvas tools = %v, want all %d", canvasNames, len(canvasTools))
 	}
+	tools = tools[1:]
 	for _, tool := range tools[:2] {
 		// html_render can write an artifact file, so only html_preview is read-only.
 		preview := tool.Name == "html_preview"

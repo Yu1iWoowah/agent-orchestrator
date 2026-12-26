@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"iter"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
@@ -311,4 +312,34 @@ func foldDeletedSessionAccountUsage(ctx context.Context, q *gen.Queries, id doma
 		}
 	}
 	return nil
+}
+
+// RunningAgentAccounts returns the accounts that sessions with a live agent run on.
+func (s *Store) RunningAgentAccounts(ctx context.Context) (map[string]bool, error) {
+	running := make(map[string]bool)
+	for p, harness := range accountProviderHarnesses() {
+		ids, err := s.qr.RunningAgentAccounts(ctx, gen.RunningAgentAccountsParams{
+			Provider: string(p), Harness: harness, DeviceID: domain.DeviceAgentAccountID(p),
+		})
+		if err != nil {
+			return nil, errors.Errorf("read running %s accounts: %w", p, err)
+		}
+		for _, id := range ids {
+			running[id] = true
+		}
+	}
+	return running, nil
+}
+
+// accountProviderHarnesses yields each account provider with the harness it
+// signs in. The account queries take the pair as arguments, so this mapping
+// is the only one.
+func accountProviderHarnesses() iter.Seq2[domain.AgentAccountProvider, domain.AgentHarness] {
+	return func(yield func(domain.AgentAccountProvider, domain.AgentHarness) bool) {
+		for _, p := range domain.AgentAccountProviders {
+			if harness, ok := domain.AgentHarnessFor(p); ok && !yield(p, harness) {
+				return
+			}
+		}
+	}
 }

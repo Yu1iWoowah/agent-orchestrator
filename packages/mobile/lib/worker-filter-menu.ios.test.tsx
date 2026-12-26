@@ -18,7 +18,7 @@ vi.mock("@expo/ui", async () => {
 vi.mock("@expo/ui/swift-ui", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return { HStack: host("HStack"), Image: host("Image"), Label: host("Label"), Menu: host("Menu"), Section: host("Section"), Text: host("Text"), Toggle: host("Toggle") };
+	return { Button: host("Button"), HStack: host("HStack"), Image: host("Image"), Label: host("Label"), Menu: host("Menu"), Section: host("Section"), Text: host("Text"), Toggle: host("Toggle") };
 });
 vi.mock("@expo/ui/swift-ui/modifiers", () => {
 	const record = (name: string) => (...args: unknown[]) => ({ modifier: name, args });
@@ -53,9 +53,10 @@ afterEach(async () => {
 
 const options = (overrides: Partial<Parameters<typeof workerFilterMenu>[0]> = {}) => ({
 	selectedEnvironmentId: "all",
-	projects: [{ id: "ao", name: "AO", hostId: "mac" }],
+	projects: [{ id: "ao", name: "AO", hostId: "mac" }, { id: "web", name: "Web", hostId: "mac" }],
 	selectedProjectId: "all",
 	onSelectProject: vi.fn(),
+	onSearch: vi.fn(),
 	badgeColor: "#accent",
 	...overrides,
 });
@@ -103,3 +104,4 @@ it("lists the projects directly, with no machine section", async () => {
 	expect(props.onSelectProject).toHaveBeenCalledWith(JSON.stringify(["mac", "ao"]));
 	expect(fixtures.select).toHaveBeenCalledTimes(1);
 });
+

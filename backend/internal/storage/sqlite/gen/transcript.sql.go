@@ -60,7 +60,7 @@ func (q *Queries) SelectTranscriptActivities(ctx context.Context, sessionID doma
 }
 
 const selectTranscriptConversations = `-- name: SelectTranscriptConversations :many
-SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, agent_fast_mode, queue_held_turn_id FROM conversations c WHERE c.session_id = ?1
+SELECT id, scope, project_id, session_id, review_id, current_session_id, current_review_id, latest_sequence, created_at, updated_at, model, reasoning_effort, approval_mode, compacted_at, context_used, context_window, usage_input_tokens, usage_output_tokens, usage_cached_tokens, usage_total_tokens, rate_limit_primary_percent, rate_limit_secondary_percent, rate_limit_primary_resets_in, rate_limit_secondary_resets_in, rate_limit_plan, provider_title, applied_title, model_reroute_json, account_json, thread_state_json, mcp_servers_json, usage_cost, usage_currency, active_branch_id, opencode_mode, auto_compact_window, agent_fast_mode, queue_held_turn_id, config_options_revision, replaced_approval_mode FROM conversations c WHERE c.session_id = ?1
  OR c.current_session_id = ?1
  OR EXISTS (SELECT 1 FROM conversation_turns t WHERE t.conversation_id=c.id AND t.handled_by_session_id=?1)
  OR EXISTS (SELECT 1 FROM conversation_branches b WHERE b.conversation_id=c.id AND b.session_id=?1)
@@ -116,6 +116,8 @@ func (q *Queries) SelectTranscriptConversations(ctx context.Context, sessionID *
 			&i.AutoCompactWindow,
 			&i.AgentFastMode,
 			&i.QueueHeldTurnID,
+			&i.ConfigOptionsRevision,
+			&i.ReplacedApprovalMode,
 		); err != nil {
 			return nil, err
 		}
@@ -305,7 +307,7 @@ func (q *Queries) SelectTranscriptTerminalTurns(ctx context.Context, sessionID s
 }
 
 const selectTranscriptTurns = `-- name: SelectTranscriptTurns :many
-SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, intake_sequence, agent_settings_snapshot_json, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, failure_code, released_after_sequence, released_rank, provider_switch_json FROM conversation_turns WHERE handled_by_session_id=?1 ORDER BY conversation_id, requested_at, id
+SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, intake_sequence, agent_settings_snapshot_json, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, failure_code, released_after_sequence, released_rank, provider_switch_json, model, reasoning_effort FROM conversation_turns WHERE handled_by_session_id=?1 ORDER BY conversation_id, requested_at, id
 `
 
 func (q *Queries) SelectTranscriptTurns(ctx context.Context, sessionID domain.SessionID) ([]ConversationTurn, error) {
@@ -350,6 +352,8 @@ func (q *Queries) SelectTranscriptTurns(ctx context.Context, sessionID domain.Se
 			&i.ReleasedAfterSequence,
 			&i.ReleasedRank,
 			&i.ProviderSwitchJson,
+			&i.Model,
+			&i.ReasoningEffort,
 		); err != nil {
 			return nil, err
 		}

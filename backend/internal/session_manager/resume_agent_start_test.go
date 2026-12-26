@@ -26,7 +26,7 @@ func startResume(t *testing.T, m *Manager, id domain.SessionID) (<-chan resumeOu
 }
 
 func TestStartResumeAgent_ReturnsBeforeTheLaunchAndReportsItsOutcome(t *testing.T) {
-	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	baseRuntime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	runtime := &blockingRestartRuntime{fakeRuntime: baseRuntime, entered: make(chan struct{}), release: make(chan struct{})}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, _, _ := newExitedResumeManager(t, runtime, agent)
@@ -53,7 +53,7 @@ func TestStartResumeAgent_ReturnsBeforeTheLaunchAndReportsItsOutcome(t *testing.
 }
 
 func TestStartResumeAgent_WaitsForPersistentHostsInTheBackground(t *testing.T) {
-	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+	runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 	agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 	m, st, _ := newExitedResumeManager(t, runtime, agent)
 	rec := st.sessions["mer-1"]
@@ -95,7 +95,7 @@ func TestStartResumeAgent_AnswersRefusalsWithoutBackgroundWork(t *testing.T) {
 		{"provisioning", func(rec *domain.SessionRecord) { rec.ProvisionState = domain.SessionProvisionProvisioning }, ErrResumeInProgress},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"tmux-mer-1": true}}
+			runtime := &fakeRuntime{aliveByHandle: map[string]bool{"pane-mer-1": true}}
 			agent := supervisedLaunchAgent{launchArgvAgent{argv: []string{"codex", "resume", "agent-x"}}}
 			m, st, _ := newExitedResumeManager(t, runtime, agent)
 			rec := st.sessions["mer-1"]

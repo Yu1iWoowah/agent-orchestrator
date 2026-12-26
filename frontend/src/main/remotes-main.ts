@@ -59,6 +59,8 @@ export type RemotesIpcDeps = {
 	deviceName?: () => Promise<string>;
 };
 
+const OFFLINE_AFTER_SILENT_MS = 40_000;
+
 class LocalIdentityUnavailableError extends ExpectedIpcError {
 	constructor() { super("Local Orchestrator identity is unavailable; remote connection is offline"); }
 }
@@ -255,6 +257,10 @@ export function registerRemotesIpc(
 			if (error instanceof LocalIdentityUnavailableError && connected && await accountID() === account) return connected;
 			throw error;
 		}
+		if (health === "offline") {
+			const connected = registry.heardWithin(entry, OFFLINE_AFTER_SILENT_MS);
+			if (connected && await accountID() === account) return connected;
+		}
 		let current = entry;
 		// Only a release without device tokens, as after a rollback, refuses a token with
 		// BAD_PASSWORD; the kept password works there. Any other answer, or none, keeps it out.
@@ -379,6 +385,19 @@ export function registerRemotesIpc(
 	ipcMain.handle("remotes:agentBrowserUrl", async (_event, hostId: string, sessionId: string) => {
 		await requireAccount();
 		return registry.agentBrowserUrl(hostId, sessionId);
+	});
+	// Every artifact a remote session list names, in one call with one account
+	// check: a call per artifact on every poll stalls a busy main process.
+	ipcMain.handle("remotes:previewUrls", async (_event, hostId: string, requests: unknown) => {
+		if (!Array.isArray(requests)) throw new ExpectedIpcError("preview addresses must be a list");
+		const account = await accountID();
+		refuseSelf(hostId, await localIdentity());
+		if (await accountID() !== account) throw new ExpectedIpcError("Account changed during remote connection.");
+		return requests.map((request: unknown) => {
+			const { sessionId, sourceUrl } = (request ?? {}) as { sessionId?: unknown; sourceUrl?: unknown };
+			if (typeof sessionId !== "string" || typeof sourceUrl !== "string") throw new ExpectedIpcError("each preview address needs a session and a source URL");
+			return registry.previewUrl(hostId, sessionId, sourceUrl);
+		});
 	});
 	ipcMain.handle("remotes:resolvePreviewUrl", async (_event, hostId: string, sessionId: string, viewedUrl: string) => {
 		const account = await accountID();

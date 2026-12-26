@@ -65,6 +65,10 @@ func (d fixedSessionModeDefaults) DefaultSessionMode(context.Context) domain.Ses
 	return domain.SessionMode(d)
 }
 
+func (fixedSessionModeDefaults) DefaultPermissions(context.Context, domain.AgentHarness) domain.PermissionMode {
+	return ""
+}
+
 // The load-bearing property of the split: exactly one controller starts. A chat
 // spawn must not touch the terminal runtime, and a TUI spawn must not touch the
 // chat launcher. Anything else means two writers on one conversation.
@@ -104,13 +108,14 @@ type recordingLauncher struct {
 
 	// The asynchronous spawn path records the opening prompt instead of sending
 	// it, then drains once the controller is live.
-	queued   []string
-	queueErr error
-	drainErr error
-	drained  []domain.SessionID
+	queued            []string
+	queueErr          error
+	drainErr          error
+	drained           []domain.SessionID
+	backgroundContent [][]ports.ChatContent
 }
 
-func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string) (string, error) {
+func (l *recordingLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, text string, _ ports.PromptSender) (string, error) {
 	if l.queueErr != nil {
 		return "", l.queueErr
 	}
@@ -223,7 +228,7 @@ func (l *recordingLauncher) StartChat(ctx context.Context, cfg ChatStart) (ChatS
 	return started, nil
 }
 
-func (l *recordingLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string) (string, error) {
+func (l *recordingLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ ports.PromptSender) (string, error) {
 	l.turns = append(l.turns, text)
 	return "turn-1", l.turnErr
 }
@@ -235,7 +240,7 @@ func (l *recordingLauncher) RelaySessionChatTurn(_ context.Context, _ domain.Ses
 	return "turn-relay", l.turnErr
 }
 
-func (l *recordingLauncher) StopChat(_ context.Context, id domain.SessionID) error { //nolint:unparam
+func (l *recordingLauncher) StopChat(_ context.Context, id domain.SessionID) error { //nolint:unparam // implements the launcher interface
 
 	l.stopped = append(l.stopped, id)
 	return nil
@@ -245,7 +250,7 @@ func (l *recordingLauncher) HasLiveChatController(domain.SessionID) bool {
 	return l.live
 }
 
-func (l *recordingLauncher) RunBackgroundTask(_ context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string) (string, error) {
+func (l *recordingLauncher) RunBackgroundTask(_ context.Context, harness domain.AgentHarness, cfg ports.ChatStartConfig, prompt string, _ ...ports.ChatContent) (string, error) {
 	l.backgroundHarnesses = append(l.backgroundHarnesses, harness)
 	l.background = append(l.background, cfg)
 	l.backgroundPrompts = append(l.backgroundPrompts, prompt)
@@ -1874,7 +1879,7 @@ func TestSendRoutesIntoTheChatConversation(t *testing.T) {
 	} {
 		options.InteractionAt = time.Date(2026, 7, 5, 0, 0, 0, 0, time.UTC)
 		for _, key := range []string{"", "outbox-message-1"} {
-			handled, err := mgr.sendChat(ctx, rec.ID, "direction", key, options)
+			_, handled, err := mgr.sendChat(ctx, rec.ID, "direction", key, options)
 			if err != nil || !handled {
 				t.Fatalf("sendChat: handled=%v err=%v", handled, err)
 			}
@@ -1931,7 +1936,7 @@ type deadlineConsumingChatLauncher struct {
 	cancel context.CancelFunc
 }
 
-func (l *deadlineConsumingChatLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string) (string, error) {
+func (l *deadlineConsumingChatLauncher) StartChatTurn(_ context.Context, _ domain.SessionID, text string, _ ports.PromptSender) (string, error) {
 	l.turns = append(l.turns, text)
 	l.cancel()
 	return "", context.DeadlineExceeded
@@ -1977,7 +1982,7 @@ func TestChatSpawn_RollbackGivesEachCleanupStepAFreshDeadline(t *testing.T) {
 	}
 }
 
-func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string) (string, error) {
+func (l *deadlineConsumingChatLauncher) QueueChatPrompt(_ context.Context, _ domain.SessionID, _ string, _ ports.PromptSender) (string, error) {
 	return "", nil
 }
 

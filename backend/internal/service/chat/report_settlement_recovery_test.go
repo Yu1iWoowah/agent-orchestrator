@@ -77,7 +77,7 @@ func TestCanceledSendSettlesPiggybackReports(t *testing.T) {
 			})
 			copies := 0
 			for _, m := range conv.sentMessages() {
-				if strings.HasPrefix(m.Text, "Orchestrator pending messages in enqueue order.") {
+				if strings.HasPrefix(m.Text, "Orchestrator pending messages:") {
 					for _, item := range parseDeliveredBatch(t, m.Text) {
 						copies += strings.Count(item.Text, "<ao-worker-reports>")
 					}
@@ -164,7 +164,7 @@ func TestStaleExcerptDuringBindRecoveryReleasesReports(t *testing.T) {
 			fence("preview-delivered")
 			copies := 0
 			for _, m := range conv.sentMessages() {
-				if strings.HasPrefix(m.Text, "Orchestrator pending messages in enqueue order.") {
+				if strings.HasPrefix(m.Text, "Orchestrator pending messages:") {
 					for _, item := range parseDeliveredBatch(t, m.Text) {
 						copies += strings.Count(item.Text, "<ao-worker-reports>")
 					}

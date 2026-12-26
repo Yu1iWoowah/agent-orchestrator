@@ -9,7 +9,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { agentLabel } from "../lib/agent-options";
-import type { CloudCpAgentAccount } from "../lib/cloud-cp";
+import { type CloudCpAgentAccount, type CloudCpUpdateAgentAccountRequest } from "../lib/cloud-cp";
 import { useCloudCp } from "./useCloudCp";
 import { providerConnectionsQueryKey } from "./useProviderConnections";
 import { sessionInterfaceTransitionQueryKey } from "./useSessionInterfaceTransition";
@@ -69,8 +69,8 @@ export function useCloudAgentAccountActions() {
 			await client.makeAgentAccountDefault(accountId);
 			await refresh();
 		},
-		rename: async (accountId: string, name: string) => {
-			await client.renameAgentAccount(accountId, name);
+		update: async (accountId: string, change: CloudCpUpdateAgentAccountRequest) => {
+			await client.updateAgentAccount(accountId, change);
 			await refresh();
 		},
 		remove: async (accountId: string) => {

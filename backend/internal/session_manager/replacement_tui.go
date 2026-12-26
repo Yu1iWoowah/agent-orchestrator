@@ -248,7 +248,7 @@ func (m *Manager) ensureReplacementTUIPreparation(ctx context.Context, op domain
 		return delivery, domain.ErrReplacementSourceBusy
 	}
 	ctx = m.replacementTUIWriteContext(ctx, op, rec)
-	if err := m.SendSemantic(ctx, rec.ID, prompt, p.ControlClientID); err != nil {
+	if _, err := m.SendSemantic(ctx, rec.ID, prompt, p.ControlClientID); err != nil {
 		delivery.Uncertain = true
 		return delivery, err
 	}

@@ -179,6 +179,7 @@ func (l *agentLauncher) forceStopTerminal(ctx context.Context, handleID string, 
 	if destroyErr != nil {
 		return false, destroyErr
 	}
+	l.deleteLaunchPolicy(ctx, handleID)
 	return true, nil
 }
 

@@ -70,16 +70,6 @@ func (s *stubRuntime) GetOutput(_ context.Context, _ ports.RuntimeHandle, _ int)
 	return "", nil
 }
 
-// wasDestroyed reports whether Destroy was called with the given handle ID.
-func (s *stubRuntime) wasDestroyed(handleID string) bool {
-	for _, id := range s.destroyedHandles {
-		if id == handleID {
-			return true
-		}
-	}
-	return false
-}
-
 type stubAgent struct{}
 
 func (stubAgent) GetConfigSpec(context.Context) (ports.ConfigSpec, error) {
@@ -311,44 +301,6 @@ func TestDelegateEndpointDoesNotDependOnCodexDeviceReconciliation(t *testing.T) 
 	}
 }
 
-func TestMergedPRUsesSessionManagerOnlyWhenOptedIn(t *testing.T) {
-	ctx := context.Background()
-	st := newStack(t)
-	sess, _, _, err := st.sm.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Branch: "b", Prompt: "do it"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := st.prm.ApplyObservation(ctx, sess.ID, ports.PRObservation{Fetched: true, URL: "pr1", Number: 1, Merged: true}); err != nil {
-		t.Fatal(err)
-	}
-	if st.rt.destroyed != 0 || st.ws.destroyed != 0 {
-		t.Fatalf("default policy tore down resources: runtime=%d workspace=%d", st.rt.destroyed, st.ws.destroyed)
-	}
-	rec, _, _ := st.store.GetSession(ctx, sess.ID)
-	if rec.IsTerminated {
-		t.Fatalf("default policy terminated merged session: %+v", rec)
-	}
-
-	sess2, _, _, err := st.sm.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Branch: "c", Prompt: "do more"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := st.store.SetSessionTerminateOnPRMerge(ctx, sess2.ID, true, time.Now().UTC()); err != nil || !ok {
-		t.Fatalf("enable terminate-on-merge: ok=%v err=%v", ok, err)
-	}
-	if err := st.prm.ApplyObservation(ctx, sess2.ID, ports.PRObservation{Fetched: true, URL: "pr2", Number: 2, Merged: true}); err != nil {
-		t.Fatal(err)
-	}
-	if st.rt.destroyed != 1 || st.ws.destroyed != 1 {
-		t.Fatalf("opted-in merge teardown: runtime=%d workspace=%d, want 1/1", st.rt.destroyed, st.ws.destroyed)
-	}
-	rec, _, _ = st.store.GetSession(ctx, sess2.ID)
-	if !rec.IsTerminated {
-		t.Fatalf("opted-in merged session remained live: %+v", rec)
-	}
-}
-
 func TestSpawnPRKillRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	st := newStack(t)
@@ -404,107 +356,6 @@ func TestRestoreRoundTripPreservesMetadata(t *testing.T) {
 	}
 	if restored.Session.IsTerminated || restored.Session.Metadata.AgentSessionID != "agent-x" {
 		t.Fatalf("restored wrong: %+v", restored)
-	}
-}
-
-// TestReconcile_PreservesFailedLiveSessionAndReapsLeakedTmux exercises
-// Manager.Reconcile against a real sqlite.Store:
-//
-//   - Session A: is_terminated=0 but its runtime is GONE and it is a promptless
-//     KindWorker. Its blank relaunch is not resumable, so reconcileLive preserves
-//     the live record and worktree with exited activity. End state:
-//     is_terminated=false, runtime.Create count stays 0.
-//   - Session B: is_terminated=1 but its runtime is still ALIVE (leaked teardown)
-//     => Reconcile must call Destroy on its handle.
-func TestReconcile_PreservesFailedLiveSessionAndReapsLeakedTmux(t *testing.T) {
-	ctx := context.Background()
-	st := newStack(t)
-
-	// Script liveness: handle "hdl-A" is dead; handle "hdl-B" is alive.
-	st.rt.aliveByHandle = map[string]bool{
-		"hdl-A": false,
-		"hdl-B": true,
-	}
-
-	now := time.Now().UTC()
-
-	// Seed session A: live in the DB (is_terminated=0) but runtime is gone.
-	// WorkspacePath and Branch must be non-empty so reconcileLive actually probes
-	// IsAlive (it short-circuits on missing path/branch).
-	recA := domain.SessionRecord{
-		ProjectID:    "mer",
-		Kind:         domain.KindWorker,
-		Harness:      domain.HarnessClaudeCode,
-		IsTerminated: false,
-		Metadata: domain.SessionMetadata{
-			Branch:          "ao/mer-a/root",
-			WorkspacePath:   "/ws/mer-a",
-			RuntimeHandleID: "hdl-A",
-		},
-		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: now},
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
-	recA, err := st.store.CreateSession(ctx, recA)
-	if err != nil {
-		t.Fatalf("seed session A: %v", err)
-	}
-
-	// Seed session B: terminated in the DB (is_terminated=1) but runtime leaked.
-	recB := domain.SessionRecord{
-		ProjectID:    "mer",
-		Kind:         domain.KindWorker,
-		Harness:      domain.HarnessClaudeCode,
-		IsTerminated: true,
-		Metadata: domain.SessionMetadata{
-			Branch:          "ao/mer-b/root",
-			WorkspacePath:   "/ws/mer-b",
-			RuntimeHandleID: "hdl-B",
-		},
-		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: now},
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
-	recB, err = st.store.CreateSession(ctx, recB)
-	if err != nil {
-		t.Fatalf("seed session B: %v", err)
-	}
-	// recB is already built with IsTerminated=true, so CreateSession stores it terminated; the UpdateSession below is redundant but kept for clarity.
-	if err := st.store.UpdateSession(ctx, recB); err != nil {
-		t.Fatalf("patch session B terminated: %v", err)
-	}
-
-	if err := st.mgr.Reconcile(ctx); err != nil {
-		t.Fatalf("Reconcile: %v", err)
-	}
-
-	// Session A is a promptless KindWorker: reconcileLive cannot safely launch it
-	// blank, but must not treat that restart-time failure as a durable termination.
-	// It remains available for explicit recovery with its worktree intact.
-	gotA, ok, err := st.store.GetSession(ctx, recA.ID)
-	if err != nil {
-		t.Fatalf("get session A: %v", err)
-	}
-	if !ok {
-		t.Fatalf("session A: not found after Reconcile")
-	}
-	if gotA.IsTerminated {
-		t.Fatalf("session A: restart-time relaunch failure terminated a recoverable session: %+v", gotA)
-	}
-	if gotA.Activity.State != domain.ActivityExited {
-		t.Fatalf("session A: activity = %q, want %q", gotA.Activity.State, domain.ActivityExited)
-	}
-	if gotA.Metadata.WorkspacePath != recA.Metadata.WorkspacePath || gotA.Metadata.Branch != recA.Metadata.Branch {
-		t.Fatalf("session A: workspace identity changed: got %+v, want %+v", gotA.Metadata, recA.Metadata)
-	}
-	// No runtime.Create: a promptless worker must not be blank-relaunched.
-	if st.rt.created != 0 {
-		t.Fatalf("want 0 runtime Creates (promptless worker must not relaunch), got %d", st.rt.created)
-	}
-
-	// Session B's leaked runtime must have been destroyed.
-	if !st.rt.wasDestroyed("hdl-B") {
-		t.Fatalf("session B: want Destroy called for handle hdl-B; destroyed handles: %v", st.rt.destroyedHandles)
 	}
 }
 

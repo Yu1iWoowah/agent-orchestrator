@@ -42,6 +42,10 @@ func (s *Service) newObservedBranchController(id domain.SessionID, source *Contr
 	c.artifactDir, c.dataDir = source.artifactDir, source.dataDir
 	c.workspaceDir = source.workspaceDir
 	c.turnsDispatched = source.turnsDispatched
+	c.onUsageLimitResetMissing = source.onUsageLimitResetMissing
+	c.onTurnFinished = source.onTurnFinished
+	c.onChatDelta = func(delta domain.ChatDeltaEvent) { s.notifyChatDelta(c, delta) }
+	c.onUrgentWrite = s.notifyUrgentWrite
 	c.settingsObservationOwner = c.observationOwner(account)
 	s.configureAgentSettingsController(c)
 	return c

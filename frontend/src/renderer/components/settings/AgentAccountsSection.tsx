@@ -1,5 +1,5 @@
-import { Info, LoaderCircle, Plus, RefreshCw, RotateCcw, Trash2, TriangleAlert, X } from "@/components/app-icons";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Info, LoaderCircle, Plus, RefreshCw, RotateCcw, Trash2, TriangleAlert, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { agentAccountErrorMessage, useAgentAccountUsageOwners, agentAccountName, agentAccountLabel, agentAccountProviderFor, agentAccountProviderNames, describeAccountProblem, useAgentAccountActions, useAgentAccounts, useAgentAccountUsage, withoutSameLogins, type AgentAccount, type AgentAccountLimitWindow, type AgentAccountLogin, type AgentAccountProvider } from "../../hooks/useAgentAccounts";
 import type { TerminalSessionState } from "../../hooks/useTerminalSession";
@@ -22,12 +22,15 @@ import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { HarnessDetailGroup, HarnessDetailRow } from "./harness/harness-ui";
+import { Pressable } from "../ui/pressable";
 
 const providerNames = agentAccountProviderNames;
 
 // One sign-in per host and provider, kept outside the page so leaving Settings
 // does not lose a browser sign-in in progress.
-let pendingLogins: Partial<Record<string, AgentAccountLogin>> = {};
+// accountId is the saved account a terminal sign-in signs in again, shown under its row.
+type PendingLogin = AgentAccountLogin & { accountId?: string };
+let pendingLogins: Partial<Record<string, PendingLogin>> = {};
 
 /** The CLI's own login signs in and out through the harness's login terminal. */
 export type CliLoginControls = {
@@ -90,7 +93,7 @@ export function AgentAccountsPanel({ provider, cliLogin, hostId }: { provider: A
 		}
 	}, []);
 
-	const setLogin = (next: AgentAccountLogin | undefined) => {
+	const setLogin = (next: PendingLogin | undefined) => {
 		pendingLogins = { ...pendingLogins, [loginKey]: next };
 		setLogins(pendingLogins);
 	};
@@ -650,7 +653,7 @@ export function AccountProblemNote({ account }: { account: AgentAccount }) {
 		{problem.actionable ? <TriangleAlert aria-hidden="true" className="mt-px size-icon-sm shrink-0" /> : null}
 		<span className="min-w-0">
 			{age ? `${age} · ${problem.text}` : problem.text}
-			{problem.detail ? <> <Tooltip><TooltipTrigger asChild><button type="button" className="text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</button></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip></> : null}
+			{problem.detail ? <> <Tooltip><TooltipTrigger asChild><Pressable type="button" className="text-center text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:text-foreground">{t("settings.agentAccounts.problemDetails")}</Pressable></TooltipTrigger><TooltipContent className="max-w-sm break-words font-mono">{problem.detail}</TooltipContent></Tooltip></> : null}
 		</span>
 	</p>;
 }
