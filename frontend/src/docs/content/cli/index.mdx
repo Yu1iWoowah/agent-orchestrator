@@ -5,7 +5,7 @@ description: How to run the ao CLI, the commands agents and scripts use most, th
 
 The `ao` CLI talks to the local Orchestrator daemon. The desktop app runs that daemon for you; on a server or in a terminal-only setup, `ao serve` runs it without the app (`ao setup` starts it when needed). Commands that work on projects and sessions need a running daemon. `ao status` inspects the daemon even when it is stopped, and `ao doctor` checks the local environment without one. Run `ao <command> --help` for the flags of your installed version, or see the [command reference](/cli/commands) for every command.
 
-**Start here:** `ao setup` gets a repository ready in one command, `ao task start "<brief>" --wait` hands it a task and confirms the task started, and, for a Chat orchestrator, `ao task wait <task-id> --until done` waits for its result (`ao task status <task-id>` checks once; for a Terminal UI orchestrator it can only judge the task when the agent records turns, and otherwise reads `starting` or unconfirmed, so check the session with `ao session get`). Coding agents should use this path; see [Use Orchestrator from your coding agent](/agent-setup).
+**Start here:** `ao setup` gets a repository ready in one command, `ao task start "<brief>" --wait` hands it a task and confirms the task started, and, for a Chat orchestrator, `ao task wait <task-id> --until done` waits for its result (`ao task status <task-id>` checks once; for a Terminal UI orchestrator it can only judge the task when the agent records turns, and otherwise reads `starting` or unconfirmed, so check the session with `ao session get`). Coding agents should use this path.
 
 ## Run the CLI
 
@@ -18,8 +18,6 @@ The desktop app bundles the CLI and links it onto your PATH on first launch when
 On Windows and Linux the binary is `daemon/ao` (`ao.exe` on Windows) inside the app's `resources` folder.
 
 To use the short `ao` name in any terminal on macOS or Linux, open **Settings → General** and choose **Install** beside **ao command**. A new install makes this link by itself on first launch, when no `ao` is on your `PATH` yet and one of `/usr/local/bin`, `/opt/homebrew/bin` (macOS), `~/.local/bin` or `~/bin` is on your `PATH` and writable without a password. When none of those folders can be used, **Install** puts the link in `~/.local/bin` and offers **Add to PATH**, which adds one line to your shell startup file (`.zshrc`, fish's `config.fish`, or `.bashrc` on Linux). The link stays up to date with the app. On macOS, move the app to Applications first; an AppImage install does not show this row. Sessions that Orchestrator starts already have `ao` on their PATH.
-
-To have a coding agent run these commands for you, see [Set up with your coding agent](/guides/agent-setup).
 
 ## Command tree
 

@@ -40,7 +40,7 @@ Open the desktop app and add each local repository you want to use.
 
 To import legacy projects with the optional CLI, stop the daemon first, because `ao import` writes to the database the daemon owns: quit Orchestrator completely, then run `ao stop` if `ao status` still reports a daemon. Run `ao import --dry-run` to see what Orchestrator will import from `~/.agent-orchestrator` (use `--from <path>` for another location) and which settings it will drop. Then run `ao import` and reopen Orchestrator. The import reads the legacy files without changing them and skips projects that already exist, so you can run it again. Use `--yes` only in an intentional script. Do not copy old session folders into the current database by hand.
 
-`ao import` brings over projects and settings, not agent conversations. To continue existing Claude Code, Codex, or other agent conversations from this computer in Orchestrator, see [Import existing sessions](/guides/import-sessions); for Conductor chats, see [Move from Conductor](/guides/migrate-from-conductor).
+`ao import` brings over projects and settings, not agent conversations. To continue existing Claude Code, Codex, or other agent conversations from this computer in Orchestrator, see [Import existing sessions](/guides/import-sessions).
 
 </Step>
 <Step>
