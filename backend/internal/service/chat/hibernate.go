@@ -629,7 +629,6 @@ func (s *Service) hibernateChat(ctx context.Context, id domain.SessionID, opts h
 	if opts.versionRefresh || opts.forUpdate {
 		if moves, ok := s.sessions.(ports.SessionVersionMoveStore); ok {
 			if err := moves.PutSessionVersionMove(ctx, domain.NewSessionVersionMove(fresh)); err != nil {
-				controller.sendMu.Unlock()
 				return false, err
 			}
 		}
