@@ -484,8 +484,15 @@ func newSessionInterruptCommand(ctx *commandContext) *cobra.Command {
 	var opts sessionOptions
 	cmd := &cobra.Command{
 		Use:   "interrupt <id>",
-		Short: "Stop a Chat session's current turn and cancel its queued messages",
-		Args:  oneSessionIDArg,
+		Short: "Stop a Chat session's current turn, queued messages and working subagents",
+		Long: `Stop a Chat session the same way as Stop in the app: its current turn, the
+messages queued behind it, and the subagents still working under it. To stop
+only one subagent, pass that subagent's session id.
+
+When the session has no turn of its own but its subagents are working, the
+command still succeeds once they stop, and its queued messages can stay queued.
+Check the conversation before sending anything again.`,
+		Args: oneSessionIDArg,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := normalizeSessionID(args[0])
 			if err != nil {
@@ -1072,7 +1079,7 @@ func (c *commandContext) interruptSession(ctx context.Context, cmd *cobra.Comman
 	if opts.json {
 		return writeJSON(cmd.OutOrStdout(), map[string]string{"sessionId": id})
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(), "interrupted the current turn for session %s; queued messages were cancelled, send again if still needed\n", id)
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), "stop requested for session %s: its current turn, queued messages and working subagents; check the conversation before sending anything again\n", id)
 	return err
 }
 
