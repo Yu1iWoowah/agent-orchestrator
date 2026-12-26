@@ -13,10 +13,6 @@ describe("GlobalToast", () => {
 		useUiStore.setState({ developerMode: false, notificationsRevamp: false });
 	});
 
-
-
-
-
 	it("keeps a persistent actionable notice until the user acts", () => {
 		vi.useFakeTimers();
 		const acknowledge = vi.fn();
@@ -32,14 +28,6 @@ describe("GlobalToast", () => {
 		vi.useRealTimers();
 		useUiStore.getState().clearGlobalToast();
 	});
-
-
-
-
-
-
-
-
 
 	it("pauses auto-dismiss while the deck is pointed at and keeps errors up longer", () => {
 		vi.useFakeTimers();
@@ -69,9 +57,6 @@ describe("GlobalToast", () => {
 		expect(useUiStore.getState().globalToasts.map((toast) => toast.nonce)).toEqual([1, 3]);
 	});
 
-
-
-
 	it("replaces a keyed toast and restarts its custom dismissal timer", () => {
 		vi.useFakeTimers();
 		const store = useUiStore.getState();
@@ -89,5 +74,51 @@ describe("GlobalToast", () => {
 		expect(screen.getByText("Session stopped")).toBeInTheDocument();
 		act(() => vi.advanceTimersByTime(4_000));
 		expect(screen.queryByText("Session stopped")).not.toBeInTheDocument();
+	});
+});
+
+describe("GlobalToast without the Notifications revamp", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+		useUiStore.getState().clearGlobalToast();
+	});
+
+	it("stacks concurrent notifications and marks errors as alerts", () => {
+		const { showGlobalToast } = useUiStore.getState();
+		showGlobalToast("First", "Keep this visible");
+		showGlobalToast("Second", "Something failed", "error");
+
+		render(<GlobalToast />);
+
+		expect(screen.getAllByRole("status")).toHaveLength(1);
+		expect(screen.getAllByRole("alert")).toHaveLength(1);
+		expect(screen.getByText("First")).toBeInTheDocument();
+		expect(screen.getByText("Second")).toBeInTheDocument();
+	});
+
+	it("pauses auto-dismiss while hovered and keeps errors up longer", () => {
+		vi.useFakeTimers();
+		const store = useUiStore.getState();
+		store.showGlobalToast("Plain");
+		store.showGlobalToast("Broken", undefined, "error");
+		render(<GlobalToast />);
+
+		fireEvent.mouseEnter(screen.getByRole("status"));
+		act(() => { vi.advanceTimersByTime(4_000); });
+		expect(screen.getByText("Plain")).toBeInTheDocument();
+		expect(screen.getByText("Broken")).toBeInTheDocument();
+
+		fireEvent.mouseLeave(screen.getByRole("status"));
+		act(() => { vi.advanceTimersByTime(3_600); });
+		expect(screen.queryByText("Plain")).not.toBeInTheDocument();
+		expect(screen.getByText("Broken")).toBeInTheDocument();
+	});
+
+	it("offers manual dismissal when requested", () => {
+		useUiStore.getState().showGlobalToast("Dismiss me", undefined, { dismissible: true });
+		render(<GlobalToast />);
+
+		fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+		expect(screen.queryByText("Dismiss me")).not.toBeInTheDocument();
 	});
 });
