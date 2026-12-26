@@ -875,6 +875,7 @@ func (c *Controller) monitorDeliveries(retryTurn *domain.ConversationTurn) {
 						}
 					}
 					if force || firstSweep && a.BlockedSince != nil || !due.After(c.now()) {
+						checkedAt := c.now()
 						queryCtx, queryCancel := c.deadlineContext(context.Background(), 10*time.Second)
 						saved, queryErr := c.queryDelivery(queryCtx, a)
 						queryCancel()
@@ -895,7 +896,7 @@ func (c *Controller) monitorDeliveries(retryTurn *domain.ConversationTurn) {
 								continue
 							}
 						}
-						if queryErr == nil && saved.NextCheckAt != nil && saved.NextCheckAt.After(c.now()) {
+						if queryErr == nil && saved.NextCheckAt != nil && saved.NextCheckAt.After(checkedAt) {
 							due = *saved.NextCheckAt
 						} else if !due.After(c.now()) || a.BlockedSince != nil {
 							blockCtx, blockCancel := c.deadlineContext(context.Background(), 5*time.Second)
