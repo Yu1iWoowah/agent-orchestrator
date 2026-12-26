@@ -151,13 +151,15 @@ func asCommandError(err error, target *browserruntime.CommandError) bool {
 
 func TestHostRejectsProtocolMismatch(t *testing.T) {
 	_, endpointPath := startBroker(t, "secret")
-	ext, errCh := startHost(t, endpointPath)
-	ext.send(map[string]interface{}{"type": "hello", "protocol": 99})
-	if frame := ext.receive(); frame["type"] != "error" || frame["code"] != "PROTOCOL_MISMATCH" {
-		t.Fatalf("frame = %#v", frame)
-	}
-	if err := <-errCh; err == nil {
-		t.Fatal("host accepted a mismatched protocol")
+	for _, protocol := range []int{0, HostProtocol + 1, 99} {
+		ext, errCh := startHost(t, endpointPath)
+		ext.send(map[string]interface{}{"type": "hello", "protocol": protocol})
+		if frame := ext.receive(); frame["type"] != "error" || frame["code"] != "PROTOCOL_MISMATCH" {
+			t.Fatalf("protocol %d frame = %#v", protocol, frame)
+		}
+		if err := <-errCh; err == nil {
+			t.Fatalf("host accepted mismatched protocol %d", protocol)
+		}
 	}
 }
 

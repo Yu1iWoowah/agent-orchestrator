@@ -274,7 +274,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source,
-    bot_id, bot_repo_id, parent_session_id
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, browser_temporary
 FROM sessions WHERE id = ?
 `
 
@@ -362,9 +362,14 @@ type GetSessionRow struct {
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
-	BotID                            *domain.BotID
-	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
+	WorkspaceLayout                  string
+	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
+	StartedByUser                    int64
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessionRow, error) {
@@ -454,9 +459,14 @@ func (q *Queries) GetSession(ctx context.Context, id domain.SessionID) (GetSessi
 		&i.ClientRequestCommitted,
 		&i.RuntimeReleasedLaunchID,
 		&i.ImportSource,
-		&i.BotID,
-		&i.BotRepoID,
 		&i.ParentSessionID,
+		&i.OwnerID,
+		&i.OwnerName,
+		&i.WorkspaceLayout,
+		&i.IdentityRevisionTold,
+		&i.EngagedAt,
+		&i.StartedByUser,
+		&i.BrowserTemporary,
 	)
 	return i, err
 }
@@ -481,7 +491,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source,
-    bot_id, bot_repo_id, parent_session_id
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, browser_temporary
 FROM sessions WHERE automation_run_id = ?
 `
 
@@ -569,9 +579,14 @@ type GetSessionByAutomationRunIDRow struct {
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
-	BotID                            *domain.BotID
-	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
+	WorkspaceLayout                  string
+	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
+	StartedByUser                    int64
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRunID *domain.AutomationRunID) (GetSessionByAutomationRunIDRow, error) {
@@ -661,9 +676,14 @@ func (q *Queries) GetSessionByAutomationRunID(ctx context.Context, automationRun
 		&i.ClientRequestCommitted,
 		&i.RuntimeReleasedLaunchID,
 		&i.ImportSource,
-		&i.BotID,
-		&i.BotRepoID,
 		&i.ParentSessionID,
+		&i.OwnerID,
+		&i.OwnerName,
+		&i.WorkspaceLayout,
+		&i.IdentityRevisionTold,
+		&i.EngagedAt,
+		&i.StartedByUser,
+		&i.BrowserTemporary,
 	)
 	return i, err
 }
@@ -696,7 +716,7 @@ INSERT INTO sessions (
     created_at, updated_at, is_pinned, pinned_at, auto_inject_review, auto_inject_ci,
     provision_state, provision_error, is_task_preparation, automation_run_id, automation_launch_completed,
     client_request_id, client_request_hash, import_source, display_name_explicit,
-    bot_id, bot_repo_id, parent_session_id
+    parent_session_id, workspace_layout, started_by_user, browser_temporary
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
@@ -704,7 +724,7 @@ INSERT INTO sessions (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, ?, ?, ?, ?
 )
 `
 
@@ -774,9 +794,10 @@ type InsertSessionParams struct {
 	ClientRequestHash                string
 	ImportSource                     string
 	DisplayNameExplicit              bool
-	BotID                            *domain.BotID
-	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	WorkspaceLayout                  string
+	StartedByUser                    int64
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
@@ -846,9 +867,10 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 		arg.ClientRequestHash,
 		arg.ImportSource,
 		arg.DisplayNameExplicit,
-		arg.BotID,
-		arg.BotRepoID,
 		arg.ParentSessionID,
+		arg.WorkspaceLayout,
+		arg.StartedByUser,
+		arg.BrowserTemporary,
 	)
 	return err
 }
@@ -873,7 +895,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source,
-    bot_id, bot_repo_id, parent_session_id
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, browser_temporary
 FROM sessions ORDER BY project_id, num
 `
 
@@ -961,9 +983,14 @@ type ListAllSessionsRow struct {
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
-	BotID                            *domain.BotID
-	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
+	WorkspaceLayout                  string
+	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
+	StartedByUser                    int64
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, error) {
@@ -1059,9 +1086,14 @@ func (q *Queries) ListAllSessions(ctx context.Context) ([]ListAllSessionsRow, er
 			&i.ClientRequestCommitted,
 			&i.RuntimeReleasedLaunchID,
 			&i.ImportSource,
-			&i.BotID,
-			&i.BotRepoID,
 			&i.ParentSessionID,
+			&i.OwnerID,
+			&i.OwnerName,
+			&i.WorkspaceLayout,
+			&i.IdentityRevisionTold,
+			&i.EngagedAt,
+			&i.StartedByUser,
+			&i.BrowserTemporary,
 		); err != nil {
 			return nil, err
 		}
@@ -1109,62 +1141,7 @@ func (q *Queries) ListChatHibernationCandidates(ctx context.Context) ([]domain.S
 	return items, nil
 }
 
-const listReleasedArchivedSessions = `-- name: ListReleasedArchivedSessions :many
-SELECT s.id, s.terminated_at, s.updated_at FROM sessions s
-WHERE s.is_terminated = 1 AND s.is_task_preparation = 0
-    AND (s.workspace_path = '' OR EXISTS (
-        SELECT 1 FROM session_cleanup_facts f
-        WHERE f.session_id = s.id AND f.session_generation = s.cleanup_generation
-            AND f.workspace_disposition IN ('removed', 'not_applicable')
-    ))
-    AND s.id NOT IN (
-        SELECT t.handled_by_session_id FROM conversation_turns t
-        JOIN conversations c ON c.id = t.conversation_id
-        WHERE c.session_id IS NULL OR c.session_id <> t.handled_by_session_id
-    )
-    AND s.id NOT IN (
-        SELECT c.current_session_id FROM conversations c
-        WHERE c.current_session_id IS NOT NULL
-            AND (c.session_id IS NULL OR c.session_id <> c.current_session_id)
-    )
-ORDER BY s.id
-`
-
-type ListReleasedArchivedSessionsRow struct {
-	ID           domain.SessionID
-	TerminatedAt sql.NullTime
-	UpdatedAt    time.Time
-}
-
-// Archived sessions retention may delete: the worktree is released for the
-// current generation, or there never was one. A row archived before
-// terminated_at existed counts from its last update. Sessions in another
-// session's conversation history are left out, as DeleteTerminatedSession
-// refuses them, so retention does not retry them on every pass.
-func (q *Queries) ListReleasedArchivedSessions(ctx context.Context) ([]ListReleasedArchivedSessionsRow, error) {
-	rows, err := q.db.QueryContext(ctx, listReleasedArchivedSessions)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListReleasedArchivedSessionsRow{}
-	for rows.Next() {
-		var i ListReleasedArchivedSessionsRow
-		if err := rows.Scan(&i.ID, &i.TerminatedAt, &i.UpdatedAt); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listSessionsByBot = `-- name: ListSessionsByBot :many
+const listLiveSessions = `-- name: ListLiveSessions :many
 SELECT id, project_id, num, issue_id, kind, harness,
     activity_state, activity_last_at, is_terminated, branch, workspace_path,
     runtime_handle_id, agent_session_id, agent_session_id_launch_id, native_identity_observed_at, prompt,
@@ -1184,13 +1161,11 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source,
-    bot_id, bot_repo_id, parent_session_id
-FROM sessions
-WHERE bot_id = ?1 AND is_task_preparation = 0
-ORDER BY created_at, id
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, browser_temporary
+FROM sessions WHERE is_terminated = 0 ORDER BY +project_id, num
 `
 
-type ListSessionsByBotRow struct {
+type ListLiveSessionsRow struct {
 	ID                               domain.SessionID
 	ProjectID                        *domain.ProjectID
 	Num                              int64
@@ -1274,22 +1249,26 @@ type ListSessionsByBotRow struct {
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
-	BotID                            *domain.BotID
-	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
+	WorkspaceLayout                  string
+	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
+	StartedByUser                    int64
+	BrowserTemporary                 int64
 }
 
-// Every session one bot started, including its home session, oldest first.
-// Hidden task-preparation rows are never a bot's.
-func (q *Queries) ListSessionsByBot(ctx context.Context, botID *domain.BotID) ([]ListSessionsByBotRow, error) {
-	rows, err := q.db.QueryContext(ctx, listSessionsByBot, botID)
+// The unary + keeps SQLite on the live-row index; ordering by the project index reads every archived row.
+func (q *Queries) ListLiveSessions(ctx context.Context) ([]ListLiveSessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLiveSessions)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListSessionsByBotRow{}
+	items := []ListLiveSessionsRow{}
 	for rows.Next() {
-		var i ListSessionsByBotRow
+		var i ListLiveSessionsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.ProjectID,
@@ -1374,13 +1353,141 @@ func (q *Queries) ListSessionsByBot(ctx context.Context, botID *domain.BotID) ([
 			&i.ClientRequestCommitted,
 			&i.RuntimeReleasedLaunchID,
 			&i.ImportSource,
-			&i.BotID,
-			&i.BotRepoID,
 			&i.ParentSessionID,
+			&i.OwnerID,
+			&i.OwnerName,
+			&i.WorkspaceLayout,
+			&i.IdentityRevisionTold,
+			&i.EngagedAt,
+			&i.StartedByUser,
+			&i.BrowserTemporary,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLiveSubagents = `-- name: ListLiveSubagents :many
+SELECT id, parent_session_id, activity_state, provision_state FROM sessions
+WHERE kind = 'subagent' AND is_terminated = 0
+`
+
+type ListLiveSubagentsRow struct {
+	ID              domain.SessionID
+	ParentSessionID *domain.SessionID
+	ActivityState   domain.ActivityState
+	ProvisionState  domain.SessionProvisionState
+}
+
+func (q *Queries) ListLiveSubagents(ctx context.Context) ([]ListLiveSubagentsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listLiveSubagents)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListLiveSubagentsRow{}
+	for rows.Next() {
+		var i ListLiveSubagentsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ParentSessionID,
+			&i.ActivityState,
+			&i.ProvisionState,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listReleasedArchivedSessions = `-- name: ListReleasedArchivedSessions :many
+SELECT s.id, s.terminated_at, s.updated_at FROM sessions s
+WHERE s.is_terminated = 1 AND s.is_task_preparation = 0
+    AND (s.workspace_path = '' OR EXISTS (
+        SELECT 1 FROM session_cleanup_facts f
+        WHERE f.session_id = s.id AND f.session_generation = s.cleanup_generation
+            AND f.workspace_disposition IN ('removed', 'not_applicable')
+    ))
+    AND s.id NOT IN (
+        SELECT t.handled_by_session_id FROM conversation_turns t
+        JOIN conversations c ON c.id = t.conversation_id
+        WHERE c.session_id IS NULL OR c.session_id <> t.handled_by_session_id
+    )
+    AND s.id NOT IN (
+        SELECT c.current_session_id FROM conversations c
+        WHERE c.current_session_id IS NOT NULL
+            AND (c.session_id IS NULL OR c.session_id <> c.current_session_id)
+    )
+ORDER BY s.id
+`
+
+type ListReleasedArchivedSessionsRow struct {
+	ID           domain.SessionID
+	TerminatedAt sql.NullTime
+	UpdatedAt    time.Time
+}
+
+// Archived sessions retention may delete: the worktree is released for the
+// current generation, or there never was one. A row archived before
+// terminated_at existed counts from its last update. Sessions in another
+// session's conversation history are left out, as DeleteTerminatedSession
+// refuses them, so retention does not retry them on every pass.
+func (q *Queries) ListReleasedArchivedSessions(ctx context.Context) ([]ListReleasedArchivedSessionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listReleasedArchivedSessions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListReleasedArchivedSessionsRow{}
+	for rows.Next() {
+		var i ListReleasedArchivedSessionsRow
+		if err := rows.Scan(&i.ID, &i.TerminatedAt, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRunningHarnesses = `-- name: ListRunningHarnesses :many
+SELECT DISTINCT harness FROM sessions
+WHERE is_terminated = 0 AND activity_state <> 'exited'
+`
+
+func (q *Queries) ListRunningHarnesses(ctx context.Context) ([]domain.AgentHarness, error) {
+	rows, err := q.db.QueryContext(ctx, listRunningHarnesses)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []domain.AgentHarness{}
+	for rows.Next() {
+		var harness domain.AgentHarness
+		if err := rows.Scan(&harness); err != nil {
+			return nil, err
+		}
+		items = append(items, harness)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1411,7 +1518,7 @@ SELECT id, project_id, num, issue_id, kind, harness,
     hibernated_at, stale_binary_since, stale_binary_version, stale_binary_launch, stale_binary_switch_failed_at,
     client_request_id, client_request_hash, client_request_committed,
     runtime_released_launch_id, import_source,
-    bot_id, bot_repo_id, parent_session_id
+    parent_session_id, owner_id, owner_name, workspace_layout, identity_revision_told, engaged_at, started_by_user, browser_temporary
 FROM sessions WHERE project_id IS ? ORDER BY num
 `
 
@@ -1499,9 +1606,14 @@ type ListSessionsByProjectRow struct {
 	ClientRequestCommitted           bool
 	RuntimeReleasedLaunchID          string
 	ImportSource                     string
-	BotID                            *domain.BotID
-	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
+	OwnerID                          string
+	OwnerName                        string
+	WorkspaceLayout                  string
+	IdentityRevisionTold             int64
+	EngagedAt                        sql.NullTime
+	StartedByUser                    int64
+	BrowserTemporary                 int64
 }
 
 func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.ProjectID) ([]ListSessionsByProjectRow, error) {
@@ -1597,9 +1709,14 @@ func (q *Queries) ListSessionsByProject(ctx context.Context, projectID *domain.P
 			&i.ClientRequestCommitted,
 			&i.RuntimeReleasedLaunchID,
 			&i.ImportSource,
-			&i.BotID,
-			&i.BotRepoID,
 			&i.ParentSessionID,
+			&i.OwnerID,
+			&i.OwnerName,
+			&i.WorkspaceLayout,
+			&i.IdentityRevisionTold,
+			&i.EngagedAt,
+			&i.StartedByUser,
+			&i.BrowserTemporary,
 		); err != nil {
 			return nil, err
 		}
@@ -1810,17 +1927,22 @@ UPDATE sessions SET
     effort = ?11,
     session_permissions = ?12,
     requested_output = ?13,
-    created_at = ?14,
-    updated_at = ?15,
-    auto_inject_review = ?16,
-    auto_inject_ci = ?17,
-    terminate_on_pr_merge = ?18,
-    provision_state = ?19,
+    artifact_dir = ?14,
+    session_output_type = ?15,
+    prompt = ?16,
+    branch_naming = ?17,
+    created_at = ?18,
+    updated_at = ?19,
+    auto_inject_review = ?20,
+    auto_inject_ci = ?21,
+    terminate_on_pr_merge = ?22,
+    provision_state = ?23,
     provision_error = '',
-    client_request_id = ?20,
-    client_request_hash = ?21,
+    client_request_id = ?24,
+    client_request_hash = ?25,
+    started_by_user = ?26,
     is_task_preparation = 0
-WHERE id = ?22 AND is_task_preparation = 1
+WHERE id = ?27 AND is_task_preparation = 1
 `
 
 type PromoteTaskPreparationParams struct {
@@ -1837,6 +1959,10 @@ type PromoteTaskPreparationParams struct {
 	Effort              string
 	SessionPermissions  string
 	RequestedOutput     string
+	ArtifactDir         string
+	SessionOutputType   string
+	Prompt              string
+	BranchNaming        bool
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
 	AutoInjectReview    bool
@@ -1845,6 +1971,7 @@ type PromoteTaskPreparationParams struct {
 	ProvisionState      domain.SessionProvisionState
 	ClientRequestID     string
 	ClientRequestHash   string
+	StartedByUser       int64
 	ID                  domain.SessionID
 }
 
@@ -1865,6 +1992,10 @@ func (q *Queries) PromoteTaskPreparation(ctx context.Context, arg PromoteTaskPre
 		arg.Effort,
 		arg.SessionPermissions,
 		arg.RequestedOutput,
+		arg.ArtifactDir,
+		arg.SessionOutputType,
+		arg.Prompt,
+		arg.BranchNaming,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 		arg.AutoInjectReview,
@@ -1873,6 +2004,7 @@ func (q *Queries) PromoteTaskPreparation(ctx context.Context, arg PromoteTaskPre
 		arg.ProvisionState,
 		arg.ClientRequestID,
 		arg.ClientRequestHash,
+		arg.StartedByUser,
 		arg.ID,
 	)
 	if err != nil {
@@ -2234,6 +2366,30 @@ type SetSessionHibernatedParams struct {
 // controller change, or lifecycle write. Generic updates leave this fact alone.
 func (q *Queries) SetSessionHibernated(ctx context.Context, arg SetSessionHibernatedParams) (int64, error) {
 	result, err := q.db.ExecContext(ctx, setSessionHibernated, arg.HibernatedAt, arg.ID, arg.ExpectedRevision)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const setSessionOwner = `-- name: SetSessionOwner :execrows
+UPDATE sessions SET owner_id = ?, owner_name = ?, updated_at = ? WHERE id = ? AND is_task_preparation = 0
+`
+
+type SetSessionOwnerParams struct {
+	OwnerID   string
+	OwnerName string
+	UpdatedAt time.Time
+	ID        domain.SessionID
+}
+
+func (q *Queries) SetSessionOwner(ctx context.Context, arg SetSessionOwnerParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setSessionOwner,
+		arg.OwnerID,
+		arg.OwnerName,
+		arg.UpdatedAt,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}

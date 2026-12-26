@@ -44,6 +44,8 @@ type turnFailureSource interface {
 type TurnFailureConfig struct {
 	Tick   time.Duration
 	Logger *slog.Logger
+	// StartDelay offsets the first poll so daemon tickers do not fire in lockstep.
+	StartDelay time.Duration
 }
 
 // TurnFailureObserver marks a terminal session idle when its harness's
@@ -54,12 +56,13 @@ type TurnFailureConfig struct {
 // held, and Finish-then-switch waited for a stop that never came. The 30 second stale-activity observer only recovers that
 // after two minutes, and only when the screen positively shows an idle prompt.
 type TurnFailureObserver struct {
-	sessions turnFailureSource
-	sink     activitySink
-	agents   ports.AgentResolver
-	tick     time.Duration
-	logger   *slog.Logger
-	watches  map[domain.SessionID]*turnFailureWatch
+	sessions   turnFailureSource
+	sink       activitySink
+	agents     ports.AgentResolver
+	tick       time.Duration
+	logger     *slog.Logger
+	watches    map[domain.SessionID]*turnFailureWatch
+	startDelay time.Duration
 }
 
 // turnFailureWatch caches one session's transcript read. The transcript is
@@ -91,12 +94,13 @@ type turnFailureKey struct {
 // NewTurnFailureObserver builds a failed-turn observer.
 func NewTurnFailureObserver(sessions turnFailureSource, sink activitySink, agents ports.AgentResolver, cfg TurnFailureConfig) *TurnFailureObserver {
 	o := &TurnFailureObserver{
-		sessions: sessions,
-		sink:     sink,
-		agents:   agents,
-		tick:     cfg.Tick,
-		logger:   cfg.Logger,
-		watches:  make(map[domain.SessionID]*turnFailureWatch),
+		sessions:   sessions,
+		sink:       sink,
+		agents:     agents,
+		tick:       cfg.Tick,
+		logger:     cfg.Logger,
+		watches:    make(map[domain.SessionID]*turnFailureWatch),
+		startDelay: cfg.StartDelay,
 	}
 	if o.tick <= 0 {
 		o.tick = DefaultTurnFailureTick
@@ -109,7 +113,7 @@ func NewTurnFailureObserver(sessions turnFailureSource, sink activitySink, agent
 
 // Start runs polling until the context is canceled.
 func (o *TurnFailureObserver) Start(ctx context.Context) <-chan struct{} {
-	return observe.StartPollLoop(ctx, o.tick, o.Poll, o.logger, "turn failure observer")
+	return observe.StartStaggeredPollLoop(ctx, o.tick, o.startDelay, o.Poll, o.logger, "turn failure observer")
 }
 
 // Poll performs one pass. It is not safe for concurrent use. The store

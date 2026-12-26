@@ -6,11 +6,13 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/internal/telemetrymeta"
 )
 
 type fakeActionStore struct {
@@ -68,6 +70,13 @@ type fakeActionWriter struct {
 	mergedURL        string
 	mergeCommitSHA   string
 	mergedAt         time.Time
+	engagedSession   domain.SessionID
+	engagedAt        time.Time
+}
+
+func (f *fakeActionWriter) RecordSessionEngaged(_ context.Context, id domain.SessionID, at time.Time) error {
+	f.engagedSession, f.engagedAt = id, at
+	return nil
 }
 
 func (f *fakeActionWriter) MarkPRMerged(_ context.Context, prURL, mergeCommitSHA string, mergedAt time.Time) error {
@@ -101,15 +110,16 @@ func (f *fakeActionWriter) MarkPRReviewThreadResolved(_ context.Context, _ strin
 }
 
 type fakeSCMAction struct {
-	observation     ports.SCMObservation
-	review          ports.SCMReviewObservation
-	mergeErr        error
-	request         ports.SCMMergeRequest
-	mergeCalls      int
-	resolveErr      error
-	resolveErrs     []error
-	resolveCalls    int
-	resolveRequests []ports.SCMReviewResolveRequest
+	observation      ports.SCMObservation
+	review           ports.SCMReviewObservation
+	reviewFetchCalls atomic.Int32
+	mergeErr         error
+	request          ports.SCMMergeRequest
+	mergeCalls       int
+	resolveErr       error
+	resolveErrs      []error
+	resolveCalls     int
+	resolveRequests  []ports.SCMReviewResolveRequest
 }
 
 type fakeActionLifecycle struct {
@@ -117,9 +127,17 @@ type fakeActionLifecycle struct {
 	sessionID domain.SessionID
 	obs       ports.SCMObservation
 	err       error
+	onApply   func(context.Context)
 }
 
-func (f *fakeActionLifecycle) ApplySCMObservation(_ context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error {
+func (*fakeActionLifecycle) HoldMergeArchive(domain.SessionID) func() {
+	return func() {}
+}
+
+func (f *fakeActionLifecycle) ApplySCMObservation(ctx context.Context, sessionID domain.SessionID, obs ports.SCMObservation) error {
+	if f.onApply != nil {
+		f.onApply(ctx)
+	}
 	f.calls++
 	f.sessionID = sessionID
 	f.obs = obs
@@ -131,6 +149,7 @@ func (f *fakeSCMAction) FetchPullRequests(context.Context, []ports.SCMPRRef) ([]
 }
 
 func (f *fakeSCMAction) FetchReviewThreads(context.Context, ports.SCMPRRef) (ports.SCMReviewObservation, error) {
+	f.reviewFetchCalls.Add(1)
 	return f.review, nil
 }
 
@@ -199,8 +218,15 @@ func TestActionServiceMerge_PersistsMergedStateImmediately(t *testing.T) {
 		Clock:       func() time.Time { return mergedAt },
 	})
 
-	result, err := svc.Merge(context.Background(), MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA})
+	ctx := telemetrymeta.WithSurface(context.Background(), domain.RequestSurfaceDesktop)
+	result, err := svc.Merge(ctx, MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if writer.engagedSession != pr.SessionID || !writer.engagedAt.Equal(mergedAt) {
+		t.Fatalf("desktop merge engagement = %q at %v", writer.engagedSession, writer.engagedAt)
+	}
+	if err := svc.Close(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if writer.writeCalls != 1 {
@@ -234,6 +260,9 @@ func TestActionServiceMerge_LocalWriteFailureStillReturnsRemoteSuccess(t *testin
 	result, err := svc.Merge(context.Background(), MergeRequest{PRID: "42", PRURL: pr.URL, ExpectedHeadSHA: pr.HeadSHA})
 	if err != nil || result.State != domain.PRStateMerged {
 		t.Fatalf("result=%+v err=%v, want authoritative merge success", result, err)
+	}
+	if err := svc.Close(context.Background()); err != nil {
+		t.Fatal(err)
 	}
 	if !strings.Contains(logs.String(), "local state persistence failed") || !strings.Contains(logs.String(), pr.URL) {
 		t.Fatalf("missing persistence diagnostic: %s", logs.String())
@@ -482,8 +511,8 @@ func TestActionServiceResolveComments_MapsCommentIDsAndRejectsUnknownIDs(t *test
 
 	scm.resolveRequests = nil
 	_, err = svc.ResolveComments(context.Background(), "42", []string{"foreign-comment"})
-	if !errors.Is(err, ErrPRPreconditions) || scm.resolveCalls != 1 {
-		t.Fatalf("unknown id err=%v resolveCalls=%d, want precondition without provider mutation", err, scm.resolveCalls)
+	if !errors.Is(err, ErrThreadNotFound) || errors.Is(err, ErrPRPreconditions) || scm.resolveCalls != 1 {
+		t.Fatalf("unknown id err=%v resolveCalls=%d, want thread not found without provider mutation", err, scm.resolveCalls)
 	}
 }
 
@@ -515,8 +544,8 @@ func TestActionServiceResolveComments_AllowsKnownExplicitIDFromPartialListing(t 
 	}
 
 	_, err = svc.ResolveComments(context.Background(), "42", []string{"unknown-thread"})
-	if !errors.Is(err, ErrPRPreconditions) || scm.resolveCalls != 1 {
-		t.Fatalf("unknown id err=%v resolves=%d, want precondition without mutation", err, scm.resolveCalls)
+	if !errors.Is(err, ErrThreadNotFound) || errors.Is(err, ErrPRPreconditions) || scm.resolveCalls != 1 {
+		t.Fatalf("unknown id err=%v resolves=%d, want thread not found without mutation", err, scm.resolveCalls)
 	}
 }
 

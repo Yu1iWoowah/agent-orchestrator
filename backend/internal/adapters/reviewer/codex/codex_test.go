@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -36,6 +37,19 @@ func (a *captureAgent) GetRestoreCommand(_ context.Context, cfg ports.RestoreCon
 }
 func (a *captureAgent) SessionInfo(context.Context, ports.SessionRef) (ports.SessionInfo, bool, error) {
 	return ports.SessionInfo{}, false, nil
+}
+
+func useFakeCodexBinary(t *testing.T) {
+	t.Helper()
+	binDir := t.TempDir()
+	name := "codex"
+	if runtime.GOOS == "windows" {
+		name = "codex.exe"
+	}
+	if err := os.WriteFile(filepath.Join(binDir, name), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
 }
 
 func TestReviewCommandUsesReadOnlySandbox(t *testing.T) {
@@ -79,11 +93,7 @@ func TestReviewCommandUsesReadOnlySandbox(t *testing.T) {
 }
 
 func TestReviewCommandEmitsConfiguredCodexEffort(t *testing.T) {
-	binDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(binDir, "codex"), []byte("#!/bin/sh\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", binDir)
+	useFakeCodexBinary(t)
 
 	got, err := New().ReviewCommand(context.Background(), ports.ReviewInvocation{
 		Config: ports.AgentConfig{Effort: "high"},
@@ -160,14 +170,13 @@ func TestReviewRestoreCommandUsesNativeSessionIDAndReadOnlySandbox(t *testing.T)
 		t.Fatal("ReviewRestoreCommand did not report native resume")
 	}
 	want := []string{
-		"agent", "resume",
+		"agent", "resume", "codex-native-1",
 		"--sandbox", "read-only",
 		"-c", `shell_environment_policy.set.AO_PORT="3103"`,
 		"-c", `shell_environment_policy.set.AO_DATA_DIR="/tmp/ao data"`,
 		"-c", `shell_environment_policy.set.AO_RUN_FILE="/tmp/ao data/running.json"`,
 		"-c", `shell_environment_policy.set.AO_REVIEW_WORKER_SESSION_ID=""`,
 		"-c", `shell_environment_policy.set.AO_REVIEW_HARNESS="codex"`,
-		"codex-native-1",
 	}
 	if !slices.Equal(got.Argv, want) {
 		t.Fatalf("argv = %#v, want %#v", got.Argv, want)

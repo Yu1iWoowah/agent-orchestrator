@@ -60,7 +60,7 @@ for line in sys.stdin:
 		t.Fatal(e)
 	}
 	resolve := func(context.Context) (string, error) { return bin, nil }
-	p := &agentaccount.Codex{Binary: resolve, DeviceHome: device, Accounts: codexappserver.NewAccountFactoryWithResolver(resolve, logger)}
+	p := &agentaccount.Codex{Binary: resolve, DeviceHome: device, Accounts: codexappserver.NewAccountFactoryWithResolver(resolve, "", logger)}
 	db := sqlitetest.MustOpenAt(t, dbDir)
 	if e := db.UpsertProject(ctx, domain.ProjectRecord{ID: "fake-lifecycle-project", Path: t.TempDir()}); e != nil {
 		t.Fatal(e)

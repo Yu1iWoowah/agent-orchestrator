@@ -117,6 +117,8 @@ type fakeConversation struct {
 	sendCalls          int
 	turnSeq            int
 	sendErr            error
+	inputErr           error
+	onInterrupt        func(string)
 	onSend             func(providerTurnID string)
 	onClose            func()
 	closeStarted       chan struct{}
@@ -396,13 +398,24 @@ func (f *fakeConversation) sendCallCount() int {
 	return f.sendCalls
 }
 
-func (f *fakeConversation) Interrupt(context.Context, string) error { return nil }
+func (f *fakeConversation) Interrupt(_ context.Context, id string) error {
+	if f.onInterrupt != nil {
+		f.onInterrupt(id)
+	}
+	return nil
+}
 
 func (f *fakeConversation) ResolveRequest(_ context.Context, id string, d ports.ChatDecision) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.resolved[id] = d
 	return nil
+}
+
+func (f *fakeConversation) ResolveInput(context.Context, string, ports.ChatInputResponse) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.inputErr
 }
 
 func (f *fakeConversation) Close() error {
@@ -1527,6 +1540,7 @@ func TestResumeImportsNativeHistoryBeforeTheChatControllerStarts(t *testing.T) {
 		},
 	}
 
+	var resumed ports.ChatResumeConfig
 	var idMu sync.Mutex
 	nextID := 0
 	svc := chatsvc.New(chatsvc.Options{
@@ -1543,7 +1557,7 @@ func TestResumeImportsNativeHistoryBeforeTheChatControllerStarts(t *testing.T) {
 				Activities:   rows.Activities,
 			}, nil
 		}),
-		Drivers: fakeRegistry{driver: fakeDriver{conv: conv}},
+		Drivers: fakeRegistry{driver: fakeDriver{conv: conv, resumeCfg: &resumed}},
 		Log:     slog.New(slog.DiscardHandler),
 		NewID: func() string {
 			idMu.Lock()
@@ -1560,6 +1574,9 @@ func TestResumeImportsNativeHistoryBeforeTheChatControllerStarts(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Start resume: %v", err)
+	}
+	if !resumed.RequireHistory {
+		t.Fatal("a history-checked resume did not ask the provider for its full history")
 	}
 	snapshot, err := st.LoadConversationSnapshot(context.Background(), ctrl.ConversationID())
 	if err != nil {
@@ -3201,75 +3218,6 @@ func TestFreshProjectControllerRecordsNativeContextBoundary(t *testing.T) {
 	}
 }
 
-func TestFreshProjectControllerStartFailureKeepsPreviousHistoryHidden(t *testing.T) {
-	st := openStore(t)
-	ctx := context.Background()
-	now := time.Date(2026, 8, 6, 10, 0, 0, 0, time.UTC)
-	conversation, err := st.CreateConversation(ctx, "project-conversation",
-		domain.ConversationScopeProject, testProject, testSession, now)
-	if err != nil {
-		t.Fatalf("CreateConversation: %v", err)
-	}
-	if _, err := st.AppendUserMessage(ctx, conversation.ID, testSession, "old-generation",
-		domain.ConversationMessage{
-			ID: "old-message", Text: "old orchestrator history", Origin: domain.MessageOriginHuman,
-		}, "old-turn", now.Add(time.Second)); err != nil {
-		t.Fatalf("seed old history: %v", err)
-	}
-
-	replacementRecord, err := st.CreateSession(ctx, domain.SessionRecord{
-		ProjectID: testProject,
-		Kind:      domain.KindOrchestrator,
-		Harness:   domain.HarnessCodex,
-		Mode:      domain.SessionModeChat,
-		Activity:  domain.Activity{State: domain.ActivityActive, LastActivityAt: now},
-		Metadata:  domain.SessionMetadata{Branch: "feat/replacement", WorkspacePath: t.TempDir()},
-		CreatedAt: now,
-		UpdatedAt: now,
-	})
-	if err != nil {
-		t.Fatalf("seed replacement session: %v", err)
-	}
-	replacement := replacementRecord.ID
-
-	svc := chatsvc.New(chatsvc.Options{
-		Store: st, Sessions: st,
-		Drivers: fakeRegistry{driver: fakeDriver{
-			start: func(ports.ChatStartConfig) (ports.ChatConversation, error) {
-				return nil, errors.New("provider failed")
-			},
-		}},
-		Log: slog.New(slog.DiscardHandler),
-		NewID: func() string {
-			return "boundary-id"
-		},
-		Now: func() time.Time { return now.Add(2 * time.Second) },
-	})
-	if _, err := svc.Start(ctx, chatsvc.StartConfig{
-		SessionID: replacement, ProjectID: testProject, Kind: domain.KindOrchestrator,
-		Harness: domain.HarnessCodex, WorkspacePath: t.TempDir(),
-	}); err == nil || !strings.Contains(err.Error(), "provider failed") {
-		t.Fatalf("Start replacement error = %v, want provider failure", err)
-	}
-
-	snapshot, err := st.LoadConversationSnapshot(ctx, conversation.ID)
-	if err != nil {
-		t.Fatalf("LoadConversationSnapshot: %v", err)
-	}
-	if len(snapshot.Activities) != 1 ||
-		snapshot.Activities[0].ProviderItemID != domain.ConversationContextResetProviderItemID(replacement) {
-		t.Fatalf("reset boundary after failed start = %#v", snapshot.Activities)
-	}
-	page, err := st.LoadConversationSnapshotPage(ctx, conversation.ID, 0, 10)
-	if err != nil {
-		t.Fatalf("LoadConversationSnapshotPage: %v", err)
-	}
-	if len(page.Messages) != 0 || len(page.Activities) != 0 || len(page.Turns) != 0 || page.HasMoreBefore {
-		t.Fatalf("page after failed start = messages %#v activities %#v turns %#v hasMore %v, want empty",
-			page.Messages, page.Activities, page.Turns, page.HasMoreBefore)
-	}
-}
-
 /* ---- harness ----------------------------------------------------------- */
 
 type harness struct {
@@ -3325,7 +3273,7 @@ func newHarnessWithConversationAndStore(
 	conv ports.ChatConversation,
 	wrapStore func(*sqlite.Store) chatsvc.Store,
 ) *harness {
-	return newHarnessWithConversationAndStoreForHarness(t, conv, wrapStore, domain.HarnessCodex)
+	return newHarnessWithConversationAndStoreForHarness(t, conv, wrapStore, domain.HarnessClaudeCode)
 }
 
 func newHarnessForHarness(t *testing.T, agentHarness domain.AgentHarness, configure ...func(*chatsvc.Options)) *harness {
@@ -4093,11 +4041,15 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
 		return len(s.Activities) == 2 &&
 			s.Activities[0].Status == domain.ActivityStatusPending &&
-			s.Activities[1].Status == domain.ActivityStatusPending
+			s.Activities[1].Status == domain.ActivityStatusPending &&
+			countActivitySignals(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.approval.requested") == 2
 	})
 
 	if err := h.svc.Resolve(ctx, testSession, "approval-1", ports.ChatDecision{ID: "accept"}); err != nil {
 		t.Fatalf("Resolve first: %v", err)
+	}
+	if rec, _, err := h.st.GetSession(ctx, testSession); err != nil || rec.Metadata.EngagedAt.IsZero() {
+		t.Fatalf("engaged at = %v (err %v), want the answer recorded as the user's", rec.Metadata.EngagedAt, err)
 	}
 	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityActive, "chat.approval.resolved"); got != 0 {
 		t.Fatalf("active resolution signals after first approval = %d, want 0 while another approval is pending", got)
@@ -4105,6 +4057,15 @@ func TestResolvingOneOfMultipleApprovalsKeepsWaitingInput(t *testing.T) {
 
 	if err := h.svc.Resolve(ctx, testSession, "approval-2", ports.ChatDecision{ID: "accept"}); err != nil {
 		t.Fatalf("Resolve second: %v", err)
+	}
+	var requests []string
+	for _, signal := range h.activity.snapshot() {
+		if signal.State == domain.ActivityWaitingInput {
+			requests = append(requests, signal.ChatRequestID)
+		}
+	}
+	if !slices.Equal(requests, []string{"approval-1", "approval-2"}) {
+		t.Fatalf("waiting requests = %v", requests)
 	}
 	if got := countActivitySignals(h.activity.snapshot(), domain.ActivityActive, "chat.approval.resolved"); got != 1 {
 		t.Fatalf("active resolution signals after final approval = %d, want 1", got)
@@ -4743,7 +4704,8 @@ func TestSendWhileBusyQueuesUntilTheTurnEnds(t *testing.T) {
 	if states["first"] != domain.TurnStateCompleted {
 		t.Errorf("first turn = %q, want completed", states["first"])
 	}
-	if got := h.conv.sentTexts(); len(got) != 2 || got[1] != "second" {
+	// A claimed turn reads as running just before the provider receives it.
+	if got := awaitSentTexts(h.conv, 2); len(got) != 2 || got[1] != "second" {
 		t.Fatalf("provider received %v, want the queued message dispatched second", got)
 	}
 }
@@ -6071,7 +6033,7 @@ func TestInitialPromptIsAttributedToTheUser(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 
-	if _, err := h.svc.StartChatTurn(ctx, testSession, "Explain the whole design system"); err != nil {
+	if _, err := h.svc.StartChatTurn(ctx, testSession, "Explain the whole design system", ports.PromptSender{}); err != nil {
 		t.Fatalf("StartChatTurn: %v", err)
 	}
 

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +68,8 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			Method string          `json:"method"`
 			Params struct {
 				ModeID    string `json:"modeId"`
+				ConfigID  string `json:"configId"`
+				Value     string `json:"value"`
 				SessionID string `json:"sessionId"`
 				Prompt    []struct {
 					Text string `json:"text"`
@@ -86,6 +89,9 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			f, err := os.OpenFile(record, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 			if err == nil {
 				detail := request.Params.ModeID
+				if request.Method == "session/set_config_option" {
+					detail = request.Params.ConfigID + "=" + request.Params.Value
+				}
 				if detail == "" {
 					detail = request.Params.SessionID
 				}
@@ -127,7 +133,19 @@ func TestOpenCodeV2ACPProviderHelper(t *testing.T) {
 			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", heldPrompt)
 			heldPrompt = nil
 		case "session/new":
-			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"opencode-v2-provider","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"provider/default","options":[{"value":"provider/default","name":"Default"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"}]},{"id":"mode","name":"Session Mode","category":"mode","type":"select","currentValue":"build","options":[{"value":"build","name":"Build"},{"value":"plan","name":"Plan"}]}]}}`+"\n", request.ID)
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{"sessionId":"opencode-v2-provider","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"provider/default","options":[{"value":"provider/default","name":"Default"},{"value":"provider/model","name":"Model"}]},{"id":"effort","name":"Effort","category":"thought_level","type":"select","currentValue":"default","options":[{"value":"default","name":"Default"},{"value":"low","name":"Low"},{"value":"high","name":"High"}]},{"id":"mode","name":"Session Mode","category":"mode","type":"select","currentValue":"build","options":[{"value":"build","name":"Build"},{"value":"plan","name":"Plan"}]}]}}`+"\n", request.ID)
+			if os.Getenv("AO_TEST_OPENCODE_V2_LATE_MODELS") == "1" {
+				// Like OpenCode 2 once a plugin finishes loading: the full catalog
+				// arrives in a config_option_update after session/new answered.
+				time.Sleep(100 * time.Millisecond)
+				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"opencode-v2-provider","update":{"sessionUpdate":"config_option_update","configOptions":[{"id":"model","name":"Model","category":"model","type":"select","currentValue":"provider/default","options":[{"value":"provider/default","name":"Default"},{"value":"plugin/late","name":"Late"}]}]}}}`+"\n")
+			}
+		case "session/set_config_option":
+			if request.Params.ConfigID == "effort" && !slices.Contains([]string{"default", "low", "high"}, request.Params.Value) {
+				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: effort not offered: %s"}}`+"\n", request.ID, request.Params.Value)
+				continue
+			}
+			_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"result":{}}`+"\n", request.ID)
 		case "session/set_mode":
 			if request.Params.ModeID != "build" && request.Params.ModeID != "plan" {
 				_, _ = fmt.Fprintf(os.Stdout, `{"jsonrpc":"2.0","id":%s,"error":{"code":-32602,"message":"Invalid params: mode not found: %s"}}`+"\n", request.ID, request.Params.ModeID)
@@ -162,6 +180,9 @@ exec "$AO_TEST_OPENCODE_V2_ACP_BINARY" -test.run=TestOpenCodeV2ACPProviderHelper
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")
+	// Resolve only this fake: a real OpenCode on PATH or in a well-known
+	// install location must not satisfy the version probe (#9601).
+	t.Cleanup(opencode.SetBinaryCandidatesForTest(binary))
 	t.Setenv("AO_TEST_OPENCODE_VERSION", version)
 	t.Setenv("AO_TEST_OPENCODE_V2_ACP_BINARY", os.Args[0])
 	t.Setenv("AO_TEST_OPENCODE_V2_ACP_PROVIDER", "1")
@@ -211,9 +232,16 @@ func TestWrongOpenCodeMajorIsRejectedBeforeACPProcessLaunch(t *testing.T) {
 			_, calls := writeOpenCodeACPExecutable(t, test.version)
 			t.Setenv("HOME", t.TempDir())
 			t.Setenv("XDG_DATA_HOME", t.TempDir())
-			_, err := test.driver().Start(context.Background(), ports.ChatStartConfig{
+			conversation, err := test.driver().Start(context.Background(), ports.ChatStartConfig{
 				SessionID: "wrong-major", DataDir: t.TempDir(), WorkspacePath: t.TempDir(),
 			})
+			if err == nil {
+				// Stop the provider an unexpected start launched before failing,
+				// so it cannot outlive the test as a detached host (#9601).
+				if terminator, ok := conversation.(ports.ChatProviderTerminator); ok {
+					_ = terminator.Terminate()
+				}
+			}
 			if err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("Start error = %v, want %q", err, test.want)
 			}

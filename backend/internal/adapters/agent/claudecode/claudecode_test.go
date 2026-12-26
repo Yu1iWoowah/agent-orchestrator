@@ -1596,7 +1596,7 @@ func TestClaudeLaunchConfigPathsFollowTheLaunchConfigDir(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("HOME", home)
 			t.Setenv("CLAUDE_CONFIG_DIR", tt.daemon)
-			settings, global, err := claudeLaunchConfigPaths(tt.env)
+			settings, global, err := claudeLaunchConfigPaths(tt.env, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1605,6 +1605,18 @@ func TestClaudeLaunchConfigPathsFollowTheLaunchConfigDir(t *testing.T) {
 			}
 		})
 	}
+	t.Run("relative config dir resolves where Claude runs", func(t *testing.T) {
+		t.Setenv("CLAUDE_CONFIG_DIR", "")
+		workDir := t.TempDir()
+		settings, global, err := claudeLaunchConfigPaths(map[string]string{"CLAUDE_CONFIG_DIR": "claude-cfg"}, workDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(workDir, "claude-cfg")
+		if settings != filepath.Join(dir, "settings.json") || global != filepath.Join(dir, ".claude.json") {
+			t.Fatalf("paths = %q, %q; want them under %q", settings, global, dir)
+		}
+	})
 }
 
 // With a project CLAUDE_CONFIG_DIR, PreLaunch reads that directory's settings

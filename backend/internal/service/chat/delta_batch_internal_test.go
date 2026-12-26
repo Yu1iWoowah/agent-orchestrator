@@ -222,6 +222,8 @@ func TestPumpWithoutIntervalWritesEveryDelta(t *testing.T) {
 	})
 }
 
+const steadyStateSeed = "opening text past the immediate flush threshold"
+
 // An idle writer adds no latency: the first delta is written at once. While the
 // stream keeps going, later deltas wait for the window so a reply costs a write
 // per interval rather than one per token.
@@ -231,9 +233,9 @@ func TestPumpWritesAtMostOncePerInterval(t *testing.T) {
 		units, ended, end := startPump(t, events, nil, nil)
 		defer end()
 
-		events <- messageDelta("msg", "first")
+		events <- messageDelta("msg", steadyStateSeed)
 		synctest.Wait()
-		assertWrites(t, drainUnits(units), `message.delta msg "first"`)
+		assertWrites(t, drainUnits(units), fmt.Sprintf(`message.delta msg %q`, steadyStateSeed))
 
 		time.Sleep(10 * time.Millisecond)
 		events <- messageDelta("msg", " second")
@@ -269,12 +271,12 @@ func TestPumpWritesTheFirstDeltaOfANewStreamAtOnce(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 		events <- ports.ChatEvent{Kind: ports.ChatEventActivityCompleted, ProviderTurnID: "turn", ProviderItemID: "rs"}
 		time.Sleep(10 * time.Millisecond)
-		events <- messageDelta("msg", "Hello")
+		events <- messageDelta("msg", steadyStateSeed)
 		synctest.Wait()
 		assertWrites(t, drainUnits(units),
 			`reasoning.delta rs "think"`,
 			`activity.completed rs ""`,
-			`message.delta msg "Hello"`,
+			fmt.Sprintf(`message.delta msg %q`, steadyStateSeed),
 		)
 
 		time.Sleep(10 * time.Millisecond)
@@ -297,7 +299,7 @@ func TestPumpFlushesPendingRunWhenTheStreamEnds(t *testing.T) {
 		units, ended, end := startPump(t, events, nil, nil)
 		defer end()
 
-		events <- messageDelta("msg", "first")
+		events <- messageDelta("msg", steadyStateSeed)
 		synctest.Wait()
 		events <- messageDelta("msg", " pending")
 		synctest.Wait()
@@ -305,7 +307,7 @@ func TestPumpFlushesPendingRunWhenTheStreamEnds(t *testing.T) {
 		if !<-ended {
 			t.Fatal("pump reported a stop for a stream that ended")
 		}
-		assertWrites(t, drainUnits(units), `message.delta msg "first"`, `message.delta msg " pending"`)
+		assertWrites(t, drainUnits(units), fmt.Sprintf(`message.delta msg %q`, steadyStateSeed), `message.delta msg " pending"`)
 	})
 }
 
@@ -317,13 +319,13 @@ func TestPumpWritesPendingRunBeforeALaterEvent(t *testing.T) {
 		units, _, end := startPump(t, events, nil, nil)
 		defer end()
 
-		events <- messageDelta("msg", "first")
+		events <- messageDelta("msg", steadyStateSeed)
 		synctest.Wait()
 		events <- messageDelta("msg", " pending")
-		events <- ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "turn", ProviderItemID: "msg", Text: "first pending"}
+		events <- ports.ChatEvent{Kind: ports.ChatEventMessageCompleted, ProviderTurnID: "turn", ProviderItemID: "msg", Text: steadyStateSeed + " pending"}
 		synctest.Wait()
 		assertWrites(t, drainUnits(units),
-			`message.delta msg "first"`,
+			fmt.Sprintf(`message.delta msg %q`, steadyStateSeed),
 			`message.delta msg " pending"`,
 			`message.completed msg ""`,
 		)
@@ -387,12 +389,12 @@ func TestPumpFlushRequestWritesPendingRunFirst(t *testing.T) {
 			t.Fatalf("idle flush wrote %q", writes(got))
 		}
 
-		events <- messageDelta("msg", "first")
+		events <- messageDelta("msg", steadyStateSeed)
 		synctest.Wait()
 		events <- messageDelta("msg", " pending")
 		synctest.Wait()
 		flush()
-		assertWrites(t, drainUnits(units), `message.delta msg "first"`, `message.delta msg " pending"`)
+		assertWrites(t, drainUnits(units), fmt.Sprintf(`message.delta msg %q`, steadyStateSeed), `message.delta msg " pending"`)
 	})
 }
 
@@ -402,16 +404,16 @@ func TestPumpStopsWhenProjectionStops(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		queued := make(chan ports.ChatEvent, 4)
 		queued <- messageDelta("msg", "a")
-		queued <- ports.ChatEvent{Kind: ports.ChatEventUsage}
+		queued <- ports.ChatEvent{Kind: ports.ChatEventActivityStarted, ProviderItemID: "cmd"}
 		queued <- messageDelta("msg", "b")
 		close(queued)
 		var units [][]ports.ChatEvent
 		if pumpProviderEvents(queued, nil, 50*time.Millisecond, func(unit []ports.ChatEvent) bool {
 			units = append(units, unit)
-			return unit[0].Kind != ports.ChatEventUsage
+			return unit[0].Kind != ports.ChatEventActivityStarted
 		}) {
 			t.Fatal("pump reported a clean end after projection stopped")
 		}
-		assertWrites(t, units, `message.delta msg "a"`, `usage  ""`)
+		assertWrites(t, units, `message.delta msg "a"`, `activity.started cmd ""`)
 	})
 }

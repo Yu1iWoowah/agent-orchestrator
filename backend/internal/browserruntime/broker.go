@@ -9,7 +9,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/google/uuid"
 
@@ -50,7 +51,7 @@ func ReadRuntimeToken(r io.Reader) (string, error) {
 	const maxTokenBytes = 256
 	line, err := bufio.NewReader(io.LimitReader(r, maxTokenBytes+1)).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
-		return "", fmt.Errorf("read browser runtime token: %w", err)
+		return "", errors.Errorf("read browser runtime token: %w", err)
 	}
 	token := strings.TrimSpace(line)
 	if token == "" {
@@ -153,20 +154,25 @@ type pendingResult struct {
 type Broker struct {
 	log *slog.Logger
 
-	mu                sync.Mutex
-	conn              net.Conn
-	connectedAt       time.Time
-	pending           map[string]chan pendingResult
-	writeGate         chan struct{}
-	connectionChanged chan struct{}
-	token             string
-	transport         string
-	client            string
-	clientVersion     string
-	verifyPeer        func(net.Conn) error
-	nativeHandler     func(context.Context, net.Conn, *bufio.Scanner, []byte)
-	exclusive         bool
-	pongAt            time.Time
+	mu                    sync.Mutex
+	conn                  net.Conn
+	connDone              chan struct{}
+	closeConnDone         func()
+	connGen               uint64
+	connectedAt           time.Time
+	pending               map[string]chan pendingResult
+	pendingForceDestroys  map[domain.SessionID]struct{}
+	drainingForceDestroys bool
+	writeGate             chan struct{}
+	connectionChanged     chan struct{}
+	token                 string
+	transport             string
+	client                string
+	clientVersion         string
+	verifyPeer            func(net.Conn) error
+	nativeHandler         func(context.Context, net.Conn, *bufio.Scanner, []byte)
+	exclusive             bool
+	pongAt                time.Time
 
 	liveness livenessConfig
 }
@@ -189,7 +195,16 @@ func New(log *slog.Logger, token ...string) *Broker {
 	if len(token) > 0 {
 		runtimeToken = token[0]
 	}
-	return &Broker{log: log, pending: make(map[string]chan pendingResult), writeGate: gate, connectionChanged: make(chan struct{}), token: runtimeToken, transport: TransportElectron, liveness: defaultLiveness}
+	return &Broker{
+		log:                  log,
+		pending:              make(map[string]chan pendingResult),
+		pendingForceDestroys: make(map[domain.SessionID]struct{}),
+		writeGate:            gate,
+		connectionChanged:    make(chan struct{}),
+		token:                runtimeToken,
+		transport:            TransportElectron,
+		liveness:             defaultLiveness,
+	}
 }
 
 // TransportElectron is the desktop app's WebContentsView runtime.
@@ -226,7 +241,7 @@ func (b *Broker) SetPeerVerifier(verify func(net.Conn) error) {
 func NewToken() (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
-		return "", fmt.Errorf("generate browser runtime token: %w", err)
+		return "", errors.Errorf("generate browser runtime token: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(raw), nil
 }
@@ -277,7 +292,7 @@ func (b *Broker) Execute(ctx context.Context, sessionID domain.SessionID, action
 		if ctx.Err() != nil {
 			return Result{}, ctx.Err()
 		}
-		b.disconnect(conn, fmt.Errorf("write browser command: %w", err))
+		b.disconnect(conn, errors.Errorf("write browser command: %w", err))
 		return Result{}, ErrUnavailable
 	}
 
@@ -307,6 +322,104 @@ func (b *Broker) DestroySession(ctx context.Context, sessionID domain.SessionID)
 	return err
 }
 
+// ForceDestroySession tears down sessionID's browser view even if it is currently visible.
+func (b *Broker) ForceDestroySession(ctx context.Context, sessionID domain.SessionID) error {
+	b.mu.Lock()
+	gen := b.connGen
+	b.mu.Unlock()
+	_, err := b.Execute(ctx, sessionID, "__destroy-session", map[string]any{"force": true})
+	if err == nil {
+		b.clearPendingForceDestroy(sessionID)
+		return nil
+	}
+	b.queuePendingForceDestroy(sessionID, gen)
+	if errors.Is(err, ErrUnavailable) {
+		return nil
+	}
+	return err
+}
+
+func (b *Broker) clearPendingForceDestroy(sessionID domain.SessionID) {
+	b.mu.Lock()
+	delete(b.pendingForceDestroys, sessionID)
+	b.mu.Unlock()
+}
+
+func (b *Broker) queuePendingForceDestroy(sessionID domain.SessionID, failedGen uint64) {
+	b.mu.Lock()
+	if b.pendingForceDestroys == nil {
+		b.pendingForceDestroys = make(map[domain.SessionID]struct{})
+	}
+	b.pendingForceDestroys[sessionID] = struct{}{}
+	if b.conn != nil && b.connGen != failedGen {
+		b.triggerPendingForceDestroyDrainLocked()
+	}
+	b.mu.Unlock()
+}
+
+func (b *Broker) triggerPendingForceDestroyDrainLocked() {
+	if b.conn == nil || b.drainingForceDestroys || len(b.pendingForceDestroys) == 0 {
+		return
+	}
+	b.drainingForceDestroys = true
+	conn := b.conn
+	connDone := b.connDone
+	go b.drainPendingForceDestroys(conn, connDone)
+}
+
+func (b *Broker) drainPendingForceDestroys(conn net.Conn, connDone <-chan struct{}) {
+	attempted := make(map[domain.SessionID]struct{})
+	for {
+		b.mu.Lock()
+		if b.conn != conn {
+			b.drainingForceDestroys = false
+			if b.conn != nil && len(b.pendingForceDestroys) > 0 {
+				b.triggerPendingForceDestroyDrainLocked()
+			}
+			b.mu.Unlock()
+			return
+		}
+		batch := make([]domain.SessionID, 0, len(b.pendingForceDestroys))
+		for id := range b.pendingForceDestroys {
+			if _, seen := attempted[id]; !seen {
+				batch = append(batch, id)
+			}
+		}
+		if len(batch) == 0 {
+			b.drainingForceDestroys = false
+			b.mu.Unlock()
+			return
+		}
+		b.mu.Unlock()
+
+		for _, id := range batch {
+			attempted[id] = struct{}{}
+			callCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			stopWatch := make(chan struct{})
+			go func() {
+				select {
+				case <-connDone:
+					cancel()
+				case <-stopWatch:
+				}
+			}()
+			_, err := b.Execute(callCtx, id, "__destroy-session", map[string]any{"force": true})
+			close(stopWatch)
+			cancel()
+			if err == nil {
+				b.clearPendingForceDestroy(id)
+				continue
+			}
+			b.mu.Lock()
+			stillSame := b.conn == conn
+			b.mu.Unlock()
+			if !stillSame {
+				break
+			}
+		}
+	}
+}
+
 // Serve accepts Electron runtime connections until ctx is cancelled. A new
 // valid runtime replaces an older connection and fails its in-flight commands;
 // this makes renderer reload/restart recovery deterministic.
@@ -321,7 +434,7 @@ func (b *Broker) Serve(ctx context.Context, ln net.Listener) error {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil //nolint:nilerr // listener closure is the expected shutdown path
 			}
-			return fmt.Errorf("accept browser runtime: %w", err)
+			return errors.Errorf("accept browser runtime: %w", err)
 		}
 		go b.serveConn(ctx, conn)
 	}
@@ -386,8 +499,16 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
+	connDone := make(chan struct{})
+	closeConnDone := sync.OnceFunc(func() { close(connDone) })
+	defer closeConnDone()
+
 	old := b.conn
+	oldClose := b.closeConnDone
 	b.conn = conn
+	b.connDone = connDone
+	b.closeConnDone = closeConnDone
+	b.connGen++
 	b.connectedAt = time.Now().UTC()
 	b.client = hello.Client
 	b.clientVersion = hello.ClientVersion
@@ -398,11 +519,17 @@ func (b *Broker) serveConn(ctx context.Context, conn net.Conn) {
 		b.pongAt = time.Now()
 	}
 	b.mu.Unlock()
+	if oldClose != nil {
+		oldClose()
+	}
 	if old != nil && old != conn {
 		_ = old.Close()
 	}
 	failPending(pending, ErrUnavailable)
 	b.log.Info("browser runtime connected", "transport", b.transport, "client", hello.Client, "clientVersion", hello.ClientVersion)
+	b.mu.Lock()
+	b.triggerPendingForceDestroyDrainLocked()
+	b.mu.Unlock()
 
 	if hello.Version >= ProtocolVersion {
 		go b.runLiveness(ctx, conn)
@@ -489,7 +616,7 @@ func (b *Broker) write(ctx context.Context, conn net.Conn, msg wireMessage) erro
 	})
 	frame, err := json.Marshal(msg)
 	if err == nil && len(frame)+1 > maxRuntimeFrameBytes {
-		err = fmt.Errorf("browser runtime frame exceeds %d bytes", maxRuntimeFrameBytes)
+		err = errors.Errorf("browser runtime frame exceeds %d bytes", maxRuntimeFrameBytes)
 	}
 	if err == nil {
 		frame = append(frame, '\n')
@@ -611,13 +738,19 @@ func (b *Broker) disconnect(conn net.Conn, cause error) {
 		b.mu.Unlock()
 		return
 	}
+	closeConnDone := b.closeConnDone
 	b.conn = nil
+	b.connDone = nil
+	b.closeConnDone = nil
 	b.connectedAt = time.Time{}
 	b.client = ""
 	b.clientVersion = ""
 	b.signalConnectionChangedLocked()
 	pending := b.takePendingLocked()
 	b.mu.Unlock()
+	if closeConnDone != nil {
+		closeConnDone()
+	}
 	_ = conn.Close()
 	failPending(pending, ErrUnavailable)
 	if cause != nil && !errors.Is(cause, io.EOF) && !errors.Is(cause, net.ErrClosed) {
@@ -643,7 +776,7 @@ func (b *Broker) waitForConnection(ctx context.Context) (net.Conn, error) {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			return nil, fmt.Errorf("%w: %w", ErrReconnecting, ErrUnavailable)
+			return nil, errors.Errorf("%w: %w", ErrReconnecting, ErrUnavailable)
 		case <-changed:
 		}
 	}

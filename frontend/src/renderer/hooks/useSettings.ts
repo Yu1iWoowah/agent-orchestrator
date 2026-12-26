@@ -99,8 +99,6 @@ export function settingsQueryOptions(hostId?: string) {
 				skillSharing: data?.skillSharing,
 				// Absent on a daemon that predates the setting, which hides the row.
 				canvas: data?.canvas,
-				// A daemon that predates bots has none to show.
-				botsExperience: data?.botsExperience ?? false,
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,

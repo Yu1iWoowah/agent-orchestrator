@@ -148,7 +148,7 @@ func TestServeRejectsTerminalInputWhileSessionGateIsClosed(t *testing.T) {
 	recv(t, conn, chTerminal, msgOpened, time.Second)
 	conn.in <- clientMsg{Ch: chTerminal, ID: "worker-1", Type: msgData, Data: base64.StdEncoding.EncodeToString([]byte("unsafe\n"))}
 	errFrame := recv(t, conn, chTerminal, msgError, time.Second)
-	if errFrame.ID != "worker-1" || errFrame.Error == "" {
+	if errFrame.ID != "worker-1" || errFrame.Error == "" || !errFrame.InputRefused {
 		t.Fatalf("error frame = %#v", errFrame)
 	}
 	time.Sleep(20 * time.Millisecond)
@@ -343,7 +343,7 @@ func TestBufferedInputReplayUpdatesLastInputAt(t *testing.T) {
 			defer cancel()
 			c := &connState{mgr: mgr, conn: newFakeConn(), ctx: ctx, cancel: cancel, out: newOutQueue(), terms: map[string]*attachment{}, writers: map[string]*inputWriter{}}
 			defer c.cleanup()
-			c.openTerminal("t1", 24, 80, "")
+			c.openTerminal("t1", 24, 80, "", 0)
 			mgr.writeInput("t1", c.lookup("t1"), []byte(tc.data), func() {})
 			replayedAt := time.Now()
 			close(attached)

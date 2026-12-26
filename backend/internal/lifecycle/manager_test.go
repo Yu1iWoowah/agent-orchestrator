@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,6 +38,8 @@ type fakeStore struct {
 	signatureWrites   int
 	chatSpawnErr      error
 	chatSpawnCalls    []domain.ConversationBranch
+	replies           []time.Time
+	replyCtxErrs      []error
 }
 
 func newFakeStore() *fakeStore {
@@ -48,6 +52,12 @@ func newFakeStore() *fakeStore {
 		prPolicies: map[string]bool{},
 		signatures: map[string]string{},
 	}
+}
+
+func (f *fakeStore) RecordSessionReply(ctx context.Context, _ domain.SessionID, at time.Time) error {
+	f.replies = append(f.replies, at)
+	f.replyCtxErrs = append(f.replyCtxErrs, ctx.Err())
+	return nil
 }
 
 func (f *fakeStore) GetSession(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
@@ -261,6 +271,7 @@ func (f *fakeStore) UpdatePRLastNudgeSignature(_ context.Context, prURL, payload
 }
 
 type fakeMessenger struct {
+	mu   sync.Mutex
 	msgs []string
 	ids  []domain.SessionID
 	err  error
@@ -269,6 +280,11 @@ type fakeMessenger struct {
 type fakeCompletionTerminator struct {
 	calls int
 	err   error
+	holds bool
+}
+
+func (f *fakeCompletionTerminator) HoldsArchive(context.Context, domain.SessionID) bool {
+	return f.holds
 }
 
 func (f *fakeCompletionTerminator) Kill(_ context.Context, _ domain.SessionID) (bool, error) {
@@ -293,6 +309,8 @@ func (s *telemetrySink) Emit(_ context.Context, ev ports.TelemetryEvent) {
 func (*telemetrySink) Close(context.Context) error { return nil }
 
 func (f *fakeMessenger) Send(_ context.Context, id domain.SessionID, msg string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return f.err
 	}
@@ -1265,7 +1283,7 @@ func TestActivity_NewLaunchSignalWaitsForMarkSpawned(t *testing.T) {
 	}
 
 	if err := m.MarkSpawned(ctx, "mer-1", domain.SessionMetadata{
-		RuntimeHandleID: "tmux-mer-1",
+		RuntimeHandleID: "pane-mer-1",
 		RuntimeLaunchID: "launch-new",
 	}); err != nil {
 		t.Fatal(err)
@@ -2545,22 +2563,23 @@ func TestPRObservation_CIFailingAndReviewBothNudge(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	// Both actionable items fire — neither is suppressed by the other — in queue
-	// order (CI first, then review).
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want CI and review nudges, got %d: %v", len(msg.msgs), msg.msgs)
+	// Both actionable items fire, neither suppressed by the other, in one
+	// paste in queue order (CI first, then review).
+	items := batchItems(msg.msgs)
+	if len(msg.msgs) != 1 || len(items) != 2 {
+		t.Fatalf("want CI and review in one paste, got %d sends: %v", len(msg.msgs), msg.msgs)
 	}
-	if !strings.Contains(msg.msgs[0], "boom") {
-		t.Fatalf("first nudge should carry the CI failure, got %q", msg.msgs[0])
+	if !strings.Contains(items[0], "boom") {
+		t.Fatalf("first item should carry the CI failure, got %q", items[0])
 	}
-	if !strings.Contains(msg.msgs[1], "fix this") {
-		t.Fatalf("second nudge should carry the review feedback, got %q", msg.msgs[1])
+	if !strings.Contains(items[1], "fix this") {
+		t.Fatalf("second item should carry the review feedback, got %q", items[1])
 	}
 	// Re-observing the identical state re-nudges nothing: per-item dedup is intact.
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	if len(msg.msgs) != 1 {
 		t.Fatalf("re-observation should not re-nudge, got %d: %v", len(msg.msgs), msg.msgs)
 	}
 }
@@ -2588,14 +2607,15 @@ func TestPRObservation_MergeConflictReadErrorStillSendsCIAndReview(t *testing.T)
 	}
 	// CI and review still fired despite the merge-conflict lookup failing; the
 	// merge-conflict nudge itself is skipped this cycle.
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want CI and review nudges sent, got %d: %v", len(msg.msgs), msg.msgs)
+	items := batchItems(msg.msgs)
+	if len(msg.msgs) != 1 || len(items) != 2 {
+		t.Fatalf("want CI and review sent in one paste, got %d sends: %v", len(msg.msgs), msg.msgs)
 	}
-	if !strings.Contains(msg.msgs[0], "boom") {
-		t.Fatalf("first nudge should carry the CI failure, got %q", msg.msgs[0])
+	if !strings.Contains(items[0], "boom") {
+		t.Fatalf("first item should carry the CI failure, got %q", items[0])
 	}
-	if !strings.Contains(msg.msgs[1], "fix this") {
-		t.Fatalf("second nudge should carry the review feedback, got %q", msg.msgs[1])
+	if !strings.Contains(items[1], "fix this") {
+		t.Fatalf("second item should carry the review feedback, got %q", items[1])
 	}
 	for _, sent := range msg.msgs {
 		if strings.Contains(sent, "merge conflicts") {
@@ -2609,11 +2629,11 @@ func TestPRObservation_MergeConflictReadErrorStillSendsCIAndReview(t *testing.T)
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 3 {
+	if len(msg.msgs) != 2 {
 		t.Fatalf("want merge-conflict nudge on recovery with CI/review deduped, got %d: %v", len(msg.msgs), msg.msgs)
 	}
-	if !strings.Contains(msg.msgs[2], "merge conflicts") {
-		t.Fatalf("third nudge should be the merge-conflict nudge, got %q", msg.msgs[2])
+	if !strings.Contains(msg.msgs[1], "merge conflicts") {
+		t.Fatalf("second send should be the merge-conflict nudge alone, got %q", msg.msgs[1])
 	}
 }
 
@@ -2890,15 +2910,15 @@ func TestPRObservation_ReArmLeavesOtherDedupEntriesIntact(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
-		t.Fatalf("want a CI and a merge-conflict nudge, got %d: %v", len(msg.msgs), msg.msgs)
+	if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != 2 {
+		t.Fatalf("want a CI and a merge-conflict nudge in one paste, got %d: %v", len(msg.msgs), msg.msgs)
 	}
 
 	o.Mergeability = domain.MergeMergeable
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != 2 {
+	if len(msg.msgs) != 1 {
 		t.Fatalf("re-arming the conflict must not replay the unchanged CI nudge, got %d: %v", len(msg.msgs), msg.msgs)
 	}
 }
@@ -3960,8 +3980,8 @@ func TestActivity_WaitingInputToBlockedDoesNotResolve(t *testing.T) {
 	}
 }
 
-// Terminating a paused session also clears its ping: nobody is waiting on the
-// user any more.
+// Terminating a paused session also clears its ping and its replies: nobody is
+// waiting on the user, or to read the session, any more.
 func TestMarkTerminated_ResolvesNeedsInputNotification(t *testing.T) {
 	st := newFakeStore()
 	sink := &fakeNotificationSink{}
@@ -3975,7 +3995,8 @@ func TestMarkTerminated_ResolvesNeedsInputNotification(t *testing.T) {
 	if err := m.MarkTerminated(ctx, "mer-1"); err != nil {
 		t.Fatal(err)
 	}
-	if len(sink.resolutions) != 1 || sink.resolutions[0].Type != domain.NotificationNeedsInput {
+	if len(sink.resolutions) != 2 || sink.resolutions[0].Type != domain.NotificationNeedsInput ||
+		sink.resolutions[1].Type != domain.NotificationTurnFinished || sink.resolutions[1].SessionID != "mer-1" {
 		t.Fatalf("resolutions = %+v", sink.resolutions)
 	}
 }
@@ -5107,8 +5128,8 @@ func TestPRObservation_ReviewCommentNudgesDedupPerComment(t *testing.T) {
 	if err := m.ApplyPRObservation(ctx, "mer-1", o); err != nil {
 		t.Fatal(err)
 	}
-	if len(msg.msgs) != len(comments) {
-		t.Fatalf("first poll sent %d nudges, want one per comment (%d)", len(msg.msgs), len(comments))
+	if len(msg.msgs) != 1 || len(batchItems(msg.msgs)) != len(comments) {
+		t.Fatalf("first poll sent %d pastes, want every comment (%d) in one", len(msg.msgs), len(comments))
 	}
 	for _, c := range comments {
 		if !slices.ContainsFunc(msg.msgs, func(m string) bool { return strings.Contains(m, "finding "+c.ID) }) {
@@ -5165,4 +5186,24 @@ func TestScopedPostAgentRefreshesIdleProofWithoutStateTransition(t *testing.T) {
 			}
 		})
 	}
+}
+
+var batchSeparator = regexp.MustCompile(`\n\n---\n\n|\n*## [^\n]*\n\n`)
+
+// batchItems splits sent messages back into the feedback items they carry: a
+// batch's items, or a single message as it is.
+func batchItems(msgs []string) []string {
+	var items []string
+	for _, m := range msgs {
+		m = strings.TrimPrefix(m, conflictFirst+"\n\n")
+		if head, rest, ok := strings.Cut(m, "\n\n"); ok && strings.Contains(head, " updates on ") && strings.HasSuffix(head, ":") {
+			m = rest
+		}
+		for _, item := range batchSeparator.Split(m, -1) {
+			if item != "" {
+				items = append(items, item)
+			}
+		}
+	}
+	return items
 }

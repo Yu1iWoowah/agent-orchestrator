@@ -14,16 +14,27 @@ type fakeStore struct {
 	project domain.ProjectRecord
 	prs     []domain.PullRequest
 	runs    []domain.ReviewRun
+	getErr  error
+	missing bool
 }
 
 func (f *fakeStore) GetSession(context.Context, domain.SessionID) (domain.SessionRecord, bool, error) {
+	if f.getErr != nil {
+		return domain.SessionRecord{}, false, f.getErr
+	}
+	if f.missing {
+		return domain.SessionRecord{}, false, nil
+	}
 	return f.session, true, nil
 }
-func (f *fakeStore) ListAllSessions(context.Context) ([]domain.SessionRecord, error) {
+func (f *fakeStore) ListLiveSessions(context.Context) ([]domain.SessionRecord, error) {
+	if f.missing {
+		return nil, nil
+	}
 	return []domain.SessionRecord{f.session}, nil
 }
 func (f *fakeStore) GetProject(context.Context, string) (domain.ProjectRecord, bool, error) {
-	return f.project, true, nil
+	return f.project, f.project.ID != "", nil
 }
 func (f *fakeStore) ListPRsBySession(context.Context, domain.SessionID) ([]domain.PullRequest, error) {
 	return f.prs, nil
@@ -36,11 +47,15 @@ type fakeTrigger struct {
 	calls   int
 	harness domain.ReviewerHarness
 	result  reviewcore.TriggerResult
+	err     error
 }
 
 func (f *fakeTrigger) TriggerAuto(_ context.Context, _ domain.SessionID, harness domain.ReviewerHarness) (reviewcore.TriggerResult, error) {
 	f.calls++
 	f.harness = harness
+	if f.err != nil {
+		return reviewcore.TriggerResult{}, f.err
+	}
 	if f.result.Reviews != nil || f.result.Runs != nil || f.result.SkipReason != "" {
 		return f.result, nil
 	}

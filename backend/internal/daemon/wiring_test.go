@@ -15,7 +15,6 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/runtimeselect"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/tmux"
 	telemetryadapter "github.com/aoagents/agent-orchestrator/backend/internal/adapters/telemetry"
 	"github.com/aoagents/agent-orchestrator/backend/internal/cdc"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
@@ -84,7 +83,6 @@ func TestInstalledAgentHarnessMapsManagedHarnessInstalls(t *testing.T) {
 		{target: systeminstall.TargetKiro, harness: "kiro", ok: true},
 		{target: systeminstall.TargetPi, harness: "pi", ok: true},
 		{target: systeminstall.TargetVibe, harness: "vibe", ok: true},
-		{target: systeminstall.TargetTmux},
 		{target: systeminstall.TargetGH},
 	} {
 		got, ok := installedAgentHarness(test.target)
@@ -366,7 +364,7 @@ func TestWiring_StartSessionBuildsSessionService(t *testing.T) {
 	lcm := lifecycle.New(store, nil)
 	cfg := config.Config{DataDir: t.TempDir()}
 
-	rt := runtimeselect.New(nil, cfg.RunFilePath)
+	rt := runtimeselect.New(cfg.RunFilePath)
 	messenger := newSessionMessenger(store, rt, log)
 	agents, err := buildAgentResolver(config.DefaultAgent, log)
 	if err != nil {
@@ -398,8 +396,6 @@ func TestWiring_StartSessionSpawnsScratchWithoutGitRepo(t *testing.T) {
 	binDir := t.TempDir()
 	writeFakeExecutable(t, filepath.Join(binDir, "claude"))
 	writeFakeExecutable(t, filepath.Join(binDir, "claude.cmd"))
-	writeFakeExecutable(t, filepath.Join(binDir, "tmux"))
-	writeFakeExecutable(t, filepath.Join(binDir, "tmux.cmd"))
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	homeDir := t.TempDir()
@@ -484,7 +480,7 @@ func TestStartSession_SpawnDoesNotPanicWhenNoTrackerToken(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	lcm := lifecycle.New(store, nil)
 	cfg := config.Config{DataDir: t.TempDir()}
-	rt := runtimeselect.New(nil, cfg.RunFilePath)
+	rt := runtimeselect.New(cfg.RunFilePath)
 	messenger := newSessionMessenger(store, rt, log)
 	agents, agentsErr := buildAgentResolver(config.DefaultAgent, log)
 	if agentsErr != nil {
@@ -518,7 +514,7 @@ func TestStartTrackerIntake_RunsEvenWithoutEnabledProjects(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	lcm := lifecycle.New(store, nil)
 	cfg := config.Config{DataDir: t.TempDir()}
-	rt := runtimeselect.New(nil, cfg.RunFilePath)
+	rt := runtimeselect.New(cfg.RunFilePath)
 	messenger := newSessionMessenger(store, rt, log)
 	agents, agentsErr := buildAgentResolver(config.DefaultAgent, log)
 	if agentsErr != nil {
@@ -743,7 +739,8 @@ func TestWiring_SessionMessengerRejectsTerminatedSession(t *testing.T) {
 }
 
 type captureMessenger struct {
-	msgs []capturedMessage
+	msgs   []capturedMessage
+	target ports.AgentMessenger
 }
 
 type capturedMessage struct {
@@ -751,8 +748,11 @@ type capturedMessage struct {
 	msg string
 }
 
-func (c *captureMessenger) Send(_ context.Context, id domain.SessionID, msg string) error {
+func (c *captureMessenger) Send(ctx context.Context, id domain.SessionID, msg string) error {
 	c.msgs = append(c.msgs, capturedMessage{id: id, msg: msg})
+	if c.target != nil {
+		return c.target.Send(ctx, id, msg)
+	}
 	return nil
 }
 
@@ -785,7 +785,7 @@ func TestWiring_StartLifecycleThreadsMessengerIntoLCM(t *testing.T) {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	messenger := &captureMessenger{}
-	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, log)
+	stack := startLifecycle(ctx, t.TempDir(), store, runtimeselect.New(filepath.Join(t.TempDir(), "running.json")), messenger, nil, nil, nil, log)
 	t.Cleanup(stack.Stop)
 	t.Cleanup(cancel)
 
@@ -857,7 +857,7 @@ func TestWiring_MergeConflictNudgeReArmsAfterConflictClears(t *testing.T) {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	messenger := &captureMessenger{}
-	stack := startLifecycle(ctx, t.TempDir(), store, tmux.New(tmux.Options{}), messenger, nil, nil, nil, log)
+	stack := startLifecycle(ctx, t.TempDir(), store, runtimeselect.New(filepath.Join(t.TempDir(), "running.json")), messenger, nil, nil, nil, log)
 	t.Cleanup(stack.Stop)
 	t.Cleanup(cancel)
 
@@ -960,6 +960,10 @@ func (f *fakeSessionLifecycle) Send(_ context.Context, _ domain.SessionID, messa
 	return nil
 }
 
+func (f *fakeSessionLifecycle) SendAutomationPrompt(ctx context.Context, id domain.SessionID, message, clientMessageID, _, _ string) error {
+	return f.SendWithClientMessageID(ctx, id, message, clientMessageID)
+}
+
 func (f *fakeSessionLifecycle) SendWithClientMessageID(_ context.Context, _ domain.SessionID, message, clientMessageID string) error {
 	f.sends = append(f.sends, clientMessageID+":"+message)
 	return nil
@@ -982,6 +986,8 @@ func TestSessionLifecycleMessengerCarriesClientMessageID(t *testing.T) {
 	}
 }
 
+func (f *fakeSessionLifecycle) HoldsArchive(context.Context, domain.SessionID) bool { return false }
+
 func (f *fakeSessionLifecycle) Kill(_ context.Context, _ domain.SessionID) (bool, error) {
 	return false, nil
 }
@@ -996,16 +1002,13 @@ func (f *fakeSessionLifecycle) ReconcileStartupSafety(_ context.Context) error {
 	return f.reconcileErr
 }
 
-func (f *fakeSessionLifecycle) ReconnectAwakeAgent(context.Context, domain.AwakeAgentTarget) error {
-	return nil
-}
-
 func (f *fakeSessionLifecycle) ReconcileBackground(_ context.Context) error {
 	f.reconcileBackgroundCalled = true
 	return f.reconcileErr
 }
 
 func (*fakeSessionLifecycle) HibernateIdleChats(context.Context) error        { return nil }
+func (*fakeSessionLifecycle) HibernateIdleSubagents(context.Context) error    { return nil }
 func (*fakeSessionLifecycle) ReconcileWorkspaceCleanup(context.Context) error { return nil }
 func (*fakeSessionLifecycle) RefreshStaleChats(context.Context, time.Duration) error {
 	return nil
@@ -1028,8 +1031,25 @@ func (*fakeSessionLifecycle) SetComputerUseEnabled(func(context.Context) bool)  
 func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool)             {}
 func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)                  {}
 func (*fakeSessionLifecycle) SetCanvasEnabled(func(context.Context) bool)                        {}
-func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error                            { return nil }
-func (*fakeSessionLifecycle) ObserveChatVersionSwitch(domain.SessionID, string, string)          {}
+func (*fakeSessionLifecycle) ClaudeInChromeProgress() domain.ClaudeInChromeProgress {
+	return domain.ClaudeInChromeProgress{}
+}
+func (*fakeSessionLifecycle) RetryVersionMoves(context.Context) error { return nil }
+func (*fakeSessionLifecycle) SetOrchestratorMode(func(context.Context) (domain.OrchestratorMode, error)) {
+}
+func (*fakeSessionLifecycle) MoveTerminalOrchestratorsToChat(context.Context) error { return nil }
+func (*fakeSessionLifecycle) RefreshOrchestratorPromptsAfterStart(context.Context) error {
+	return nil
+}
+func (*fakeSessionLifecycle) RefreshOrchestratorPrompts(context.Context, domain.ProjectID) error {
+	return nil
+}
+func (*fakeSessionLifecycle) SetAOMCP(func(string, string) (ports.ChatMCPServerConfig, bool)) {
+}
+func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
+}
+func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context)                     {}
+func (*fakeSessionLifecycle) ObserveChatVersionSwitch(domain.SessionID, string, string) {}
 func (*fakeSessionLifecycle) MarkHarnessUpdated(context.Context, domain.AgentHarness, string, time.Time) error {
 	return nil
 }
@@ -1124,10 +1144,6 @@ func (r *selectableRuntime) GetOutput(context.Context, ports.RuntimeHandle, int)
 	return "", nil
 }
 
-func (r *selectableRuntime) ServerPID(context.Context) (int, bool) {
-	return 0, false
-}
-
 func (r *selectableRuntime) IsAlive(context.Context, ports.RuntimeHandle) (bool, error) {
 	return true, nil
 }
@@ -1203,3 +1219,11 @@ func writeFakeExecutable(t *testing.T, path string) {
 		t.Fatalf("write fake executable %s: %v", path, err)
 	}
 }
+
+func (f *fakeSessionLifecycle) RefreshReposFiles(context.Context) error { return nil }
+
+func (f *fakeSessionLifecycle) WriteProjectFiles(context.Context, domain.ProjectID) error {
+	return nil
+}
+
+func (f *fakeSessionLifecycle) SetOwnedRootRepairer(sessionmanager.OwnedRootRepairer) {}

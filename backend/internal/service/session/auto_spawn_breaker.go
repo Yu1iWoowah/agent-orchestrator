@@ -23,10 +23,15 @@ const autoSpawnFailureLimit = 3
 // A paused key admits one automatic probe after this cooldown.
 const autoSpawnCooldown = 30 * time.Minute
 
+// agentSpawnFailureWindow is the span an agent's identical
+// launch-configuration failures must fall within to count as one streak.
+const agentSpawnFailureWindow = 10 * time.Minute
+
 // automaticSpawn reports a start no person asked for just now: tracker intake
 // (CreatedBy automation) or a schedule occurrence (AutomationRunID). Manual
-// starts from the desktop, CLI or mobile, an automation's Run now
-// (ManualStart), and agents running `ao spawn`, are never paused.
+// starts from the desktop, CLI or mobile, and an automation's Run now
+// (ManualStart), are never paused. Agents running `ao spawn` are paused only
+// for launch-configuration failures (see agentSpawn).
 func automaticSpawn(cfg ports.SpawnConfig) bool {
 	if cfg.ManualStart {
 		return false
@@ -34,18 +39,33 @@ func automaticSpawn(cfg ports.SpawnConfig) bool {
 	return cfg.AutomationRunID != nil || cfg.CreatedBy == domain.SessionCreatedByAutomation
 }
 
+// agentSpawn reports a start an AO session asked for with `ao spawn`, or a
+// daemon routine started for an orchestrator. Agents retry a failed spawn on
+// their own, so a launch configuration that cannot start (an unsupported
+// model, a missing login, an agent that is not installed) failed the same way
+// again and again. The desktop never sends a parent session. Subagents are
+// left out: they inherit their parent's model after admission, so a key built
+// here could pause another parent's working subagents.
+func agentSpawn(cfg ports.SpawnConfig) bool {
+	return !cfg.ManualStart && !automaticSpawn(cfg) && cfg.ParentSessionID != "" && cfg.Kind != domain.KindSubagent
+}
+
 type autoSpawnKey struct {
 	project       domain.ProjectID
 	harness       domain.AgentHarness
 	model, effort string
 	kind          domain.SessionKind
+	// agent separates agent spawns from intake and schedules: those pause on
+	// any repeated failure, which must not stop an agent's other work.
+	agent bool
 }
 
 type autoSpawnStreak struct {
 	code     string
 	message  string
 	count    int
-	settings string // the project's agent settings when the streak began
+	firstAt  time.Time // the first failure that counted in this streak
+	settings string    // the project's agent settings when the streak began
 	pausedAt time.Time
 	probing  bool
 }
@@ -122,7 +142,10 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 	if streak != attempt.state {
 		return false
 	}
-	if code == "" {
+	// An agent's spawn can fail for its own task (a branch that exists, a
+	// workspace that could not be set up). Only failures of the launch
+	// configuration itself count; any other outcome ends the streak.
+	if code == "" || attempt.key.agent && !agentSpawnPausable(code) {
 		// Retire the identity so already-running old attempts cannot recreate
 		// the streak after a successful start or transient recovery.
 		delete(b.streaks, attempt.key)
@@ -134,7 +157,13 @@ func (b *autoSpawnBreaker) finish(attempt *autoSpawnAttempt, code, message strin
 	if streak.code != code {
 		streak.code, streak.count, streak.pausedAt = code, 0, time.Time{}
 	}
+	if attempt.key.agent && streak.pausedAt.IsZero() && streak.count > 0 && now.Sub(streak.firstAt) > agentSpawnFailureWindow {
+		streak.count = 0
+	}
 	streak.count++
+	if streak.count == 1 {
+		streak.firstAt = now
+	}
 	streak.message = message
 	if streak.probing || (streak.count >= autoSpawnFailureLimit && streak.pausedAt.IsZero()) {
 		streak.probing = false
@@ -198,9 +227,16 @@ func (s *Service) spawnUnlessAutoPaused(ctx context.Context, cfg ports.SpawnConf
 			launch := cfg
 			launch.Harness = harness
 			tuning := sessionmanager.EffectiveSpawnAgentConfig(launch, project.Config)
-			key := autoSpawnKey{project: cfg.ProjectID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind}
+			byAgent := agentSpawn(cfg)
+			key := autoSpawnKey{project: cfg.ProjectID, harness: harness, model: tuning.Model, effort: tuning.Effort, kind: cfg.Kind, agent: byAgent}
 			var paused bool
-			attempt, paused = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg), s.now())
+			attempt, paused = s.autoSpawns.begin(key, autoSpawnSettings(project), automaticSpawn(cfg) || byAgent, s.now())
+			if paused && byAgent {
+				// The agent reads this, so it says what to fix and not to retry.
+				return domain.Session{}, 0, 0, apierr.Conflict("AUTO_SPAWN_PAUSED",
+					"Spawns with this agent, model and effort are paused after repeated identical failed starts. Do not retry it: tell the user what to fix, or spawn with a different agent or model. A retry is allowed after a 30-minute cooldown, or as soon as the user starts this configuration themselves.",
+					map[string]any{"harness": string(harness), "model": key.model, "effort": key.effort})
+			}
 			if paused {
 				return domain.Session{}, 0, 0, apierr.Conflict("AUTO_SPAWN_PAUSED",
 					"Automatic starts for this launch configuration are paused. A probe is allowed after a 30-minute cooldown. Start this configuration manually to retry sooner.",
@@ -248,10 +284,26 @@ func (s *Service) settleAutoSpawn(attempt *autoSpawnAttempt, ready bool, err err
 	}
 }
 
-func autoSpawnConfigFailure(code string) bool {
+// agentSpawnPausable lists codes that mean the launch configuration itself
+// cannot start, whatever the task: the agent, model, effort, mode, login or
+// account. Retrying them with the same settings fails the same way.
+func agentSpawnPausable(code string) bool {
 	switch code {
 	case "UNSUPPORTED_MODEL", "UNSUPPORTED_EFFORT", "UNKNOWN_HARNESS", "AGENT_REQUIRED",
-		"AGENT_BINARY_NOT_FOUND", "RUNTIME_PREREQUISITE_MISSING", "CHAT_PERMISSION_MODE_UNSUPPORTED",
+		"AGENT_BINARY_NOT_FOUND", "CHAT_PERMISSION_MODE_UNSUPPORTED",
+		"SESSION_MODE_UNSUPPORTED", "CHAT_AUTH_REQUIRED", "AGENT_AUTH_REQUIRED",
+		"CODEX_ACCOUNT_AUTH_UNVERIFIED", "AGENT_ACCOUNT_DEFAULT_UNUSABLE", "CHAT_DRIVER_INCOMPATIBLE",
+		ChatAgentUpdateRequiredCode, "STANDING_INSTRUCTIONS_UNSUPPORTED":
+		return true
+	default:
+		return false
+	}
+}
+
+func autoSpawnConfigFailure(code string) bool {
+	switch code {
+	case "UNSUPPORTED_MODEL", "UNSUPPORTED_EFFORT", "STANDING_INSTRUCTIONS_UNSUPPORTED", "UNKNOWN_HARNESS", "AGENT_REQUIRED",
+		"AGENT_BINARY_NOT_FOUND", "CHAT_PERMISSION_MODE_UNSUPPORTED",
 		"SESSION_MODE_UNSUPPORTED", "CHAT_AUTH_REQUIRED", "AGENT_AUTH_REQUIRED", "TARGET_AGENT_UNAUTHORIZED",
 		"CODEX_ACCOUNT_AUTH_UNVERIFIED", "AGENT_ACCOUNT_DEFAULT_UNUSABLE", "CHAT_DRIVER_INCOMPATIBLE":
 		return true

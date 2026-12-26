@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/fx/herdr"
-	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/tmux"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/runtime/runtimeselect"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
@@ -35,7 +35,7 @@ func TestWiringLifecycleOwnsHerdrSocket(t *testing.T) {
 	defer store.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	stack := startLifecycle(ctx, dir, store, tmux.New(tmux.Options{}), nil, nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	stack := startLifecycle(ctx, dir, store, runtimeselect.New(filepath.Join(t.TempDir(), "running.json")), nil, nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	defer func() { cancel(); stack.Stop() }()
 	// Warm the reducer's reader before measuring the RPC: opening SQLite
 	// connections and loading their schema are fixture setup.
@@ -93,7 +93,7 @@ func TestWiringHerdrFailureDoesNotPreventLifecycleStartup(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	stack := startLifecycle(ctx, dir, store, tmux.New(tmux.Options{}), nil, nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	stack := startLifecycle(ctx, dir, store, runtimeselect.New(filepath.Join(t.TempDir(), "running.json")), nil, nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	defer func() { cancel(); stack.Stop() }()
 	if stack.LCM == nil {
 		t.Fatal("listener failure disabled lifecycle")

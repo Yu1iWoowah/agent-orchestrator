@@ -7,11 +7,25 @@ orchestrator.
 
 ```text
 ao report <free-form-text>
-ao report --checkpoint --note <text> [output flags]
+ao report --checkpoint --note <text> [--follow-up <id>] [output flags]
 ao report --needs-input --note <text> [output flags]
 ao report --stuck --note <text> [output flags]
-ao report --done --note <text> [output flags]
+ao report --done --note <text> [--follow-up <id>] [output flags]
+ao report --waiting --note <text>
 ```
+
+Under Orchestrator V2 a worker of an orchestrator has three reports:
+
+```text
+ao report --done --note <text> [--follow-up <id>] [output flags]
+ao report --blocked --note <text> [--follow-up <id>] [output flags]
+ao report --waiting [--for <duration>] --note <text>
+```
+
+There free-form text and `--checkpoint` are refused, and `--needs-input` and
+`--stuck` are recorded as `--blocked`.
+
+`--note` and free-form text are each limited to 1000 characters; a routine worker's `--done` note may use up to 4000.
 
 Output flags are repeatable:
 
@@ -25,14 +39,16 @@ Use reports for meaningful transitions, decisions, blockers, required input,
 outputs, and terminal judgment. Do not file a report for routine commands. Outputs do not
 imply completion, and `--done` does not terminate the session.
 
-Attach a reviewable deliverable as soon as it is ready, not only at `--done`:
-use `--artifact <absolute-path>` on the report for the milestone that produced it,
-one flag per deliverable, not its supporting files. Examples include a requested
-document, a rendered dashboard, or another output the orchestrator or human
-needs to open directly. `--artifact` takes only a path to a file in the session
+Attach finished files the human asked for or needs to review to make a decision,
+such as a preview clip, demo or comparison page. An orchestrator instruction
+counts as a user request only when it says the human asked for that output.
+An instruction like "register each still" alone does not override these rules.
+
+Use `--artifact <absolute-path>` on the report for the milestone that produced
+the deliverable. Attach only its entry file. The path must be in the session
 artifact directory; mention issues, links, and other URLs in the note.
-`--artifact` does not make a file appear as a session artifact: run
-[`ao artifact add`](artifact.md) for that, before you report it.
+Attaching a file does not register it. For a deliverable, run
+[`ao artifact add`](artifact.md) before attaching it.
 In a chat session, an HTML file from the artifact directory that you attach
 with `--artifact` also shows in the thread.
 
@@ -53,11 +69,46 @@ user-authorized scope.
 requests immediate delivery plus a rate-limited interrupt. Informational work
 batches for up to one hour, while the first done report opens a fixed five
 minute settlement window.
+Under Orchestrator V2, `--blocked` (a question, or you cannot proceed) and
+`--done` wake the orchestrator after a gather window of up to 20 seconds, so
+reports arriving together come in one wake. When the orchestrator's
+`doneReports` setting is `log`, a done report that nothing is waiting for does
+not wake it and rides along with its next wake instead. A done report is never
+dropped.
+
+If your turn ends mid-task without any report, the orchestrator gets one note
+that you stopped without reporting, once per idle stretch, until you report or
+are given new work. Whether that note wakes it depends on its `silentWorkers`
+setting: `wake` wakes it, `log` (the default) brings it along with the next
+wake, and `off` sends no note at all. If you are deliberately waiting, such as for CI, say so
+with `--waiting`; it covers the current turn only and does not wake the
+orchestrator. Add `--for` with how long you expect to wait (1m to 24h); if you
+are still quiet after that, the orchestrator gets one note saying so, under the
+same `silentWorkers` setting (none when it is `off`):
+
+```bash
+ao report --waiting --for 20m --note "CI running on PR #42"
+```
+
+When the orchestrator sets a follow-up about you, it sends you its id. Once
+that work is finished or the condition is true, report it with that id on a
+`--done` (or `--blocked`) report; that report closes the follow-up. A
+`--waiting` report can't carry it, and neither can a report that goes to a
+parent session instead of the orchestrator. Use the id only for that report: it
+answers that follow-up and nothing else, so when your assigned work is complete
+too, also send a plain `--done` report without the id:
+
+```bash
+ao report --done --follow-up fu_3f9a2c1d7e4b --note "CI passed on PR #42"
+```
+
+An exact repeat of a report the orchestrator has not received yet is counted
+on that report instead of sent again.
 
 **Examples:**
 
 ```bash
-ao report "The focused tests pass; I am checking the generated diff."
+ao report --blocked --note "Need the staging API key to run the e2e suite."
 ao report --done --note "Ready for review." \
   --pr-created https://github.com/owner/repo/pull/88
 ```

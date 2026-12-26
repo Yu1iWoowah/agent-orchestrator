@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/reviewer/opencodev2"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -88,9 +90,15 @@ func TestReviewCommandAppliesFinalReadOnlyAgentPermissions(t *testing.T) {
 	}
 	for _, command := range []string{
 		"gh api repos/o/r/pulls/1",
+		"gh api repos/o/r/pulls/1 --jq .base.sha",
+		"gh api repos/o/r/pulls/1 -q .head.sha",
+		"gh api repos/o/r/pulls/1/files --paginate",
+		"gh api repos/o/r/pulls/1/files --paginate --jq .[].filename",
 		"git diff HEAD^ HEAD",
+		"git log",
 		"git log --oneline",
 		"git show HEAD",
+		"git status",
 		"git status --short",
 		"ao review submit --run run-1",
 		"gh api --method POST repos/o/r/pulls/1/reviews --input -",
@@ -207,6 +215,9 @@ func fakeOpenCode(t *testing.T, version string) (string, string) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin:/bin")
+	// Resolve only this fake: a real OpenCode on PATH or in a well-known
+	// install location must not satisfy the version probe (#9601).
+	t.Cleanup(opencode.SetBinaryCandidatesForTest(binary))
 	return binary, logPath
 }
 
@@ -235,42 +246,45 @@ func slicesContain(values []string, want string) bool {
 	return false
 }
 
+// permissionEffect returns the last matching rule's effect. OpenCode can match
+// with or without case folding, so the policy must give the same effect both
+// ways; a difference is reported as "case-dependent" and fails every check.
 func permissionEffect(rules []permissionRule, action, resource string) string {
+	folded := lastEffect(rules, action, resource, true)
+	if exact := lastEffect(rules, action, resource, false); exact != folded {
+		return "case-dependent"
+	}
+	return folded
+}
+
+func lastEffect(rules []permissionRule, action, resource string, foldCase bool) string {
 	effect := ""
 	for _, rule := range rules {
-		if (rule.Action == "*" || rule.Action == action) && globMatches(rule.Resource, resource) {
+		if (rule.Action == "*" || rule.Action == action) && globMatches(rule.Resource, resource, foldCase) {
 			effect = rule.Effect
 		}
 	}
 	return effect
 }
 
-func globMatches(pattern, value string) bool {
-	parts := strings.Split(pattern, "*")
-	if len(parts) == 1 {
-		return pattern == value
+func globMatches(pattern, value string, foldCase bool) bool {
+	expr := regexp.QuoteMeta(strings.ReplaceAll(pattern, `\`, "/"))
+	expr = strings.ReplaceAll(expr, `\*`, ".*")
+	expr = strings.ReplaceAll(expr, `\?`, ".")
+	if trimmed, ok := strings.CutSuffix(expr, " .*"); ok {
+		expr = trimmed + "( .*)?"
 	}
-	if !strings.HasPrefix(value, parts[0]) {
-		return false
+	flags := "(?s)"
+	if foldCase {
+		flags = "(?si)"
 	}
-	remaining := value[len(parts[0]):]
-	for i, part := range parts[1:] {
-		if part == "" {
-			continue
-		}
-		index := strings.Index(remaining, part)
-		if index < 0 || i == len(parts)-2 && !strings.HasSuffix(remaining, part) {
-			return false
-		}
-		remaining = remaining[index+len(part):]
-	}
-	return true
+	return regexp.MustCompile(flags + "^" + expr + "$").MatchString(strings.ReplaceAll(value, `\`, "/"))
 }
 
 func dropDataHome(argv []string) []string {
 	out := make([]string, 0, len(argv))
 	for _, arg := range argv {
-		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") && !strings.HasPrefix(arg, "OPENCODE_CLI_CONFIG_CONTENT=") {
+		if !strings.HasPrefix(arg, "XDG_DATA_HOME=") && !strings.HasPrefix(arg, "OPENCODE_CLI_CONFIG_CONTENT=") && arg != "OPENCODE_DB=opencode.db" {
 			out = append(out, arg)
 		}
 	}

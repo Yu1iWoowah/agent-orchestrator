@@ -353,3 +353,7 @@ func (f *fakeAgentCatalog) EnsureAgentReadiness(ctx context.Context, id string, 
 	}
 	return result.Agents[0], nil
 }
+
+func (f *fakeAgentCatalog) ProbeModelEfforts(context.Context, string, string) (ports.AgentModelEfforts, error) {
+	return ports.AgentModelEfforts{}, f.err
+}

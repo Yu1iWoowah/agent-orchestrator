@@ -26,6 +26,10 @@ type compactionQuestionStore struct {
 	lists     atomic.Int64
 }
 
+func (*compactionQuestionStore) RecordSessionEngaged(context.Context, domain.SessionID, time.Time) error {
+	return nil
+}
+
 func (s *compactionQuestionStore) CreateAttentionQuestion(_ context.Context, in domain.AttentionQuestionCreate, at time.Time) (domain.AttentionQuestionRecord, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

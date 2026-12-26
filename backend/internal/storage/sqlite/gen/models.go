@@ -242,14 +242,13 @@ type AppSetting struct {
 	LimitHistory                      bool
 	CommitAttribution                 bool
 	SkillSharing                      bool
-	BotsExperience                    bool
 	Canvas                            bool
 	ClaudeInChrome                    string
-	ArchiveOnMerge                    int64
+	ArchiveOnMerge                    bool
 	OrchestratorMode                  string
-	NotificationsRevamp               int64
-	OrchestratorNeedsYouNotifications int64
-	OrchestratorRoutineNotifications  int64
+	NotificationsRevamp               bool
+	OrchestratorNeedsYouNotifications bool
+	OrchestratorRoutineNotifications  bool
 	StandaloneDefault                 string
 }
 
@@ -372,42 +371,19 @@ type AwakeState struct {
 	Document string
 }
 
-type Bot struct {
-	ID            domain.BotID
-	OwnerID       string
-	Name          string
-	Color         string
-	Settings      string
-	Runtime       domain.BotRuntime
-	HomeSessionID *domain.SessionID
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-}
-
 type BotMention struct {
-	OriginSessionID string
-	OriginProjectID string
+	OriginSessionID domain.SessionID
+	OriginProjectID domain.ProjectID
 	ClientMessageID string
 	OriginName      string
-	TargetProjectID string
-	TargetSessionID string
+	TargetProjectID domain.ProjectID
+	TargetSessionID domain.SessionID
 	TargetName      string
-	State           string
+	State           domain.BotMentionState
 	NeedsInputTold  int64
 	Reply           string
 	ReplyShared     int64
 	CreatedAt       time.Time
-}
-
-type BotRepo struct {
-	ID            domain.BotRepoID
-	BotID         domain.BotID
-	Name          string
-	Path          string
-	OriginURL     string
-	DefaultBranch string
-	Setup         string
-	AddedAt       time.Time
 }
 
 type ChangeLog struct {
@@ -1605,8 +1581,6 @@ type Session struct {
 	MovedTo                          string
 	MoveConversationPlaced           int64
 	MoveStarted                      string
-	BotID                            *domain.BotID
-	BotRepoID                        *domain.BotRepoID
 	ParentSessionID                  *domain.SessionID
 	OwnerID                          string
 	OwnerName                        string
@@ -1680,8 +1654,7 @@ type SessionArtifact struct {
 }
 
 type SessionArtifactVersion struct {
-	SessionID    domain.SessionID
-	Path         string
+	ArtifactID   string
 	Version      int64
 	Sha256       string
 	Size         int64
@@ -1691,12 +1664,6 @@ type SessionArtifactVersion struct {
 	Source       string
 	Harness      string
 	RestoredFrom int64
-}
-
-type SessionBotRepo struct {
-	SessionID domain.SessionID
-	BotRepoID domain.BotRepoID
-	Position  int64
 }
 
 type SessionCleanupFact struct {

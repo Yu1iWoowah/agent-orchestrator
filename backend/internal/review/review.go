@@ -102,10 +102,10 @@ type Projects interface {
 	GetProject(ctx stdctx.Context, id string) (domain.ProjectRecord, bool, error)
 }
 
-// botGetter is the optional bot read boundary of Projects: a bot's worker
-// takes its reviewers from its bot.
-type botGetter interface {
-	GetBot(ctx stdctx.Context, id domain.BotID) (domain.Bot, bool, error)
+// ProjectRuleFiles reads a file from a registered project's trusted default branch,
+// rejecting a file larger than maxBytes before loading it.
+type ProjectRuleFiles interface {
+	ReadDefaultBranchFile(ctx stdctx.Context, repo, branch, path string, maxBytes int) (string, error)
 }
 
 // Deps wires the engine.
@@ -120,6 +120,7 @@ type Deps struct {
 	Sessions   Sessions
 	PRs        PRs
 	Projects   Projects
+	RuleFiles  ProjectRuleFiles
 	Launcher   Launcher
 	// ChatRecoveryDone gates operations that could mistake a recovering reviewer for an exited one.
 	ChatRecoveryDone <-chan struct{}
@@ -148,6 +149,7 @@ type Engine struct {
 	sessions           Sessions
 	prs                PRs
 	projects           Projects
+	ruleFiles          ProjectRuleFiles
 	launcher           Launcher
 	clock              func() time.Time
 	newID              func() string
@@ -183,6 +185,7 @@ func New(d Deps) *Engine {
 		sessions:           d.Sessions,
 		prs:                d.PRs,
 		projects:           d.Projects,
+		ruleFiles:          d.RuleFiles,
 		launcher:           d.Launcher,
 		clock:              clock,
 		newID:              newID,
@@ -251,8 +254,7 @@ type TriggerResult struct {
 	Runs             []domain.ReviewRun
 	CreatedRuns      []domain.ReviewRun
 	ReviewerSurface  domain.ReviewerSurface
-	// SkipReason is set only for a normal automatic-trigger policy race, such
-	// as the worker becoming active after the coordinator's initial read.
+	// SkipReason describes an automatic trigger that found no eligible work.
 	SkipReason string
 }
 
@@ -385,8 +387,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			if err != nil {
 				return TriggerResult{}, err
 			}
-			// Bot sessions have no project: only the worker's own bot may ask.
-			if !found || caller.ProjectID != worker.ProjectID || caller.BotID != worker.BotID || caller.IsTerminated {
+			if !found || caller.ProjectID != worker.ProjectID || caller.IsTerminated {
 				return TriggerResult{}, errors.Errorf("%w: requesting session must be active in this project", ErrInvalid)
 			}
 		}
@@ -403,10 +404,11 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return TriggerResult{}, errors.Errorf("%w: worker session %q has no workspace to review", ErrInvalid, workerID)
 	}
 
-	prs, err := e.prs.ListPRsBySession(ctx, workerID)
+	trackedPRs, err := e.prs.ListPRsBySession(ctx, workerID)
 	if err != nil {
 		return TriggerResult{}, err
 	}
+	prs := trackedPRs
 	if len(prs) == 0 {
 		return TriggerResult{}, errors.Errorf("%w: %s", ErrInvalid, noTrackedPRMessage(worker, opts.BranchPRLookupFoundNone))
 	}
@@ -654,8 +656,54 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 	}
 
+	var due []PRReviewState
+	for _, reviewState := range reviews {
+		if wantsPass(reviewState) {
+			due = append(due, reviewState)
+		}
+	}
+	var checkout string
+	var replaceWorkspaceSurface bool
+	if len(due) > 0 {
+		workspace, err := e.workspaceReview(ctx, worker)
+		if err != nil {
+			return TriggerResult{}, err
+		}
+		if workspace != nil {
+			var previousCheckout string
+			if hasReview && !reviewRow.IsArchived {
+				previousCheckout, _, err = workspace.previousCheckout(ctx, worker, reviewRow, reviewRunsForReview(runs, reviewRow.ID), false)
+				if ctx.Err() != nil {
+					return TriggerResult{}, ctx.Err()
+				}
+				if err != nil && !errors.Is(err, ErrInvalid) {
+					return TriggerResult{}, err
+				}
+			}
+			var activeCheckout string
+			if hadRunningReviewer {
+				if previousCheckout == "" {
+					return TriggerResult{}, errors.Errorf("%w: cannot identify the active workspace reviewer checkout", ErrReviewAlreadyRunning)
+				}
+				activeCheckout = previousCheckout
+			}
+			due, checkout, err = workspace.batch(ctx, worker, prs, due, source == domain.ReviewTriggerAuto, activeCheckout)
+			if err != nil {
+				return TriggerResult{}, err
+			}
+			if len(due) == 0 {
+				return TriggerResult{SkipReason: "workspace_checkout_unavailable", Reviews: reviews, Runs: runs}, nil
+			}
+			replaceWorkspaceSurface = hasReview && !sameWorkspacePath(checkout, previousCheckout)
+			worker.Metadata.WorkspacePath = checkout
+		}
+	}
+	staleLaunchPolicy := hasReview && selectedMode != domain.ReviewerInterfaceChat && reviewRow.ReviewerHandleID != "" &&
+		!e.launcherPolicyCurrent(ctx, harness, reviewRow.ReviewerHandleID, reviewRow.ReviewerLaunchID)
+	replaceSurface := hasConfigOverride || replaceWorkspaceSurface || staleLaunchPolicy
+
 	now := e.clock()
-	if rebindTarget.AccountID == "" || slices.ContainsFunc(reviews, wantsPass) {
+	if rebindTarget.AccountID == "" || len(due) > 0 {
 		if rebindTarget.AccountID != "" {
 			ctx = ports.WithAgentAccount(ctx, rebindTarget)
 			release, err := e.holdReviewerAccount(ctx)
@@ -683,7 +731,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 				return TriggerResult{}, err
 			}
 		}
-		reviewRow, err = e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID, domain.ActivityActive, now)
+		reviewRow, err = e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID, "", domain.ActivityActive, now)
 		if err != nil {
 			return TriggerResult{}, err
 		}
@@ -706,11 +754,8 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	var created []domain.ReviewRun
 	var restarted []domain.ReviewRun
 	batchID := ""
-	for _, reviewState := range reviews {
-		if !wantsPass(reviewState) {
-			continue
-		}
-		if hasConfigOverride {
+	for _, reviewState := range due {
+		if replaceSurface {
 			if reviewState.LatestRun != nil && reviewRunInFlight(reviewState.LatestRun.Status) && (reviewState.LatestRun.Harness == harness || reviewState.LatestRun.Harness == "") {
 				restarted = append(restarted, *reviewState.LatestRun)
 				continue
@@ -781,6 +826,17 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		created = append(created, run)
 		reviews = replaceReviewLatestRun(reviews, reviewState.PRURL, reviewState.TargetSHA, run)
 	}
+	var supersededOnReplacement []domain.ReviewRun
+	if staleLaunchPolicy && (len(created) > 0 || len(restarted) > 0) {
+		tracked := pullRequestsByURL(trackedPRs)
+		for _, run := range otherRunsServedBy(runs, harness, reviewRow.ReviewerLaunchID, restarted) {
+			if pr, ok := tracked[run.PRURL]; ok && pr.HeadSHA != "" && pr.HeadSHA != run.TargetSHA {
+				supersededOnReplacement = append(supersededOnReplacement, run)
+				continue
+			}
+			restarted = append(restarted, run)
+		}
+	}
 	if len(created) == 0 && len(restarted) == 0 {
 		if rebindTarget.AccountID == "" && modeChanging && mode == "" {
 			if err := e.stopReviewChatWork(ctx, reviewRow); err != nil {
@@ -825,6 +881,10 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		return failRunsWithContext(ctx, reason, err)
 	}
 
+	reviewerRules, err := e.reviewerRules(ctx, worker.ProjectID)
+	if err != nil {
+		return TriggerResult{}, failRuns(domain.ReviewFailurePreflightFailed, err)
+	}
 	previousHandleID := reviewRow.ReviewerHandleID
 	previousAgentSessionID := reviewRow.AgentSessionID
 	previousLaunchID := reviewRow.ReviewerLaunchID
@@ -833,27 +893,32 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 	spawned := false
 	var spawnedLaunch LaunchResult
 	previousStopped := false
+	probePreviousAlive := func() (bool, error) {
+		probeCtx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return e.launcher.Alive(probeCtx, previousHandleID, previousLaunchID)
+	}
 	rollbackReplacement := func(cause error) error {
 		rollbackNow := e.clock()
-		if handleID != "" {
-			if cleanupErr := e.launcher.Destroy(ctx, handleID); cleanupErr != nil {
-				cause = errors.Join(cause, errors.Errorf("cleanup replacement reviewer: %w", cleanupErr))
-			}
+		if cleanupErr := e.destroyFailedLaunch(ctx, handleID); cleanupErr != nil {
+			cause = errors.Join(cause, cleanupErr)
 		}
 		rollbackCtx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		if hasReview {
+			var restoredActivity domain.ActivityState
 			if previousStopped {
 				previousReview.ControllerGeneration = ""
 				previousReview.ReviewerActivityState = domain.ActivityExited
+				restoredActivity = domain.ActivityExited
 			}
-			if previousReview.IsArchived || modeChanging || (hasConfigOverride && selectedMode == domain.ReviewerInterfaceChat) {
+			if previousReview.IsArchived || modeChanging || checkout != "" || (replaceSurface && selectedMode == domain.ReviewerInterfaceChat) {
 				if ok, rollbackErr := e.store.RestoreReviewLaunchState(rollbackCtx, previousReview, rollbackNow); rollbackErr != nil {
 					cause = errors.Join(cause, errors.Errorf("restore previous reviewer surface: %w", rollbackErr))
 				} else if !ok {
 					cause = errors.Join(cause, errors.Errorf("%w: reviewer %q", ErrNotFound, previousReview.ID))
 				}
-			} else if _, rollbackErr := e.upsertReview(rollbackCtx, worker, harness, previousHandleID, previousAgentSessionID, previousLaunchID, "", now); rollbackErr != nil {
+			} else if _, rollbackErr := e.upsertReview(rollbackCtx, worker, harness, previousHandleID, previousAgentSessionID, previousLaunchID, "", restoredActivity, now); rollbackErr != nil {
 				cause = errors.Join(cause, errors.Errorf("rollback review row: %w", rollbackErr))
 			}
 		}
@@ -861,16 +926,22 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			if err := e.failRuns(rollbackCtx, restarted, domain.ReviewFailureLaunchFailed, cause); err != nil {
 				cause = errors.Join(cause, err)
 			}
+			if err := e.failRuns(rollbackCtx, supersededOnReplacement, domain.ReviewFailureLaunchFailed, cause); err != nil {
+				cause = errors.Join(cause, err)
+			}
 		}
 		return failRunsWithContext(rollbackCtx, domain.ReviewFailureLaunchFailed, cause)
 	}
 
+	// F's fresh-reviewer rule (a pinned selection change resumes natively),
+	// widened by #9357's new checkout and #11822's outdated launch policy.
+	freshReviewer := (hasConfigOverride && !selectionChanged) || replaceWorkspaceSurface || staleLaunchPolicy
 	launchAgentSessionID := reviewRow.AgentSessionID
-	if hasConfigOverride && !selectionChanged || selectedMode == domain.ReviewerInterfaceChat {
+	if freshReviewer || selectedMode == domain.ReviewerInterfaceChat {
 		launchAgentSessionID = ""
 	}
 	persistedAgentSessionID := launchAgentSessionID
-	if !hasConfigOverride && reviewRow.ReviewerHandleID != "" && reviewerPaneReusable(reviewRow, hadRunningReviewer) {
+	if !replaceSurface && reviewRow.ReviewerHandleID != "" && reviewerPaneReusable(reviewRow, hadRunningReviewer) {
 		alive, err := e.launcher.Alive(ctx, reviewRow.ReviewerHandleID, reviewRow.ReviewerLaunchID)
 		if err != nil {
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
@@ -959,13 +1030,17 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		}
 		// A review owns one Chat controller. Stop it while its durable fence
 		// still belongs to it before a config replacement claims a new epoch.
-		if hasConfigOverride && !selectionChanged && !modeChanging && selectedMode == domain.ReviewerInterfaceChat {
+		if freshReviewer && !modeChanging && selectedMode == domain.ReviewerInterfaceChat {
 			if err := e.stopReviewChatWork(ctx, reviewRow); err != nil {
 				return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
 			}
 			previousStopped = true
 		}
-		reviewRow, err = e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, launchAgentSessionID, launchID, "", now)
+		var checkoutRunID string
+		if checkout != "" {
+			checkoutRunID = queueRuns[0].ID
+		}
+		reviewRow, err = e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, launchAgentSessionID, launchID, checkoutRunID, "", now)
 		if err != nil {
 			return TriggerResult{}, rollbackReplacement(err)
 		}
@@ -1002,21 +1077,33 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 			}
 			return noDispatch()
 		}
-		launchSpec := reviewLaunchSpec(worker, harness, config, queueRuns[0], reviewQueue(queueRuns), 0, launchAgentSessionID, launchID)
+		launchSpec := reviewLaunchSpec(worker, harness, config, reviewerRules, queueRuns[0], reviewQueue(queueRuns), 0, launchAgentSessionID, launchID)
 		launchSpec.ProjectEnv = projectEnv
 		launchSpec.InterfaceMode = selectedMode
 		launchSpec.DeferInitialMessage = deferInitialMessage
 		launchSpec.RequireNativeHistory = selectionChanged
-		if selectedMode == domain.ReviewerInterfaceChat && (!hasConfigOverride || selectionChanged) {
+		if staleLaunchPolicy && !modeChanging && reviewerHandleName(previousHandleID) == reviewerHandleID(workerID) {
+			launchSpec.ReplaceTerminalHandleID = previousHandleID
+		}
+		if selectedMode == domain.ReviewerInterfaceChat && !freshReviewer {
 			launchSpec.ProviderConversationID = reviewRow.ProviderConversationID
 		}
 		launch, err := e.launcher.Spawn(ctx, launchSpec)
 		if err != nil {
+			handleID = launch.HandleID
+			previousStopped = previousStopped || (handleID != "" && launchSpec.ReplaceTerminalHandleID != "")
+			// Spawn can fail after destroying the previous terminal pane.
+			if replaceSurface && !previousStopped && previousHandleID != "" && selectedMode != domain.ReviewerInterfaceChat {
+				if alive, aliveErr := probePreviousAlive(); aliveErr == nil && !alive {
+					previousStopped = true
+				}
+			}
 			return TriggerResult{}, rollbackReplacement(errors.Errorf("launch reviewer: %w", err))
 		}
 		handleID = launch.HandleID
 		spawned = true
 		spawnedLaunch = launch
+		previousStopped = previousStopped || launchSpec.ReplaceTerminalHandleID != ""
 		if launch.LaunchID != "" {
 			reviewRow.ReviewerLaunchID = launch.LaunchID
 		}
@@ -1030,53 +1117,64 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 		if len(queueRuns) == 0 {
 			return noDispatch()
 		}
-		launchSpec := reviewLaunchSpec(worker, harness, config, queueRuns[0], reviewQueue(queueRuns), 0, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID)
+		launchSpec := reviewLaunchSpec(worker, harness, config, reviewerRules, queueRuns[0], reviewQueue(queueRuns), 0, reviewRow.AgentSessionID, reviewRow.ReviewerLaunchID)
 		launchSpec.InterfaceMode = selectedMode
 		if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
 			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, errors.Errorf("notify reviewer: %w", err))
 		}
 	}
+	failPostSpawn := func(err error, destroyHandle bool) error {
+		terminalHandover := len(restarted)+len(supersededOnReplacement) > 0
+		replacing := terminalHandover && spawned && replaceSurface && selectedMode != domain.ReviewerInterfaceChat
+		if replacing && previousHandleID != "" && !previousStopped {
+			// The same handle now belongs to the replacement launch.
+			if previousHandleID == handleID {
+				previousStopped = true
+			} else if alive, aliveErr := probePreviousAlive(); aliveErr == nil && !alive {
+				previousStopped = true
+			}
+		}
+		if previousReview.IsArchived || modeChanging || (checkout != "" && spawned) || replacing {
+			return rollbackReplacement(err)
+		}
+		if destroyHandle && handleID != "" {
+			destroyCtx, cancelDestroy := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 15*time.Second)
+			_ = e.launcher.Destroy(destroyCtx, handleID)
+			cancelDestroy()
+		}
+		settleCtx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return failRunsWithContext(settleCtx, domain.ReviewFailureLaunchFailed, err)
+	}
 	for _, dispatched := range queueRuns {
-		if !hasConfigOverride {
+		if !replaceSurface {
 			break
 		}
 		if err := e.supersedeOlderRuns(ctx, workerID, dispatched.PRURL, dispatched.TargetSHA); err != nil {
-			if previousReview.IsArchived || modeChanging {
-				return TriggerResult{}, rollbackReplacement(err)
-			}
-			if handleID != "" {
-				_ = e.launcher.Destroy(ctx, handleID)
-			}
-			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
+			return TriggerResult{}, failPostSpawn(err, true)
 		}
 	}
-	if hasConfigOverride && persistedAgentSessionID == "" && reviewRow.ID != "" {
+	supersededAt := e.clock()
+	for _, run := range supersededOnReplacement {
+		if _, err := e.transitionRun(ctx, run, inFlightRunStatuses, domain.ReviewRunSuperseded, domain.ReviewRunPatch{EndedAt: &supersededAt}); err != nil {
+			return TriggerResult{}, failPostSpawn(err, true)
+		}
+	}
+	if freshReviewer && persistedAgentSessionID == "" && reviewRow.ID != "" {
 		if _, err := e.store.UpdateReviewAgentSessionID(ctx, reviewRow.ID, ""); err != nil {
-			if previousReview.IsArchived || modeChanging {
-				return TriggerResult{}, rollbackReplacement(err)
-			}
-			if handleID != "" {
-				_ = e.launcher.Destroy(ctx, handleID)
-			}
-			return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
+			return TriggerResult{}, failPostSpawn(err, true)
 		}
 	}
-	reviewRow, err = e.upsertReview(ctx, worker, harness, handleID, persistedAgentSessionID, reviewRow.ReviewerLaunchID, "", now)
+	reviewRow, err = e.upsertReview(ctx, worker, harness, handleID, persistedAgentSessionID, reviewRow.ReviewerLaunchID, "", "", now)
 	if err != nil {
-		if previousReview.IsArchived || modeChanging {
-			return TriggerResult{}, rollbackReplacement(err)
-		}
-		if handleID != "" {
-			_ = e.launcher.Destroy(ctx, handleID)
-		}
-		return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, err)
+		return TriggerResult{}, failPostSpawn(err, checkout == "" || spawned)
 	}
-	if hasConfigOverride && !previousStopped && previousHandleID != "" && previousHandleID != handleID {
+	if replaceSurface && !previousStopped && previousHandleID != "" && previousHandleID != handleID {
 		if err := e.launcher.Destroy(ctx, previousHandleID); err != nil {
-			if modeChanging {
+			if modeChanging || replaceWorkspaceSurface {
 				return TriggerResult{}, rollbackReplacement(errors.Errorf("destroy previous reviewer: %w", err))
 			}
-			if _, rollbackErr := e.upsertReview(ctx, worker, harness, previousHandleID, previousAgentSessionID, "", "", now); rollbackErr != nil {
+			if _, rollbackErr := e.upsertReview(ctx, worker, harness, previousHandleID, previousAgentSessionID, "", "", "", now); rollbackErr != nil {
 				return TriggerResult{}, failRuns(domain.ReviewFailureLaunchFailed, errors.Errorf("destroy previous reviewer: %w; rollback review row: %w", err, rollbackErr))
 			}
 			if handleID != "" {
@@ -1097,7 +1195,7 @@ func (e *Engine) TriggerWithOptions(ctx stdctx.Context, workerID domain.SessionI
 				return TriggerResult{}, rollbackReplacement(err)
 			}
 			if len(ready) > 0 {
-				launchSpec := reviewLaunchSpec(worker, harness, config, ready[0], reviewQueue(ready), 0, persistedAgentSessionID, reviewRow.ReviewerLaunchID)
+				launchSpec := reviewLaunchSpec(worker, harness, config, reviewerRules, ready[0], reviewQueue(ready), 0, persistedAgentSessionID, reviewRow.ReviewerLaunchID)
 				launchSpec.InterfaceMode = selectedMode
 				if err := e.launcher.Notify(ctx, handleID, launchSpec); err != nil {
 					return TriggerResult{}, rollbackReplacement(fmt.Errorf("notify replacement reviewer: %w", err))
@@ -1375,6 +1473,40 @@ func reviewerPaneReusable(reviewRow domain.Review, hadRunningReviewer bool) bool
 	return hadRunningReviewer
 }
 
+// otherRunsServedBy returns harness's running or launching passes served by
+// launchID, other than those already in skip.
+func otherRunsServedBy(runs []domain.ReviewRun, harness domain.ReviewerHarness, launchID string, skip []domain.ReviewRun) []domain.ReviewRun {
+	if strings.TrimSpace(launchID) == "" {
+		return nil
+	}
+	skipped := make(map[string]bool, len(skip))
+	for _, run := range skip {
+		skipped[run.ID] = true
+	}
+	var served []domain.ReviewRun
+	for _, run := range runs {
+		if (run.Harness != harness && run.Harness != "") || run.LaunchID != launchID || skipped[run.ID] {
+			continue
+		}
+		if run.Status == domain.ReviewRunRunning || run.Status == domain.ReviewRunLaunching {
+			served = append(served, run)
+		}
+	}
+	return served
+}
+
+type launchPolicyChecker interface {
+	PolicyCurrent(ctx stdctx.Context, harness domain.ReviewerHarness, handleID, launchID string) bool
+}
+
+func (e *Engine) launcherPolicyCurrent(ctx stdctx.Context, harness domain.ReviewerHarness, handleID, launchID string) bool {
+	checker, ok := e.launcher.(launchPolicyChecker)
+	if !ok {
+		return true
+	}
+	return checker.PolicyCurrent(ctx, harness, handleID, launchID)
+}
+
 func reviewRunsCancellingForHarness(runs []domain.ReviewRun, harness domain.ReviewerHarness) bool {
 	for _, run := range runs {
 		if (run.Harness == harness || run.Harness == "") && run.Status == domain.ReviewRunCancelling {
@@ -1574,6 +1706,10 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 			return RestoreReviewerResult{ReviewerHandleID: review.ReviewerHandleID}, nil
 		}
 	}
+	checkout, checkoutRunID, err := e.restoreWorkspaceReviewer(ctx, worker, review, previousRuns)
+	if err != nil {
+		return RestoreReviewerResult{}, err
+	}
 	if review.InterfaceMode == domain.ReviewerInterfaceChat && e.launcher.InterfaceMode(review.Harness) != domain.ReviewerInterfaceChat {
 		if err := e.stopReviewChatWork(ctx, review); err != nil {
 			return RestoreReviewerResult{}, err
@@ -1610,15 +1746,15 @@ func (e *Engine) restorePersistedChatReviewerLocked(ctx stdctx.Context, worker d
 		return RestoreReviewerResult{}, err
 	}
 	defer releaseAccount()
-	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, Harness: review.Harness, AgentConfig: config, WorkspacePath: worker.Metadata.WorkspacePath, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PinnedSettings: pinned, RequireNativeHistory: pinned != nil && (review.AgentSessionID != "" || review.ProviderConversationID != ""), PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
+	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{ReviewSessionID: review.ID, LaunchID: launchID, WorkerID: worker.ID, ProjectID: worker.ProjectID, ProjectEnv: projectEnv, Harness: review.Harness, AgentConfig: config, WorkspacePath: checkout, AgentSessionID: review.AgentSessionID, ProviderConversationID: review.ProviderConversationID, PinnedSettings: pinned, RequireNativeHistory: pinned != nil && (review.AgentSessionID != "" || review.ProviderConversationID != ""), PreviousRuns: previousRuns, InterfaceMode: review.InterfaceMode})
 	if err != nil {
-		return RestoreReviewerResult{}, errors.Errorf("restore reviewer: %w", err)
+		return RestoreReviewerResult{}, errors.Join(errors.Errorf("restore reviewer: %w", err), e.destroyFailedLaunch(ctx, launch.HandleID))
 	}
 	agentSessionID := review.AgentSessionID
 	if launch.AgentSessionID != "" {
 		agentSessionID = launch.AgentSessionID
 	}
-	if _, err := e.upsertReview(ctx, worker, review.Harness, launch.HandleID, agentSessionID, launch.LaunchID, "", e.clock()); err != nil {
+	if _, err := e.upsertReview(ctx, worker, review.Harness, launch.HandleID, agentSessionID, launch.LaunchID, checkoutRunID, "", e.clock()); err != nil {
 		_ = e.launcher.Destroy(ctx, launch.HandleID)
 		return RestoreReviewerResult{}, err
 	}
@@ -1671,11 +1807,19 @@ func (e *Engine) restoreReviewerLocked(
 			return RestoreReviewerResult{ReviewerHandleID: reviewRow.ReviewerHandleID, Restored: false}, nil
 		}
 	}
+	var checkoutRuns []domain.ReviewRun
+	if hasReview {
+		checkoutRuns = reviewRunsForReview(previousRuns, reviewRow.ID)
+	}
+	checkout, checkoutRunID, err := e.restoreWorkspaceReviewer(ctx, worker, reviewRow, checkoutRuns)
+	if err != nil {
+		return RestoreReviewerResult{}, err
+	}
 	agentSessionID := ""
 	if hasReview {
 		agentSessionID = reviewRow.AgentSessionID
 	} else {
-		reviewRow, err = e.upsertReview(ctx, worker, harness, "", "", "", domain.ActivityIdle, e.clock())
+		reviewRow, err = e.upsertReview(ctx, worker, harness, "", "", "", "", domain.ActivityIdle, e.clock())
 		if err != nil {
 			return RestoreReviewerResult{}, err
 		}
@@ -1723,7 +1867,7 @@ func (e *Engine) restoreReviewerLocked(
 	if wasExited {
 		restoredActivity = domain.ActivityIdle
 	}
-	reviewRow, err = e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, agentSessionID, launchID, restoredActivity, e.clock())
+	reviewRow, err = e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, agentSessionID, launchID, checkoutRunID, restoredActivity, e.clock())
 	if err != nil {
 		return RestoreReviewerResult{}, err
 	}
@@ -1747,6 +1891,7 @@ func (e *Engine) restoreReviewerLocked(
 		}
 		reviewRow.InterfaceMode = domain.ReviewerInterfaceTUI
 		reviewRow.AgentSessionID = ""
+		reviewRow.ProviderConversationID = ""
 		agentSessionID = ""
 	}
 	projectEnv, err := e.projectEnv(ctx, worker.ProjectID)
@@ -1759,25 +1904,26 @@ func (e *Engine) restoreReviewerLocked(
 	}
 	defer releaseHarness()
 	launch, err := e.launcher.RestoreTerminal(ctx, LaunchSpec{
-		ReviewSessionID:      reviewRow.ID,
-		LaunchID:             launchID,
-		WorkerID:             worker.ID,
-		ProjectID:            worker.ProjectID,
-		ProjectEnv:           projectEnv,
-		Harness:              harness,
-		AgentConfig:          config,
-		PinnedSettings:       pinned,
-		WorkspacePath:        worker.Metadata.WorkspacePath,
-		AgentSessionID:       agentSessionID,
-		RequireNativeHistory: harness == domain.ReviewerCodex && strings.TrimSpace(agentSessionID) != "",
-		PreviousRuns:         previousRuns,
-		InterfaceMode:        reviewRow.InterfaceMode,
+		ReviewSessionID:        reviewRow.ID,
+		LaunchID:               launchID,
+		WorkerID:               worker.ID,
+		ProjectID:              worker.ProjectID,
+		ProjectEnv:             projectEnv,
+		Harness:                harness,
+		AgentConfig:            config,
+		PinnedSettings:         pinned,
+		WorkspacePath:          checkout,
+		AgentSessionID:         agentSessionID,
+		ProviderConversationID: reviewRow.ProviderConversationID,
+		RequireNativeHistory:   harness == domain.ReviewerCodex && strings.TrimSpace(agentSessionID) != "",
+		PreviousRuns:           previousRuns,
+		InterfaceMode:          reviewRow.InterfaceMode,
 	})
 	if err != nil {
-		restoreErr := errors.Errorf("restore reviewer: %w", err)
+		restoreErr := errors.Join(errors.Errorf("restore reviewer: %w", err), e.destroyFailedLaunch(ctx, launch.HandleID))
 		if wasExited {
 			// The relaunch failed, so the reviewer is still gone.
-			if _, markErr := e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, agentSessionID, launchID, domain.ActivityExited, e.clock()); markErr != nil {
+			if _, markErr := e.upsertReview(ctx, worker, harness, reviewRow.ReviewerHandleID, agentSessionID, launchID, "", domain.ActivityExited, e.clock()); markErr != nil {
 				restoreErr = errors.Join(restoreErr, markErr)
 			}
 		}
@@ -1797,11 +1943,23 @@ func (e *Engine) restoreReviewerLocked(
 	if launch.AgentSessionID != "" {
 		agentSessionID = launch.AgentSessionID
 	}
-	if _, err := e.upsertReview(ctx, worker, harness, launch.HandleID, agentSessionID, launch.LaunchID, "", e.clock()); err != nil {
+	if _, err := e.upsertReview(ctx, worker, harness, launch.HandleID, agentSessionID, launch.LaunchID, "", "", e.clock()); err != nil {
 		_ = e.launcher.Destroy(ctx, launch.HandleID)
 		return RestoreReviewerResult{}, err
 	}
 	return RestoreReviewerResult{ReviewerHandleID: launch.HandleID, Restored: true}, nil
+}
+
+func (e *Engine) destroyFailedLaunch(ctx stdctx.Context, handleID string) error {
+	if handleID == "" {
+		return nil
+	}
+	cleanupCtx, cancel := stdctx.WithTimeout(stdctx.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	if err := e.launcher.Destroy(cleanupCtx, handleID); err != nil {
+		return errors.Errorf("cleanup failed reviewer launch: %w", err)
+	}
+	return nil
 }
 
 // TeardownReviewerTerminal destroys reviewer panes before shutdown removes the
@@ -1887,6 +2045,7 @@ func reviewLaunchSpec(
 	worker domain.SessionRecord,
 	harness domain.ReviewerHarness,
 	config domain.AgentConfig,
+	reviewerRules string,
 	run domain.ReviewRun,
 	queue []ports.ReviewTask,
 	index int,
@@ -1900,6 +2059,7 @@ func reviewLaunchSpec(
 		LaunchID:        launchID,
 		WorkerID:        worker.ID,
 		ProjectID:       worker.ProjectID,
+		ReviewerRules:   reviewerRules,
 		Harness:         harness,
 		AgentConfig:     config,
 		PinnedSettings:  run.AgentSettings,
@@ -2563,17 +2723,7 @@ func (e *Engine) projectReviewerSelection(
 	worker domain.SessionRecord,
 ) (domain.ReviewerHarness, domain.AgentConfig, error) {
 	var cfg domain.ProjectConfig
-	switch bots, isBots := e.projects.(botGetter); {
-	case worker.ProjectID == "" && worker.BotID != "":
-		// A bot's worker takes its bot's reviewers.
-		if isBots {
-			if bot, ok, err := bots.GetBot(ctx, worker.BotID); err != nil {
-				return "", domain.AgentConfig{}, err
-			} else if ok {
-				cfg = bot.Settings.ReviewerConfig()
-			}
-		}
-	case e.projects != nil:
+	if e.projects != nil {
 		if proj, ok, err := e.projects.GetProject(ctx, string(worker.ProjectID)); err != nil {
 			return "", domain.AgentConfig{}, err
 		} else if ok {
@@ -2601,25 +2751,58 @@ func (e *Engine) projectEnv(ctx stdctx.Context, id domain.ProjectID) (map[string
 	return project.Config.Env, nil
 }
 
-func (e *Engine) upsertReview(ctx stdctx.Context, worker domain.SessionRecord, harness domain.ReviewerHarness, handleID, agentSessionID, reviewerLaunchID string, activityState domain.ActivityState, now time.Time) (domain.Review, error) {
+// reviewerRules reads the file from the default branch so a pull request cannot change the rules it is reviewed against.
+func (e *Engine) reviewerRules(ctx stdctx.Context, id domain.ProjectID) (string, error) {
+	if e.projects == nil {
+		return "", nil
+	}
+	project, ok, err := e.projects.GetProject(ctx, string(id))
+	if err != nil || !ok {
+		return "", err
+	}
+
+	rules := strings.TrimSpace(project.Config.ReviewerRules)
+	if len(rules) > domain.MaxProjectRulesBytes {
+		return "", errors.Errorf("reviewerRules exceeds %d bytes", domain.MaxProjectRulesBytes)
+	}
+	path := strings.TrimSpace(project.Config.ReviewerRulesFile)
+	if path == "" {
+		return rules, nil
+	}
+	if e.ruleFiles == nil {
+		return "", errors.Errorf("reviewerRulesFile %q: no rules file reader is configured", path)
+	}
+	body, err := e.ruleFiles.ReadDefaultBranchFile(ctx, project.Path, project.Config.WorktreeBaseBranch(), path, domain.MaxProjectRulesBytes)
+	if err != nil {
+		return "", errors.Errorf("reviewerRulesFile %q: read from the project default branch: %w", path, err)
+	}
+	trimmedBody := strings.TrimSpace(body)
+	if len(trimmedBody) > domain.MaxProjectRulesBytes {
+		return "", errors.Errorf("reviewerRulesFile %q exceeds %d bytes", path, domain.MaxProjectRulesBytes)
+	}
+	return strings.TrimSpace(rules + "\n\n" + trimmedBody), nil
+}
+
+func (e *Engine) upsertReview(ctx stdctx.Context, worker domain.SessionRecord, harness domain.ReviewerHarness, handleID, agentSessionID, reviewerLaunchID, checkoutRunID string, activityState domain.ActivityState, now time.Time) (domain.Review, error) {
 	existing, ok, err := e.store.GetReviewBySessionAndHarness(ctx, worker.ID, harness)
 	if err != nil {
 		return domain.Review{}, err
 	}
 	agentSessionID = strings.TrimSpace(agentSessionID)
 	review := domain.Review{
-		ID:                    e.newID(),
-		SessionID:             worker.ID,
-		ProjectID:             worker.ProjectID,
-		Harness:               harness,
-		PRURL:                 "",
-		ReviewerHandleID:      handleID,
-		AgentSessionID:        agentSessionID,
-		ReviewerLaunchID:      strings.TrimSpace(reviewerLaunchID),
-		ReviewerActivityState: activityState,
-		InterfaceMode:         domain.ReviewerInterfaceTUI,
-		CreatedAt:             now,
-		UpdatedAt:             now,
+		ID:                     e.newID(),
+		SessionID:              worker.ID,
+		ProjectID:              worker.ProjectID,
+		Harness:                harness,
+		PRURL:                  "",
+		ReviewerHandleID:       handleID,
+		AgentSessionID:         agentSessionID,
+		ReviewerLaunchID:       strings.TrimSpace(reviewerLaunchID),
+		WorkspaceCheckoutRunID: checkoutRunID,
+		ReviewerActivityState:  activityState,
+		InterfaceMode:          domain.ReviewerInterfaceTUI,
+		CreatedAt:              now,
+		UpdatedAt:              now,
 	}
 	if ok {
 		// Reuse the existing row's identity and creation time; UpsertReview
@@ -2630,6 +2813,9 @@ func (e *Engine) upsertReview(ctx stdctx.Context, worker domain.SessionRecord, h
 			review.ReviewerActivityState = existing.ReviewerActivityState
 		}
 		review.CreatedAt = existing.CreatedAt
+		if checkoutRunID == "" {
+			review.WorkspaceCheckoutRunID = existing.WorkspaceCheckoutRunID
+		}
 		if review.ReviewerLaunchID == "" {
 			review.ReviewerLaunchID = existing.ReviewerLaunchID
 		}

@@ -65,9 +65,7 @@ func TestSteerSendsTheProvidersPreconditionShape(t *testing.T) {
 		Text:            "actually, stop and just summarize",
 		ClientMessageID: "steer-1",
 		Origin:          domain.MessageOriginHuman,
-		Content: []ports.ChatContent{{
-			Type: "image", Data: "aGVsbG8=", MIMEType: "image/png",
-		}},
+		Content:         []ports.ChatContent{{Type: "image", Data: "aGVsbG8=", MIMEType: "image/png"}},
 	})
 	if err != nil {
 		t.Fatalf("Steer: %v", err)

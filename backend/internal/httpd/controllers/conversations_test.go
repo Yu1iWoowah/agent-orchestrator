@@ -52,6 +52,7 @@ type fakeConversationService struct {
 	viewCalls         int
 	snapshot          chatsvc.Snapshot
 	sendErr           error
+	activateBranchErr error
 	sendCtxErr        error
 	switchCtxErr      error
 	skills            []ports.ChatSkill
@@ -151,7 +152,7 @@ func (f *fakeConversationService) EditMessage(context.Context, domain.SessionID,
 }
 
 func (f *fakeConversationService) ActivateBranch(context.Context, domain.SessionID, string) (string, error) {
-	return "", nil
+	return "", f.activateBranchErr
 }
 
 func (f *fakeConversationService) Snapshot(context.Context, domain.SessionID) (chatsvc.Snapshot, error) {

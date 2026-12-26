@@ -24,9 +24,12 @@ import (
 
 // sessionTurns merges completed Chat exchanges and stored Terminal UI turns by
 // time. The history view also includes retired orchestrator conversations and
-// harness-triggered replies.
-func (s *Service) sessionTurns(ctx context.Context, record domain.SessionRecord, forHistory bool) ([]domain.HandoffTurn, error) {
+// harness-triggered replies. With currentContext, turns before the latest
+// context reset up to upTo are left out, and the bool reports such a reset.
+func (s *Service) sessionTurns(ctx context.Context, record domain.SessionRecord, forHistory, currentContext bool, upTo time.Time) ([]domain.HandoffTurn, bool, error) {
 	var rows ConversationRows
+	var resetAt time.Time
+	var resetSequence int64
 	conversation, err := s.store.ConversationForSession(ctx, record.ID)
 	switch {
 	case errors.Is(err, domain.ErrNoConversation):
@@ -38,7 +41,7 @@ func (s *Service) sessionTurns(ctx context.Context, record domain.SessionRecord,
 		for {
 			page, err := s.snapshotWithoutCurrentConversation(ctx, record, before, 0)
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			pages = append(pages, page)
 			if !page.HasMoreBefore {
@@ -53,21 +56,50 @@ func (s *Service) sessionTurns(ctx context.Context, record domain.SessionRecord,
 			rows.Activities = append(rows.Activities, page.Activities...)
 		}
 	case err != nil:
-		return nil, err
+		return nil, false, err
 	case s.reader != nil:
 		rows, err = s.reader.LoadConversationSnapshot(ctx, conversation.ID)
 		if err != nil {
-			return nil, fmt.Errorf("load conversation %s turns: %w", conversation.ID, err)
+			return nil, false, fmt.Errorf("load conversation %s turns: %w", conversation.ID, err)
+		}
+		if currentContext {
+			for _, activity := range rows.Activities {
+				var detail providerSwitchActivityDetail
+				if activity.Kind == domain.ActivityKindSystem && json.Unmarshal(activity.Detail, &detail) == nil && detail.Event == "context_reset" && activity.Sequence > resetSequence && (upTo.IsZero() || !activity.CreatedAt.After(upTo)) {
+					resetSequence, resetAt = activity.Sequence, activity.CreatedAt
+				}
+			}
+			if resetSequence > 0 {
+				rows.Messages = messagesAfterContextReset(rows.Messages, rows.Turns, resetSequence)
+			}
 		}
 	}
 	turns := chatHandoffTurns(rows.Turns, rows.Messages, rows.Activities, forHistory)
 	stored, err := s.store.ListTerminalTurns(ctx, record.ID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	turns = append(turns, stored...)
+	for _, turn := range stored {
+		if resetSequence == 0 || turn.At.After(resetAt) {
+			turns = append(turns, turn)
+		}
+	}
 	sort.SliceStable(turns, func(i, j int) bool { return turns[i].At.Before(turns[j].At) })
-	return turns, nil
+	return turns, resetSequence > 0, nil
+}
+
+func messagesAfterContextReset(messages []domain.ConversationMessage, turns []domain.ConversationTurn, sequence int64) []domain.ConversationMessage {
+	released := make(map[string]int64, len(turns))
+	for _, turn := range turns {
+		released[turn.ID] = turn.ReleasedAfterSequence
+	}
+	visible := messages[:0]
+	for _, message := range messages {
+		if message.Sequence > sequence || released[message.TurnID] >= sequence {
+			visible = append(visible, message)
+		}
+	}
+	return visible
 }
 
 // chatHandoffTurns reduces a conversation to one request and its latest response
@@ -103,7 +135,7 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 			triggeredTurns[activity.TurnID] = true
 			continue
 		}
-		if detail.Event != "provider_switch" {
+		if detail.Event != "provider_switch" && detail.Event != "context_reset" {
 			continue
 		}
 		if len(markers) == 0 {
@@ -188,7 +220,7 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 // session. It reads AO's own stores and the workspace only: no provider is
 // asked to summarise, and nothing is written.
 func (s *Service) HandoffNote(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string) (string, error) {
-	input, err := s.handoffNoteInput(ctx, record, target, switchID)
+	input, err := s.handoffNoteInput(ctx, record, target, switchID, time.Time{})
 	if err != nil {
 		return "", err
 	}
@@ -202,7 +234,7 @@ func (s *Service) HandoffNote(ctx context.Context, record domain.SessionRecord, 
 // terminal screen, for a terminal session. A non-zero upTo leaves out turns
 // asked after it, so the note stops at the turn the fork copies.
 func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionRecord, target ports.ForkTarget, terminalOutput string, upTo time.Time) (string, error) {
-	input, err := s.handoffNoteInput(ctx, source, source.Harness, "")
+	input, err := s.handoffNoteInput(ctx, source, source.Harness, "", upTo)
 	if err != nil {
 		return "", err
 	}
@@ -246,13 +278,13 @@ func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionReco
 
 // handoffNoteInput is the note's input without the changed files, which need
 // git and can run while the outgoing provider stops.
-func (s *Service) handoffNoteInput(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string) (domain.HandoffNoteInput, error) {
-	turns, err := s.sessionTurns(ctx, record, false)
+func (s *Service) handoffNoteInput(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string, upTo time.Time) (domain.HandoffNoteInput, error) {
+	turns, reset, err := s.sessionTurns(ctx, record, false, true, upTo)
 	if err != nil {
 		return domain.HandoffNoteInput{}, err
 	}
 	artifactDir, artifacts := s.handoffArtifacts(ctx, record)
-	return domain.HandoffNoteInput{
+	input := domain.HandoffNoteInput{
 		SwitchID:      switchID,
 		SourceHarness: record.Harness,
 		TargetHarness: target,
@@ -267,7 +299,13 @@ func (s *Service) handoffNoteInput(ctx context.Context, record domain.SessionRec
 		Turns:         turns,
 		Terminal:      domain.NormalizeSessionMode(record.Mode) == domain.SessionModeTUI,
 		HistoryFiles:  s.handoffHistoryFiles(record, turns),
-	}, nil
+	}
+	if reset {
+		input.SessionTitle = ""
+		input.OriginalTask = ""
+		input.HistoryFiles = nil
+	}
+	return input, nil
 }
 
 // handoffArtifacts returns the session's artifact directory and its files,
@@ -279,8 +317,12 @@ func (s *Service) handoffArtifacts(ctx context.Context, record domain.SessionRec
 		s.log.Debug("list artifacts for handoff note", "session", record.ID, "error", err)
 		return filepath.ToSlash(dir), nil
 	}
+	return filepath.ToSlash(dir), newestArtifacts(files)
+}
+
+func newestArtifacts(files []domain.SessionArtifactFile) []domain.SessionArtifactFile {
 	sort.SliceStable(files, func(i, j int) bool { return files[i].UpdatedAt.After(files[j].UpdatedAt) })
-	return filepath.ToSlash(dir), files
+	return files
 }
 
 // SessionHistory returns one page of a session's turns, newest first, with the
@@ -294,7 +336,7 @@ func (s *Service) SessionHistory(ctx context.Context, id domain.SessionID, offse
 	if !found {
 		return nil, 0, ports.ErrSessionNotFound
 	}
-	turns, err := s.sessionTurns(ctx, record, true)
+	turns, _, err := s.sessionTurns(ctx, record, true, false, time.Time{})
 	if err != nil {
 		return nil, 0, err
 	}

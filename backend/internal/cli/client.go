@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"strings"
@@ -19,7 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 )
 
-// commandTimeout bounds a mutating daemon call. Calls do real work (tmux
+// commandTimeout bounds a mutating daemon call. Calls do real work (terminal
 // launch, hook install), so it is generous compared to the status probe
 // timeout. A spawn or a restore runs the project's Setup and has no client
 // timeout (postSetupJSON).
@@ -247,57 +248,76 @@ func (c *commandContext) doJSONPathWithHeadersAndTimeout(
 	headers map[string]string,
 	timeout time.Duration,
 ) (retErr error) {
-	st, err := c.inspectDaemonConnection(ctx)
-	if err != nil {
-		return err
-	}
-	if st.State == stateStopped {
-		return daemonUnavailableError{message: "AO daemon is not running: no run-file — start it with `ao start`", cause: errDaemonNotRunning}
-	}
-	if st.State != stateReady {
-		return daemonUnavailableError{message: fmt.Sprintf("AO daemon endpoint is %s: %s", st.State, st.Error), cause: st.probeErr}
-	}
-
-	var reader io.Reader = http.NoBody
+	var payload []byte
 	if body != nil {
-		payload, err := json.Marshal(body)
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
+			return err
+		}
+	}
+	var resp *http.Response
+	if c.local != nil {
+		// Inside the daemon (the task status route): serve the call in process.
+		if body != nil {
+			headers = maps.Clone(headers)
+			if headers == nil {
+				headers = map[string]string{}
+			}
+			headers["Content-Type"] = "application/json"
+		}
+		var err error
+		if resp, err = c.local.send(ctx, method, path, payload, headers, timeout); err != nil {
+			return err
+		}
+	} else {
+		st, err := c.inspectDaemonConnection(ctx)
 		if err != nil {
 			return err
 		}
-		reader = bytes.NewReader(payload)
-	}
-	url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, st.Port, path)
-	req, err := http.NewRequestWithContext(ctx, method, url, reader) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
-	if err != nil {
-		return err
-	}
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	for name, value := range headers {
-		req.Header.Set(name, value)
-	}
-	applySettingsIdentity(req, os.Getenv)
-
-	if callerID := callerSession(); callerID != "" {
-		req.Header.Set(caller.Header, callerID)
-	}
-	if sideID := os.Getenv("AO_SIDE_CONVERSATION_ID"); sideID != "" {
-		req.Header.Set("X-AO-Side-Conversation", sideID)
-	}
-
-	client := c.daemonHTTPClient(timeout)
-	if transport, ok := client.Transport.(*http.Transport); ok {
-		defer transport.CloseIdleConnections()
-	}
-	defer func() {
-		if retErr != nil {
-			retErr = daemonRequestError{cause: retErr}
+		if st.State == stateStopped {
+			return daemonUnavailableError{message: "AO daemon is not running: no run-file — start it with `ao start`", cause: errDaemonNotRunning}
 		}
-	}()
-	resp, err := client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
-	if err != nil {
-		return daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
+		if st.State != stateReady {
+			return daemonUnavailableError{message: fmt.Sprintf("AO daemon endpoint is %s: %s", st.State, st.Error), cause: st.probeErr}
+		}
+
+		var reader io.Reader = http.NoBody
+		if body != nil {
+			reader = bytes.NewReader(payload)
+		}
+		url := fmt.Sprintf("http://%s:%d%s", config.LoopbackHost, st.Port, path)
+		req, err := http.NewRequestWithContext(ctx, method, url, reader) // #nosec G704 -- daemon host is fixed loopback; path is an internal API route.
+		if err != nil {
+			return err
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		for name, value := range headers {
+			req.Header.Set(name, value)
+		}
+		applySettingsIdentity(req, os.Getenv)
+
+		if callerID := callerSession(); callerID != "" {
+			req.Header.Set(caller.Header, callerID)
+		}
+		if sideID := os.Getenv("AO_SIDE_CONVERSATION_ID"); sideID != "" {
+			req.Header.Set("X-AO-Side-Conversation", sideID)
+		}
+
+		client := c.daemonHTTPClient(timeout)
+		if transport, ok := client.Transport.(*http.Transport); ok {
+			defer transport.CloseIdleConnections()
+		}
+		defer func() {
+			if retErr != nil {
+				retErr = daemonRequestError{cause: retErr}
+			}
+		}()
+		resp, err = client.Do(req) // #nosec G704 -- request target is the fixed loopback daemon URL above.
+		if err != nil {
+			return daemonUnavailableError{message: fmt.Sprintf("call daemon: %v", err), cause: err}
+		}
 	}
 	resp.Body = daemonResponseBody{ReadCloser: resp.Body}
 	defer func() { _ = resp.Body.Close() }()

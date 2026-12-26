@@ -18,6 +18,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/claudecode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/codex"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/opencode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/daemon"
 	"github.com/aoagents/agent-orchestrator/backend/internal/datadirlock"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
@@ -131,6 +132,7 @@ type Deps struct {
 	CommandOutput         func(ctx context.Context, name string, args ...string) ([]byte, error)
 	CommandOutputInDir    func(ctx context.Context, dir, name string, args ...string) ([]byte, error)
 	RunInteractiveCommand func(ctx context.Context, name, dir string, args []string, stdin io.Reader, stdout, stderr io.Writer) error
+	WithOpenCodeV2Auth    func(context.Context, string, string, string, func() error) error
 	ReadSecret            func(io.Reader) ([]byte, error)
 	// DoctorGitHubRESTBase lets tests point the doctor GitHub token probe at
 	// httptest without mutating package-global state.
@@ -169,6 +171,7 @@ func DefaultDeps() Deps {
 		CommandOutput:            commandOutput,
 		CommandOutputInDir:       commandOutputInDir,
 		RunInteractiveCommand:    runInteractiveCommand,
+		WithOpenCodeV2Auth:       opencode.WithV2NativeAuth,
 		ReadSecret:               readSecret,
 		DoctorGitHubRESTBase:     defaultDoctorGitHubRESTBase,
 		DoctorGitLabRESTBase:     defaultDoctorGitLabRESTBase,
@@ -243,6 +246,9 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.RunInteractiveCommand == nil {
 		d.RunInteractiveCommand = def.RunInteractiveCommand
+	}
+	if d.WithOpenCodeV2Auth == nil {
+		d.WithOpenCodeV2Auth = def.WithOpenCodeV2Auth
 	}
 	if d.ReadSecret == nil {
 		d.ReadSecret = def.ReadSecret
@@ -326,6 +332,8 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newTaskCommand(ctx))
 	root.AddCommand(newReportCommand(ctx))
 	root.AddCommand(newAskCommand(ctx))
+	root.AddCommand(newFollowUpCommand(ctx))
+	root.AddCommand(newRoutineCommand(ctx))
 	root.AddCommand(newArtifactCommand(ctx))
 	root.AddCommand(newPreviewCommand(ctx))
 	root.AddCommand(newPaneCommand(ctx))
@@ -335,25 +343,28 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newSkillsCommand())
 	root.AddCommand(newBrowserCommand(ctx))
 	root.AddCommand(newAppCommand(ctx))
+	root.AddCommand(newComputerCommand(ctx))
 	root.AddCommand(newBrowserHostCommand())
 	root.AddCommand(newHooksCommand(ctx))
 	root.AddCommand(newAgentProcessCommand(ctx))
 	root.AddCommand(newChatHostCommand())
 	root.AddCommand(newUnrealProviderCommand())
+	root.AddCommand(newChatBridgeCommand())
 	root.AddCommand(newLaunchCommand(ctx))
 	root.AddCommand(newPtyHostCommand())
 	root.AddCommand(newCodexLoginCommand(ctx))
 	root.AddCommand(newClaudeLoginCommand(ctx))
+	root.AddCommand(newOpenCodeV2AuthCommand(ctx))
 	root.AddCommand(newImportCommand(ctx))
 	root.AddCommand(newDevCommand(ctx))
 	root.AddCommand(newProjectCommand(ctx))
 	root.AddCommand(newSessionCommand(ctx))
 	root.AddCommand(newOrchestratorCommand(ctx))
+	root.AddCommand(newSubagentCommand(ctx))
 	root.AddCommand(newPRCommand(ctx))
 	root.AddCommand(newReviewCommand(ctx))
 	root.AddCommand(newAutomationCommand(ctx))
 	root.AddCommand(newSearchCommand(ctx))
-	root.AddCommand(newBotCommand(ctx))
 	root.AddCommand(newCompletionCommand())
 	root.AddCommand(newVersionCommand())
 
@@ -367,6 +378,8 @@ type commandContext struct {
 	// browserResultObserver, when set, receives each successful browser
 	// command's structured result; `ao browser batch` uses it to judge steps.
 	browserResultObserver func(action string, result map[string]any)
+	local                 *localDaemon
+	noTaskRoute           bool
 }
 
 func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
@@ -379,7 +392,7 @@ func shouldEmitCLIInvocation(cmd *cobra.Command) bool {
 	// "ao completion"/"ao help" are shell setup and self-documentation.
 	// "ao pty-host", "ao browser-host", "ao agent-process", and "ao mcp" are internal runtime
 	// processes. None reflect user activity.
-	case "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao codex-login", "ao claude-login", "ao agent-process", "ao agent-process supervise", "ao mcp":
+	case "ao daemon", "ao start", "ao serve", "ao completion", "ao help", "ao pty-host", "ao chat-host", "ao browser-host", "ao unreal-provider", "ao chat-bridge", "ao codex-login", "ao claude-login", "ao opencode-v2-auth", "ao agent-process", "ao agent-process supervise", "ao mcp":
 		return false
 	default:
 		return true
@@ -481,7 +494,7 @@ func newDaemonCommand() *cobra.Command {
 		Hidden: true,
 		Args:   noArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return daemon.Run(Version)
+			return daemon.Run(Version, daemonTaskStatus)
 		},
 	}
 }

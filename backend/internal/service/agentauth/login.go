@@ -71,16 +71,19 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "Kiro account in browser", false}}
 	case "cursor":
 		return []LoginMethod{{"browser", "Cursor account in browser", false}}
-	case "continue":
-		return []LoginMethod{{"browser", "Continue account in browser", false}}
 	case "grok":
 		return []LoginMethod{{"browser", "Grok account in browser", false}}
 	case "command-code":
 		return []LoginMethod{{"browser", "Command Code account in browser", false}}
+	case "auggie":
+		return []LoginMethod{{"browser", "Auggie account in browser", false}}
 	case "opencode", "opencode-v2":
 		return []LoginMethod{{"anthropic_key", "Anthropic API key", true}, {"openai_key", "OpenAI API key", true}, {"openrouter_key", "OpenRouter API key", true}, {"native", "Other native sign-in", false}}
 	case "codewhale":
 		return []LoginMethod{{"codewhale_deepseek_key", "DeepSeek API key", true}, {"codewhale_openai_key", "OpenAI API key", true}, {"codewhale_openrouter_key", "OpenRouter API key", true}}
+	case "memcode":
+		// memcode auth uses an arrow-key TUI picker, so Open terminal login launches it directly.
+		return nil
 	case "aider":
 		return []LoginMethod{{"aider_openai_key", "OpenAI API key", true}, {"aider_anthropic_key", "Anthropic API key", true}, {"aider_openrouter_key", "OpenRouter API key", true}, {"aider_deepseek_key", "DeepSeek API key", true}, {"aider_gemini_key", "Gemini API key", true}}
 	case "gemini":
@@ -92,6 +95,8 @@ func nativeLoginMethods(agentID string) []LoginMethod {
 		return []LoginMethod{{"browser", "GitHub account in browser", false}, {"device_code", "Device code", false}, {"copilot_token", "GitHub token", true}, {"native", "Other native sign-in", false}}
 	case "kimi":
 		return []LoginMethod{{"device_code_global", "Kimi account (kimi.ai)", false}, {"device_code_cn", "Kimi account (kimi.com)", false}, {"native", "Other native sign-in", false}}
+	case "openhands":
+		return []LoginMethod{{"device_code", "Device code", false}}
 	default:
 		// A plan whose login screen opens only when the user types terminalInput
 		// (Droid, Qwen, Prime Agent) has no reviewed way to reach it in a hidden
@@ -130,8 +135,10 @@ type loginOperation struct {
 	done          chan struct{}
 	terminalID    string
 	cleanupFailed bool
-	stdin         io.WriteCloser
-	codeSubmitted bool
+	// alreadyLoggedIn records Kiro reporting an existing sign-in.
+	alreadyLoggedIn bool
+	stdin           io.WriteCloser
+	codeSubmitted   bool
 	// nativeDigits holds, for each NativeOptions entry, the digit the CLI
 	// printed for it.
 	nativeDigits []string
@@ -320,6 +327,14 @@ func (s *Service) StartLoginWithOptions(ctx context.Context, agentID, method, se
 		err := cmd.Wait()
 		if op.stdin != nil {
 			_ = op.stdin.Close()
+		}
+		if err != nil && agentID == "kiro" && loginCtx.Err() == nil {
+			s.mu.Lock()
+			alreadyLoggedIn := op.alreadyLoggedIn
+			s.mu.Unlock()
+			if alreadyLoggedIn && s.probeOwnAccountSignIn(afterLogin, agentID) {
+				err = nil
+			}
 		}
 		// A successful sign-in also replaces an AO-saved key that would
 		// override it. Do that before "succeeded" is visible, so no session
@@ -548,30 +563,64 @@ type signInProber interface {
 // nativeSignInState probes agentID afresh after its native sign-in exited.
 // Without a prober, or when the probe fails, the state is unknown.
 func (s *Service) nativeSignInState(ctx context.Context, agentID string) domain.AgentAuthenticationState {
-	prober, ok := s.agents.(signInProber)
+	auth, ok := s.nativeSignInObservation(ctx, agentID)
 	if !ok {
 		return domain.AgentAuthenticationUnknown
+	}
+	return auth.State
+}
+
+func (s *Service) nativeSignInObservation(ctx context.Context, agentID string) (domain.AgentAuthenticationObservation, bool) {
+	prober, ok := s.agents.(signInProber)
+	if !ok {
+		return domain.AgentAuthenticationObservation{}, false
 	}
 	prober.InvalidateAgentAuthentication(agentID)
 	snapshot, err := prober.EnsureAgentReadiness(ctx, agentID, domain.AgentReadinessPurposeLaunch)
 	if err != nil {
-		return domain.AgentAuthenticationUnknown
+		return domain.AgentAuthenticationObservation{}, false
 	}
-	return snapshot.Authentication.State
+	return snapshot.Authentication, true
+}
+
+func (s *Service) probeOwnAccountSignIn(ctx context.Context, agentID string) bool {
+	return s.probeOwnSignInWith(ctx, agentID, func(auth domain.AgentAuthenticationObservation) bool {
+		return nativeSignInFound(auth.State) &&
+			auth.Account != nil &&
+			auth.Account.Method == domain.AgentAccountMethodAccount &&
+			auth.Account.SourceKind != domain.AgentCredentialSourceEnvironment
+	})
+}
+
+func (s *Service) probeOwnSignInWith(ctx context.Context, agentID string, accept func(domain.AgentAuthenticationObservation) bool) bool {
+	probeCtx, probeCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer probeCancel()
+	released, err := s.releaseSubscriptionKey(probeCtx, agentID)
+	if err != nil {
+		return false
+	}
+	if auth, ok := s.nativeSignInObservation(probeCtx, agentID); ok && accept(auth) {
+		return true
+	}
+	restoreCtx, restoreCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	_ = s.restoreSubscriptionKey(restoreCtx, agentID, released)
+	restoreCancel()
+	return false
 }
 
 var (
-	nativeSelectedLine = regexp.MustCompile(`(?m)^\s*[>❯●◉‣▸►]\s*([^\r\n]+?)\s*$`)
+	nativeSelectedLine = regexp.MustCompile(`(?m)^\s*[>❯●◉‣▸►→]\s*([^\r\n]+?)\s*$`)
 	// A cursor glyph may lead the highlighted entry of a numbered picker.
-	nativeNumberedLine     = regexp.MustCompile(`(?m)^\s*(?:[>❯●◉‣▸►]\s*)?([1-9])[.)]\s+([^\r\n]+?)\s*$`)
+	nativeNumberedLine     = regexp.MustCompile(`(?m)^\s*(?:[>❯●◉‣▸►→]\s*)?([1-9])[.)]\s+([^\r\n]+?)\s*$`)
 	nativeInteractiveWords = regexp.MustCompile(`(?i)\b(select|choose|enter|password|api key|token|credential)s?\b`)
 	// What may follow a numbered menu's last entry while it is still the
 	// prompt on screen: cursor glyphs, key hints, and a final input prompt
 	// holding at most the digit typed into it.
-	nativeMenuGlyphs  = regexp.MustCompile(`^[\s>❯›»?:·•●○◉*-]*$`)
-	nativeMenuPrompt  = regexp.MustCompile(`^.{0,60}[:?>❯›]\s*[1-9]?$`)
-	nativeMenuHint    = regexp.MustCompile(`(?i)(arrow|↑|↓|enter|esc|navigate|confirm|cancel|number)`)
-	nativeSecretWords = regexp.MustCompile(`(?i)(api key|token|password|secret|credential|paste|\bcode\b)`)
+	nativeMenuGlyphs     = regexp.MustCompile(`^[\s>❯›»?:·•●○◉*-]*$`)
+	nativeMenuPrompt     = regexp.MustCompile(`^.{0,60}[:?>❯›]\s*[1-9]?$`)
+	nativeMenuHint       = regexp.MustCompile(`(?i)(arrow|↑|↓|enter|esc|navigate|confirm|cancel|number)`)
+	nativeSecretWords    = regexp.MustCompile(`(?i)(api key|token|password|secret|credential|paste|\bcode\b)`)
+	nativeFollowUpPrompt = regexp.MustCompile(`(?i)(?:\b(?:paste|enter|provide|type|input)\b[^\r\n]{0,40}\b(?:api key|key|token|password|secret|credential|code)\b|^\s*(?:api key|token|password|secret|credential|code)\s*[:?>❯›])`)
 )
 
 // nativeScreenLines bounds how far above the end of the output an arrow
@@ -613,13 +662,16 @@ func nativePrompt(output string) (kind, selected string, options, digits []strin
 		}
 		return "terminal_required", "", nil, nil
 	}
+	if newest := lastTextLines(lines, 1); len(newest) > 0 && nativeFollowUpPrompt.MatchString(newest[0]) {
+		return "terminal_required", "", nil, nil
+	}
 	screen := lines[max(0, len(lines)-nativeScreenLines):]
 	for i := len(screen) - 1; i >= 0; i-- {
 		match := nativeSelectedLine.FindStringSubmatch(screen[i])
 		if match == nil || nativeNumberedLine.MatchString(screen[i]) {
 			continue // an entry of a numbered menu already answered
 		}
-		label := strings.ToLower(strings.TrimSpace(match[1]))
+		label := nativeOptionLabel(screen[i], match[1])
 		if strings.Trim(label, "0123456789") == "" {
 			continue // the digit typed into an answered numbered menu
 		}
@@ -632,6 +684,45 @@ func nativePrompt(output string) (kind, selected string, options, digits []strin
 		return "terminal_required", "", nil, nil
 	}
 	return "waiting", "", nil, nil
+}
+
+func nativeOptionLabel(line, raw string) string {
+	label := strings.TrimSpace(raw)
+	if !strings.HasPrefix(strings.TrimSpace(line), "→") {
+		return strings.ToLower(label)
+	}
+	if trimmed, ok := stripPiSelectorSuffix(label); ok {
+		label = strings.TrimSuffix(trimmed, " ✦")
+	}
+	return strings.ToLower(strings.TrimSpace(label))
+}
+
+func stripPiSelectorSuffix(label string) (string, bool) {
+	kinds := []string{" [subscription]", " [account]", " [API key]"}
+	statuses := []string{
+		" • not configured",
+		" • stored key did not resolve",
+		" • subscription configured",
+		" • account configured",
+		" • API key configured",
+	}
+	for _, kind := range kinds {
+		for _, status := range statuses {
+			if trimmed, ok := strings.CutSuffix(label, kind+status); ok {
+				return trimmed, true
+			}
+		}
+	}
+	best := -1
+	for _, kind := range kinds {
+		if idx := strings.LastIndex(label, kind+" ✓ "); idx > best {
+			best = idx
+		}
+	}
+	if best >= 0 {
+		return label[:best], true
+	}
+	return label, false
 }
 
 // lastTextLines returns up to n of the last lines that hold letters, skipping
@@ -856,7 +947,11 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 	}
 	if method == "browser" {
 		switch agentID {
-		case "kiro", "cursor", "continue", "grok", "command-code":
+		case "kiro":
+			return []string{"login", "--license", "free"}, false, nil
+		case "auggie":
+			return []string{"auth", "login", "--headless"}, false, nil
+		case "cursor", "grok", "command-code":
 			return []string{"login"}, false, nil
 		}
 	}
@@ -906,6 +1001,9 @@ func loginArgs(agentID, method string) ([]string, bool, error) {
 		case "device_code_cn":
 			return []string{"login", "--region", "mainland-cn"}, false, nil
 		}
+	}
+	if agentID == "openhands" && method == "device_code" {
+		return []string{"login"}, false, nil
 	}
 	return nil, false, apierr.Invalid("AGENT_AUTH_METHOD_UNSUPPORTED", "This harness does not support that UI login method. Use terminal login instead.", nil)
 }
@@ -1159,6 +1257,9 @@ func (w *loginOutput) Write(p []byte) (int, error) {
 	if len(w.tail) > 16*1024 {
 		w.tail = w.tail[len(w.tail)-16*1024:]
 	}
+	if w.operation.snapshot.AgentID == "kiro" && strings.Contains(strings.ToLower(w.tail), "already logged in") {
+		w.operation.alreadyLoggedIn = true
+	}
 	// Never publish a link whose query string might still be arriving.
 	end := strings.LastIndexAny(w.tail, "\r\n")
 	if end < 0 {
@@ -1192,9 +1293,28 @@ func (w *loginOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// hasQuery reports whether u carries a non-empty value for every key.
+func hasQuery(u *url.URL, keys []string) bool {
+	query := u.Query()
+	for _, key := range keys {
+		if query.Get(key) == "" {
+			return false
+		}
+	}
+	return true
+}
+
 func safeLoginURL(agentID, raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" {
+		return false
+	}
+	if rules := planByAgentID[agentID].loginURLRules; len(rules) > 0 {
+		for _, rule := range rules {
+			if u.Hostname() == rule.host && strings.HasPrefix(u.Path, rule.pathPrefix) && hasQuery(u, rule.requiredQuery) {
+				return true
+			}
+		}
 		return false
 	}
 	if agentID == "codex" {
@@ -1213,6 +1333,9 @@ func safeLoginURL(agentID, raw string) bool {
 			return true
 		}
 		return false
+	}
+	if agentID == "openhands" {
+		return u.Hostname() == "app.all-hands.dev"
 	}
 	if agentID != "claude-code" {
 		return false

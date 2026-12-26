@@ -409,6 +409,10 @@ func TestUserInputCancelledContextKeepsRequestPending(t *testing.T) {
 	if err := c.ResolveInput(context.Background(), "codex:5:other1", response); !errors.Is(err, ports.ErrChatRequestNotPending) {
 		t.Fatalf("foreign scope answered input: %v", err)
 	}
+	go func() {
+		<-parked.result
+		parked.written <- nil
+	}()
 	if err := c.ResolveInput(context.Background(), c.scopedID("1"), response); err != nil {
 		t.Fatal(err)
 	}

@@ -62,7 +62,7 @@ for line in sys.stdin:
 		t.Fatal(err)
 	}
 	resolve := func(context.Context) (string, error) { return bin, nil }
-	provider := &agentaccount.Codex{Binary: resolve, DeviceHome: device, Accounts: codexappserver.NewAccountFactoryWithResolver(resolve, logger)}
+	provider := &agentaccount.Codex{Binary: resolve, DeviceHome: device, Accounts: codexappserver.NewAccountFactoryWithResolver(resolve, "", logger)}
 	store := sqlitetest.MustOpen(t)
 	svc := agentaccounts.New(store, []ports.AgentAccountProviderCLI{provider}, root, executableAccountTerminal{}, logger)
 	var ids []string

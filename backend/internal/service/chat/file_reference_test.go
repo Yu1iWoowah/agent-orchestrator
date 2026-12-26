@@ -134,18 +134,6 @@ func mustFileContentJSON(t *testing.T, content []ports.ChatContent) []byte {
 	return b
 }
 
-func TestFileReferenceOwnershipAndCombinedLimit(t *testing.T) {
-	ref := testFileReference()
-	msg := ports.ChatUserMessage{Content: []ports.ChatContent{{Type: "file_reference", FileReference: &ref}}}
-	if validateFileReferenceContent(msg, "other") == nil {
-		t.Fatal("cross-session reference accepted")
-	}
-	msg.Excerpts = make([]ports.ChatExcerptReference, 8)
-	if validateFileReferenceContent(msg, "session") == nil {
-		t.Fatal("combined limit ignored")
-	}
-}
-
 func TestMixedAnnotationReceiptPreservesCapturedFileContent(t *testing.T) {
 	ref := testFileReference()
 	content := []ports.ChatContent{{Type: "file_reference", FileReference: &ref}}

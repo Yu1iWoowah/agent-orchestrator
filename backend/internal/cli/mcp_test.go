@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"io"
 	"strings"
 	"testing"
@@ -28,10 +29,19 @@ func TestMCPCommandServesTheTools(t *testing.T) {
 		if _, err := io.WriteString(inW, line+"\n"); err != nil {
 			t.Fatalf("write: %v", err)
 		}
-		if !replies.Scan() {
-			t.Fatalf("no reply to %s: %v", line, replies.Err())
+		for replies.Scan() {
+			var reply struct {
+				ID json.RawMessage `json:"id"`
+			}
+			if err := json.Unmarshal(replies.Bytes(), &reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply.ID != nil {
+				return replies.Text()
+			}
 		}
-		return replies.Text()
+		t.Fatalf("no reply to %s: %v", line, replies.Err())
+		return ""
 	}
 
 	send(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test"}}}`)

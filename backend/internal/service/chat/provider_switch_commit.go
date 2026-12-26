@@ -21,6 +21,8 @@ type providerSwitchSource struct {
 	// already had conversation to hand over. Switching on an untouched chat
 	// starts cleanly on the new agent without a "Switched" banner.
 	recordMarker bool
+	// planMode is the source's Plan mode, kept across a same-agent context reset.
+	planMode bool
 	// newBinding is the account the target launch resolved; nil keeps the
 	// session's existing binding.
 	newBinding *domain.ResolvedAgentAccount
@@ -84,6 +86,10 @@ func (s *Service) commitProviderSwitch(
 		if source.chatPermissions != source.permissions {
 			marker.ChatPermissionMode = source.chatPermissions
 		}
+		if request.ResetContext {
+			marker.Event = "context_reset"
+			marker.Silent = false
+		}
 		detail, _ := json.Marshal(marker)
 		switchActivity := domain.ConversationActivity{
 			ID: started.ProviderBoundary.ID + ":provider-switch", Kind: domain.ActivityKindSystem,
@@ -92,8 +98,14 @@ func (s *Service) commitProviderSwitch(
 			Detail:  detail, RequestID: strings.TrimSpace(request.IdempotencyKey),
 			ProviderItemID: started.ProviderBoundary.ID + ":provider-switch",
 		}
+		if request.ResetContext {
+			switchActivity.Summary = "New session"
+		}
 		// The target's settings are saved with the switch, so the source never
 		// resumes with them, whether the target fails or the daemon dies first.
+		if request.ResetContext {
+			started.Conversation.Settings.PlanMode = source.planMode
+		}
 		if err := s.store.CommitProviderSwitch(ctx, targetRecord, *started.ProviderBoundary, started.ControllerGeneration, started.Conversation.Settings, switchActivity, source.newBinding); err != nil {
 			return ControllerCommit{}, err
 		}

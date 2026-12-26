@@ -308,7 +308,7 @@ func TestWorkspaceIntegrationRecoveredPreparedBranchWithoutDurableSHAIsPreserved
 	}
 	runGit(t, git, childRepo, "add", "later.txt")
 	runGit(t, git, childRepo, "commit", "-m", "advance default after interrupted preparation")
-	runGit(t, git, childRepo, "update-ref", "refs/remotes/origin/main", gitOutput(t, git, childRepo, "rev-parse", "main"))
+	runGit(t, git, childRepo, "push", "origin", "main")
 	second, err := ws.CreateWorkspaceProject(context.Background(), cfg)
 	if err != nil {
 		t.Fatal(err)

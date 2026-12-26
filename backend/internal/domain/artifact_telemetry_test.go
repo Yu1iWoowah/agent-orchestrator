@@ -1,6 +1,8 @@
 package domain
 
-import "testing"
+import (
+	"testing"
+)
 
 func TestArtifactContentCategory(t *testing.T) {
 	for path, want := range map[string]string{
@@ -12,8 +14,8 @@ func TestArtifactContentCategory(t *testing.T) {
 		"clip.mov":        "video",
 		"notes.weird-ext": "other",
 		"brand.icon":      "other",
-		"Makefile":        "other",
-		".env":            "other",
+		"Makefile":        "no_extension",
+		".env":            "no_extension",
 	} {
 		got := ArtifactContentCategory(path)
 		if got != want {

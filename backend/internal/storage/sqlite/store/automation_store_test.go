@@ -196,6 +196,9 @@ func TestAutomationSessionCreateReportsWhetherSeedWasNew(t *testing.T) {
 	if err != nil || !fresh {
 		t.Fatalf("first CreateAutomationSession: fresh=%v err=%v", fresh, err)
 	}
+	if ok, err := store.SetSessionOwner(ctx, created.ID, "b", "Second bot", now); err != nil || !ok {
+		t.Fatalf("claim session: %v", err)
+	}
 	created.AutomationLaunchCompleted = true
 	if err := store.UpdateSession(ctx, created); err != nil {
 		t.Fatal(err)
@@ -204,7 +207,7 @@ func TestAutomationSessionCreateReportsWhetherSeedWasNew(t *testing.T) {
 	if err != nil || fresh {
 		t.Fatalf("retry CreateAutomationSession: fresh=%v err=%v", fresh, err)
 	}
-	if adopted.ID != created.ID || !adopted.AutomationLaunchCompleted {
+	if adopted.ID != created.ID || !adopted.AutomationLaunchCompleted || adopted.OwnerID != "b" {
 		t.Fatalf("adopted session = %+v, want completed %q", adopted, created.ID)
 	}
 }

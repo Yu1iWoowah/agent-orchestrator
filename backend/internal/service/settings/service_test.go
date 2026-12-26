@@ -45,6 +45,14 @@ func (*hibernationSettingsStore) SetAccountHandoff(context.Context, bool, time.T
 	return nil
 }
 
+func (*hibernationSettingsStore) SetArchiveOnMerge(context.Context, bool, time.Time) error {
+	return nil
+}
+
+func (*hibernationSettingsStore) SetStandaloneDefault(context.Context, domain.StandaloneDefault, time.Time) error {
+	return nil
+}
+
 func TestChatHibernationGateResetsOnDaemonBoot(t *testing.T) {
 	ctx := context.Background()
 	store := &hibernationSettingsStore{}

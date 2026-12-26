@@ -45,6 +45,9 @@ var (
 	// ErrTurnNotQueued reports a selected source that has already dispatched,
 	// settled, or been claimed by another promotion.
 	ErrTurnNotQueued = errors.New("turn is not queued")
+	// ErrTurnNotNextQueued refuses to send a queued turn now while an earlier one
+	// still waits: starting the queue sends the earliest first.
+	ErrTurnNotNextQueued = errors.New("an earlier queued turn goes first")
 	// ErrPromotionUncertain prevents automatic redelivery after the provider may
 	// have accepted guidance but AO could not durably record the result.
 	ErrPromotionUncertain = errors.New("queued turn promotion delivery is uncertain")
@@ -164,7 +167,15 @@ func (s *Service) Steer(
 		return SteerResult{}, err
 	}
 	defer release()
-	return controller.Steer(ctx, msg)
+	heard := func(bool) {}
+	if record, recordErr := s.requireChatSession(ctx, id); recordErr == nil {
+		_, heard = s.heardUser(ctx, record, msg)
+	}
+	result, err := controller.Steer(ctx, msg)
+	if err == nil {
+		heard(false)
+	}
+	return result, err
 }
 
 // RecoverSteer reads only the durable receipt. A missing controller or a changed
@@ -239,7 +250,7 @@ func (s *Service) SteerOrSend(
 		if replayed, done, err := s.replayStartingSteer(ctx, record, msg); done {
 			return replayed, err
 		}
-		turn, err := s.queueWithoutController(ctx, record, msg, false)
+		turn, err := s.queueWithoutController(ctx, record, msg, false, false)
 		if !errors.Is(err, ErrNotProvisioning) {
 			return SteerOrSendResult{Turn: turn, Duplicate: err == nil && turn.ID == ""}, err
 		}
@@ -250,7 +261,15 @@ func (s *Service) SteerOrSend(
 		return SteerOrSendResult{}, err
 	}
 	defer release()
-	return controller.SteerOrSend(ctx, msg, false)
+	heard := func(bool) {}
+	if record, recordErr := s.requireChatSession(ctx, id); recordErr == nil {
+		_, heard = s.heardUser(ctx, record, msg)
+	}
+	result, err := controller.SteerOrSend(ctx, msg, false)
+	if err == nil {
+		heard(false)
+	}
+	return result, err
 }
 
 func (s *Service) checkSteerWriter(ctx context.Context, id domain.SessionID) error {
@@ -337,9 +356,6 @@ func (s *Service) PromoteQueuedTurn(
 	if err != nil {
 		return PromoteQueuedTurnResult{}, err
 	}
-	if _, ok := controller.steerer(); !ok {
-		return PromoteQueuedTurnResult{}, ErrSteerUnsupported
-	}
 	return controller.PromoteQueuedTurn(ctx, turnID)
 }
 
@@ -353,14 +369,12 @@ func (c *Controller) steerer() (ports.ChatSteerer, bool) {
 
 // PromoteQueuedTurn reserves a durable queue item, asks the provider to absorb
 // it, then records the destination and retires the source as one store operation.
+// With no turn running it sends the item as the next turn instead, which an
+// agent that cannot steer supports too.
 func (c *Controller) PromoteQueuedTurn(
 	ctx context.Context,
 	turnID string,
 ) (PromoteQueuedTurnResult, error) {
-	steerer, ok := c.steerer()
-	if !ok {
-		return PromoteQueuedTurnResult{}, ErrSteerUnsupported
-	}
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
 	if c.handoffActive() {
@@ -378,6 +392,18 @@ func (c *Controller) PromoteQueuedTurn(
 		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
 	}
 
+	if QueuedSwitchResetsContext(source.ProviderSwitchJSON) {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: this message must wait for a fresh session", ErrSteerUnsupported)
+	}
+
+	if !c.busy() {
+		return c.startQueueLocked(ctx, turnID)
+	}
+
+	steerer, ok := c.steerer()
+	if !ok {
+		return PromoteQueuedTurnResult{}, ErrSteerUnsupported
+	}
 	target, ok := c.awaitAcknowledgedTurn(ctx)
 	if !ok {
 		return PromoteQueuedTurnResult{}, ErrNoActiveTurn
@@ -467,6 +493,70 @@ func (c *Controller) PromoteQueuedTurn(
 	return PromoteQueuedTurnResult{
 		SourceTurnID: turnID, ProviderTurnID: landed, ActivityID: activityID,
 	}, nil
+}
+
+// startQueueLocked sends the next queued turn when no turn is running, so there
+// is nothing to steer into. The queue then waits only because nothing started it:
+// a failed turn holds it, or nothing has been sent since. It starts the queue the
+// way sending a new message would, by releasing that hold and draining.
+func (c *Controller) startQueueLocked(ctx context.Context, turnID string) (PromoteQueuedTurnResult, error) {
+	next, err := c.store.NextQueuedTurn(ctx, c.conversation.ID)
+	if errors.Is(err, domain.ErrNoQueuedTurn) {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
+	}
+	if err != nil {
+		return PromoteQueuedTurnResult{}, err
+	}
+	if next.TurnID != turnID {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotNextQueued, turnID)
+	}
+	if next.Origin != domain.MessageOriginHuman && !next.AuthoredByUser {
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s", ErrTurnNotQueued, turnID)
+	}
+	// A drain would wait here and leave the message for later, so refuse it, as a
+	// send does, while the queue is still held.
+	if c.waitingForResume(ctx) {
+		return PromoteQueuedTurnResult{}, ErrControllerHandoff
+	}
+	if err := c.sendBlocked(ctx); err != nil {
+		return PromoteQueuedTurnResult{}, err
+	}
+	// A drain skips a message it cannot send and starts the next one. The user chose
+	// this one, so check it while the queue is still held.
+	if _, err := c.queuedBatchInput(ctx, []domain.QueuedTurn{next}, nil); err != nil {
+		if _, invalid := invalidBatchTurn(err); !invalid {
+			return PromoteQueuedTurnResult{}, err
+		}
+		if settleErr := c.store.SettleTurnByID(ctx, turnID, domain.TurnStateFailed, err.Error(), c.now()); settleErr != nil {
+			return PromoteQueuedTurnResult{}, settleErr
+		}
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s: %w", ErrTurnNotQueued, turnID, err)
+	}
+	if err := releaseHeldQueue(ctx, c.store, c.conversation.ID); err != nil {
+		return PromoteQueuedTurnResult{}, errors.Errorf("release held queue: %w", err)
+	}
+	if err := c.drainLocked(ctx, true); err != nil {
+		return PromoteQueuedTurnResult{}, err
+	}
+	sent, err := c.store.TurnByID(ctx, turnID)
+	if err != nil {
+		return PromoteQueuedTurnResult{}, err
+	}
+	switch sent.State {
+	case domain.TurnStateQueued:
+		// The drain can leave the queue to an agent switch, a refresh of the agent or the
+		// cleanup of a stopped turn, which sends this message once it is done.
+		c.mu.Lock()
+		accepted := c.queuedSwitchAsked || c.queuedSwitchDeferred || c.endpointRefreshInFlight
+		c.mu.Unlock()
+		if !accepted {
+			return PromoteQueuedTurnResult{}, ErrNoActiveTurn
+		}
+	case domain.TurnStateFailed, domain.TurnStateCancelled:
+		// The drain settled this message instead of sending it.
+		return PromoteQueuedTurnResult{}, errors.Errorf("%w: %s %s", ErrTurnNotQueued, turnID, sent.State)
+	}
+	return PromoteQueuedTurnResult{SourceTurnID: turnID, ProviderTurnID: sent.ProviderTurnID}, nil
 }
 
 type durableSteerRefusal struct {
@@ -595,7 +685,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 	}
 	var batch []domain.QueuedTurn
 	if err == nil && !held {
-		batch, err = c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+		batch, err = c.claimSteerBatch(ctx)
 	}
 	if errors.Is(err, domain.ErrNoQueuedTurn) {
 		batch = nil
@@ -603,7 +693,9 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		return SteerResult{}, errors.Errorf("%w: claim pending messages: %w", ErrSteerDeliveryUncertain, err)
 	}
 	providerMessage := c.withSharedSkillInstructions(ctx, msg)
-	if len(batch) > 0 {
+	if len(batch) == 0 {
+		providerMessage = c.fitAgentMessage(ctx, providerMessage)
+	} else {
 		providerMessage, err = c.queuedBatchInput(ctx, batch, &msg)
 		if err != nil {
 			if releaseErr := c.store.ReleaseQueuedBatch(context.WithoutCancel(ctx), c.conversation.ID, queuedBatchIDs(batch)); releaseErr != nil {
@@ -656,6 +748,7 @@ func (c *Controller) steerLocked(ctx context.Context, msg ports.ChatUserMessage)
 		landed = turn
 	}
 	c.reportDispatched(append(queuedClientIDs(batch), msg.ClientMessageID)...)
+	c.closeAskQuestions(context.WithoutCancel(ctx), msg)
 	providerInput := steerProviderInput{
 		Text: providerMessage.Text, Content: providerMessage.Content,
 		SourceTurnIDs: queuedBatchIDs(batch),
@@ -751,8 +844,18 @@ func (c *Controller) SteerOrSend(
 			return SteerOrSendResult{}, err
 		}
 	}
+	if c.needsEndpointRefresh() {
+		turn, err := c.sendLocked(ctx, msg, true, nil, nil, nil)
+		return SteerOrSendResult{Turn: turn}, err
+	}
 
-	batch, batchErr := c.store.ClaimQueuedBatch(ctx, c.conversation.ID, false, 0, c.now())
+	// A provider that cannot take a prompt now, such as one with a rollback
+	// unsettled, refuses this send before the queue is claimed: the queued
+	// messages never reached it, so they stay queued to go once it can.
+	if err := c.sendBlocked(ctx); err != nil {
+		return SteerOrSendResult{}, err
+	}
+	batch, batchErr := c.claimSteerBatch(ctx)
 	if errors.Is(batchErr, domain.ErrNoQueuedTurn) {
 		batch = nil
 	} else if batchErr != nil {
@@ -965,6 +1068,9 @@ func makeSteerActivity(
 		"event":  "steer",
 		"text":   msg.Text,
 		"origin": string(normalizeOrigin(msg.Origin)),
+	}
+	if msg.AuthoredByUser {
+		detail["authoredByUser"] = true
 	}
 	if msg.SenderSessionID != "" {
 		detail["senderSessionId"] = msg.SenderSessionID

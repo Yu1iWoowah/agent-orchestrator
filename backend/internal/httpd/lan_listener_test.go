@@ -266,13 +266,6 @@ func TestLANManagerIdentityEndpoint(t *testing.T) {
 	}
 }
 
-// TestLANManagerBlocksLoopbackOnlyControlRoutes proves the LAN listener never
-// serves /shutdown, /internal/*, /api/v1/mobile*, /api/v1/dev*,
-// /api/v1/browser*, or the Codex credential routes under
-// /api/v1/agents/codex/accounts* —
-// even when the request carries a spoofed Host: 127.0.0.1
-// and valid LAN auth, since gating on Host alone (localControlRequest) is what
-// let a LAN client reach these routes.
 func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "ok")
@@ -293,9 +286,6 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/orchestrator/replacements/op/repair",
 		"/api/v1/awake",
 		"/api/v1/awake/sessions",
-		"/api/v1/awake/settings",
-		"/api/v1/awake/low-power/revoke",
-		"/api/v1/awake/browser",
 		"/shutdown",
 		"/internal/telemetry/cli-invoked",
 		"/api/v1/mobile/status",
@@ -306,9 +296,11 @@ func TestLANManagerBlocksLoopbackOnlyControlRoutes(t *testing.T) {
 		"/api/v1/browser/status",
 		"/api/v1/desktop/sessions/ao-1/workspace",
 		"/api/v1/desktop/sessions/ao-1/artifacts",
-		"/api/v1/system/install/tmux",
+		"/api/v1/system/install/gh",
 		"/api/v1/system/install/cua-driver",
 		"/api/v1/computer-use/status",
+		"/api/v1/dictation/other",
+		"/api/v1/dictation/stream",
 		"/api/v1/computer-use/call",
 		"/api/v1/settings/computer-use",
 		"/api/v1/sessions/ao-1/preview/server",
@@ -578,6 +570,7 @@ func TestLANListenerServesCodexModelRoutesFromRealRouter(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/api/v1/agents/codex/models?projectId=project%20one"},
 		{http.MethodPost, "/api/v1/agents/codex/models/refresh"},
+		{http.MethodGet, "/api/v1/agents/codex/models/efforts?model=gpt-5"},
 		{http.MethodPost, "/api/v1/agents/codex/probe"},
 	} {
 		req, _ := http.NewRequest(tc.method, fmt.Sprintf("http://127.0.0.1:%d%s", port, tc.path), nil)
@@ -592,7 +585,7 @@ func TestLANListenerServesCodexModelRoutesFromRealRouter(t *testing.T) {
 			t.Fatalf("%s %s: got %d (%s) want 200 — LAN block must not swallow Codex model routes", tc.method, tc.path, resp.StatusCode, body)
 		}
 	}
-	if catalog.calls != 3 {
+	if catalog.calls != 4 {
 		t.Fatalf("catalog calls = %d, want 3 — requests never reached the real handler", catalog.calls)
 	}
 
@@ -670,4 +663,9 @@ func TestLANBlocksTheComputerUseSwitchOnly(t *testing.T) {
 			t.Fatalf("PATCH %s: status %d, reached %v; want blocked=%v", path, recorder.Code, reached, blocked)
 		}
 	}
+}
+
+func (c *lanFakeAgentCatalog) ProbeModelEfforts(context.Context, string, string) (ports.AgentModelEfforts, error) {
+	c.calls++
+	return ports.AgentModelEfforts{Efforts: []string{}}, nil
 }

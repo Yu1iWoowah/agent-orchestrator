@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
@@ -82,6 +83,11 @@ type Service struct {
 	readSeq             uint64
 	lastOrg             map[string]seenOrg
 	loginConfirmed      func(domain.AgentAccount, time.Time)
+	// defaultByProvider is the default each provider's last new session asked for.
+	defaultByProvider map[domain.AgentAccountProvider]string
+	// defaultRevision changes whenever the account a new default-account session
+	// resolves to may change.
+	defaultRevision atomic.Uint64
 
 	// identityMu serializes UpdateIdentity's read and write, so two partial
 	// updates never write back a field the other just changed.
@@ -271,6 +277,15 @@ type seenOrg struct{ id, name string }
 // List returns every account, the computer's own first per provider. refresh
 // reads identity and limits again even when the last reading is fresh.
 func (s *Service) List(ctx context.Context, refresh bool) ([]AccountView, error) {
+	return s.list(ctx, refresh)
+}
+
+// ListDisplay is List for the accounts screen.
+func (s *Service) ListDisplay(ctx context.Context, refresh bool) ([]AccountView, error) {
+	return s.list(ctx, refresh)
+}
+
+func (s *Service) list(ctx context.Context, refresh bool) ([]AccountView, error) {
 	accounts, err := s.coloredAccounts(ctx)
 	if err != nil {
 		return nil, err
@@ -534,6 +549,7 @@ func (s *Service) read(ctx context.Context, account domain.AgentAccount) *readin
 		}
 	}
 	s.readings[account.ID] = r
+	s.bumpDefaultRevision()
 	if err == nil && r.identity.SignedIn && !r.mismatch && r.identity.OrgID != "" && !account.Device() {
 		s.lastOrg[account.ID] = seenOrg{id: r.identity.OrgID, name: r.identity.OrgName}
 	}
@@ -683,8 +699,33 @@ func (s *Service) SetLoginConfirmed(confirmed func(domain.AgentAccount, time.Tim
 	s.loginConfirmed = confirmed
 }
 
-func (s *Service) notifyDefaultChanged(p domain.AgentAccountProvider) {
+// DefaultAccountRevision returns a monotonic token that changes whenever the
+// account selected for a new default-account session may change. A custom
+// endpoint never lets the default skip its sign-in check.
+func (s *Service) DefaultAccountRevision(harness domain.AgentHarness) uint64 {
+	p, ok := domain.AgentAccountProviderFor(harness)
+	if ok && s.defaultReadingExpired(p) {
+		return 0
+	}
+	return s.defaultRevision.Load() + 1
+}
+
+func (s *Service) defaultReadingExpired(p domain.AgentAccountProvider) bool {
 	s.mu.Lock()
+	def := s.defaultByProvider[p]
+	r := s.readings[def]
+	s.mu.Unlock()
+	return r.knownUnusable() && s.now().Sub(r.at) > freshFor
+}
+
+func (s *Service) bumpDefaultRevision() {
+	s.defaultRevision.Add(1)
+}
+
+func (s *Service) notifyDefaultChanged(p domain.AgentAccountProvider) {
+	s.bumpDefaultRevision()
+	s.mu.Lock()
+	delete(s.defaultByProvider, p)
 	changed := s.defaultChanged
 	s.mu.Unlock()
 	if changed != nil {
@@ -717,6 +758,12 @@ func (s *Service) newSessionAccount(ctx context.Context, p domain.AgentAccountPr
 	if err != nil {
 		return domain.AgentAccount{}, err
 	}
+	s.mu.Lock()
+	if s.defaultByProvider == nil {
+		s.defaultByProvider = map[domain.AgentAccountProvider]string{}
+	}
+	s.defaultByProvider[p] = id
+	s.mu.Unlock()
 	a, err := s.find(ctx, id)
 	if err != nil {
 		return domain.AgentAccount{}, err

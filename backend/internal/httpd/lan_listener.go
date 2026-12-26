@@ -98,6 +98,14 @@ var lanControlBlockedPrefixes = []string{
 	"/api/v1/bots/folders/init",
 	"/api/v1/bots/folders/remote",
 	"/api/v1/bots/repos/apply",
+	"/api/v1/access/tokens",
+	"/api/v1/settings/claude-in-chrome",
+	"/api/v1/agents/codex/plugins",
+	"/api/v1/agents/codex/marketplaces",
+	"/oauth/mcp",
+	"/mcp/s",
+	"/mcp/side",
+	"/api/v1/connectors/import",
 }
 
 // lanControlBlock returns 404 for any request whose path is, or is nested
@@ -116,6 +124,21 @@ func lanControlBlock(next http.Handler) http.Handler {
 
 func isLANControlBlockedRequest(method, path string) bool {
 	trimmed := strings.TrimSuffix(path, "/")
+	if strings.HasPrefix(trimmed, "/api/v1/dictation/") {
+		return true
+	}
+	// Repo setup and project repo changes write host folders with the host's gh login;
+	// a paired device may still read a project's repos.
+	if method != http.MethodGet && method != http.MethodHead {
+		if strings.HasPrefix(trimmed, "/api/v1/repo-setup/") {
+			return true
+		}
+		if rest, ok := strings.CutPrefix(trimmed, "/api/v1/projects/"); ok {
+			if parts := strings.Split(rest, "/"); len(parts) >= 2 && parts[1] == "repos" {
+				return true
+			}
+		}
+	}
 	if method != http.MethodPost || !strings.HasPrefix(trimmed, "/api/v1/agents/") || !strings.HasSuffix(trimmed, "/install") {
 		return false
 	}
@@ -146,6 +169,10 @@ func isLANControlBlockedPath(path string) bool {
 		return true
 	}
 	if strings.HasPrefix(path, "/api/v1/sessions/") && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/preview/server") {
+		return true
+	}
+	// A move takes a credential for another computer, so only this computer may start one.
+	if (strings.HasPrefix(path, "/api/v1/sessions/") || strings.HasPrefix(path, "/api/v1/projects/")) && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/move") {
 		return true
 	}
 	for _, prefix := range lanControlBlockedPrefixes {

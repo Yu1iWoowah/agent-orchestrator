@@ -289,10 +289,18 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	// OpenCode 2's shell scanner checks each command node separately (a pipeline
 	// is split, and a redirected command's resource includes its redirect), so
 	// every rule below matches a single command, never a whole pipeline.
+	//
+	// git rev-list (--output writes a file) and git cat-file (--textconv and
+	// --filters run configured commands) are not listed: a rule cannot match a
+	// literal * or ?, so an unquoted glob could expand to such an option from
+	// a file name in the checkout. git show <commit>:<path> reads files.
 	for _, resource := range []string{
 		"gh api repos/*",
 		"git diff *",
 		"git log *",
+		"git ls-tree *",
+		"git merge-base *",
+		"git rev-parse *",
 		"git show *",
 		"git status *",
 		"ao review submit *",
@@ -303,8 +311,22 @@ func reviewerPermissions(taskPromptRoot string) []permissionRule {
 	// above. Any gh api flag is denied (a positive shape, not a flag blocklist);
 	// only the review-submission endpoint is re-allowed afterwards.
 	for _, resource := range []string{
-		"gh api -*",
-		"gh api * -*",
+		// Every other gh api short option, which also covers clusters such
+		// as -iXPOST, and the long options that write, add headers, or
+		// change the host. Matching can be case-sensitive, so the uppercase
+		// short options have their own rules.
+		"gh api * -F*", "gh api * -H*", "gh api * -X*",
+		"gh api * -f*", "gh api * -h*", "gh api * -i*", "gh api * -p*", "gh api * -t*", "gh api * -x*",
+		"gh api * --cache*", "gh api * --field*", "gh api * --header*", "gh api * --hostname*",
+		"gh api * --input*", "gh api * --method*", "gh api * --raw-field*", "gh api * --verbose*",
+		// Quoting, escapes, and expansions could spell an option the rules
+		// above do not see. OpenCode reads a backslash as "/", so a slash
+		// after an option, or a word starting with "/-", is an escape.
+		"gh api *\"*", "gh api *'*", "gh api *$*", "gh api *{*", "gh api *\t*", "gh api *\n*",
+		"gh api * -*/*", "gh api * -[*", "gh api * /-*",
+		// No git argument starts with an escaped hyphen, but the shell would
+		// pass one on as an option such as --output.
+		"git * /-*", "git *\t/-*",
 		"gh api *>*",
 		"git *>*",
 		"ao review submit *>*",

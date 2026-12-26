@@ -6,6 +6,7 @@ package persistenthost
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -51,7 +52,11 @@ const (
 	// After the provider exits, its output gets this long before the pipes are
 	// closed on a descendant that still holds them.
 	providerPipeDrainDelay = 2 * time.Second
+	// detachedLimit is how long a host runs with no controller attached.
+	detachedLimit = 30 * time.Minute
 )
+
+var detachedCheckInterval = 5 * time.Second
 
 // Protocol selects the provider-wire behavior owned by the host.
 type Protocol string
@@ -89,6 +94,8 @@ const (
 	// (acp.SteerPrompt). The host admits it while the turn's prompt is active,
 	// and the turn's result is the answer of the last of its prompts to return.
 	ACPSteerPromptMetaKey = "ao.steerPrompt"
+	// ACPReplacePendingResultMetaKey atomically replaces a matching pending result receipt on continuation.
+	ACPReplacePendingResultMetaKey = "ao.replacePendingResultEventId"
 	// ACPSteerKeepsTurnMetaKey also marks a steer prompt that the agent answers
 	// at once while the turn's earlier prompt keeps the work, as Hermes'
 	// `/steer` command is. Its answer is never the turn's result: the turn
@@ -148,8 +155,16 @@ type Descriptor struct {
 	ProcessIdentity string `json:"processIdentity,omitempty"`
 }
 
+// SharedHostsEnabled is the one switch for hosts shared between sessions
+// (#11243). The Claude and Codex launches ask for a shared host only while it
+// is true; it stays false in this fork until sharing is enabled on purpose. It
+// is not a setting.
+const SharedHostsEnabled = false
+
 // Config identifies one provider process and its AO session ownership.
 type Config struct {
+	ShareCodex           bool
+	newSession           *poolRequest
 	ReconnectOnly        bool
 	SessionID            string
 	DataDir              string
@@ -164,8 +179,9 @@ type Config struct {
 // PreparedProvider is resolved only when no compatible live host can be
 // adopted. This keeps launch-only credential rotation out of reconnects.
 type PreparedProvider struct {
-	Env  []string
-	Argv []string
+	ShareClaude bool
+	Env         []string
+	Argv        []string
 }
 
 // ACPState is the connection-scoped state needed to reconstruct an ACP client
@@ -175,6 +191,8 @@ type ACPState struct {
 	InitializeResult       json.RawMessage `json:"initializeResult,omitempty"`
 	SessionResult          json.RawMessage `json:"sessionResult,omitempty"`
 	SessionID              string          `json:"sessionId,omitempty"`
+	BrowserCapability      string          `json:"browserCapability,omitempty"`
+	AOMCPURL               string          `json:"aoMcpUrl,omitempty"`
 	ActivePrompt           bool            `json:"activePrompt,omitempty"`
 	ActiveCompaction       bool            `json:"activeCompaction,omitempty"`
 	PendingCompaction      bool            `json:"pendingCompaction,omitempty"`
@@ -188,6 +206,8 @@ type ACPState struct {
 	// before it forwards the notification to the agent, so a controller sends
 	// it only when this is set.
 	KeepsClientState bool `json:"keepsClientState,omitempty"`
+	// ReplacesPendingResult says the host supports atomic ACPReplacePendingResultMetaKey handoffs.
+	ReplacesPendingResult bool `json:"replacesPendingResult,omitempty"`
 	// ClientState is the latest state a controller asked the host to keep for
 	// SessionID: what it learned from the agent's frames and needs to read
 	// later ones, such as the subagents the agent announced.
@@ -199,17 +219,24 @@ type Transport struct {
 	Delivery *DeliveryClient
 
 	LaunchCapabilityVerifier string
+	SharedCodex              bool
+	SharedClaude             bool
 	Stdin                    io.WriteCloser
 	Stdout                   io.Reader
 	Reconnected              bool
 	NextRequestID            int64
+	AOMCPURL                 string
+	ActiveTurn               bool
+	ActiveTurnThreads        []string
+	HasDetachedReplay        bool
 	ACPState                 *ACPState
 }
 
 type hello struct {
-	Version int    `json:"version"`
-	Token   string `json:"token"`
-	Action  string `json:"action"`
+	NewSession *poolRequest `json:"newSession,omitempty"`
+	Version    int          `json:"version"`
+	Token      string       `json:"token"`
+	Action     string       `json:"action"`
 	// QuickStop on a shutdown: see ShutdownQuick.
 	QuickStop  bool                       `json:"quickStop,omitempty"`
 	Deliveries []ports.ChatDeliveryLookup `json:"deliveries,omitempty"`
@@ -221,9 +248,15 @@ type helloResponse struct {
 
 	LaunchCapabilityVerifier string    `json:"launchCapabilityVerifier,omitempty"`
 	ProviderStopped          bool      `json:"providerStopped,omitempty"`
+	SharedClaude             bool      `json:"sharedClaude,omitempty"`
+	SharedCodex              bool      `json:"sharedCodex,omitempty"`
 	OK                       bool      `json:"ok"`
 	Error                    string    `json:"error,omitempty"`
 	NextRequestID            int64     `json:"nextRequestId,omitempty"`
+	AOMCPURL                 string    `json:"aoMcpUrl,omitempty"`
+	ActiveTurn               bool      `json:"activeTurn,omitempty"`
+	ActiveTurnThreads        []string  `json:"activeTurnThreads,omitempty"`
+	HasDetachedReplay        bool      `json:"hasDetachedReplay,omitempty"`
 	ACPState                 *ACPState `json:"acpState,omitempty"`
 }
 
@@ -608,9 +641,12 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 		if err := validateDescriptor(cfg, d); err != nil && hostMayBeAlive(d) {
 			return nil, err
 		}
-		transport, attachErr := attach(ctx, d, true)
+		transport, attachErr := attachSession(ctx, d, true, cfg.newSession)
 		if attachErr == nil {
 			return transport, nil
+		}
+		if errors.Is(attachErr, ErrNotRunning) && cfg.newSession != nil {
+			return nil, ErrNotRunning
 		}
 		if errors.Is(attachErr, ErrAttached) {
 			// Desktop updater handoff can briefly start the replacement daemon
@@ -625,7 +661,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 					return nil, ctx.Err()
 				case <-timer.C:
 				}
-				transport, attachErr = attach(ctx, d, true)
+				transport, attachErr = attachSession(ctx, d, true, cfg.newSession)
 				if attachErr == nil {
 					return transport, nil
 				}
@@ -662,16 +698,21 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 	if !info.IsDir() {
 		return nil, hostStartError{err: errors.Errorf("chat host workdir %q is not a directory", cfg.Workdir)}
 	}
+	share := cfg.ShareCodex
 	if cfg.Prepare != nil {
 		prepared, err := cfg.Prepare(ctx)
 		if err != nil {
 			return nil, err
 		}
+		share = share || prepared.ShareClaude
 		cfg.Env = prepared.Env
 		cfg.Argv = prepared.Argv
 	}
 	if len(cfg.Argv) == 0 {
 		return nil, errors.New("chat host start requires provider argv")
+	}
+	if share {
+		return connectPool(ctx, cfg)
 	}
 	if err := spawnDetached(ctx, cfg); err != nil {
 		return nil, hostStartError{err: err}
@@ -687,7 +728,7 @@ func ConnectOrStart(ctx context.Context, cfg Config) (*Transport, error) {
 			if compatibleErr := validateDescriptor(cfg, d); compatibleErr != nil {
 				return nil, compatibleErr
 			}
-			transport, attachErr := attach(ctx, d, false)
+			transport, attachErr := attachSession(ctx, d, false, cfg.newSession)
 			if attachErr == nil {
 				return transport, nil
 			}
@@ -764,7 +805,7 @@ func Reconcile(ctx context.Context, dataDir string, keep map[string]struct{}) er
 	return errors.Join(errs...)
 }
 
-func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, error) {
+func attachSession(ctx context.Context, d Descriptor, reconnected bool, newSession *poolRequest) (*Transport, error) {
 	if d.Version != ProtocolVersion {
 		return nil, errors.Errorf("%w: host=%d daemon=%d", ErrIncompatible, d.Version, ProtocolVersion)
 	}
@@ -782,7 +823,7 @@ func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, er
 	}
 	finishHandshake := bindConnToContext(handshakeCtx, conn)
 	reader := bufio.NewReader(conn)
-	if err := json.NewEncoder(conn).Encode(hello{Version: ProtocolVersion, Token: d.Token, Action: "attach"}); err != nil {
+	if err := json.NewEncoder(conn).Encode(hello{Version: ProtocolVersion, Token: d.Token, Action: "attach", NewSession: newSession}); err != nil {
 		_ = conn.Close()
 		return nil, finishHandshake(err)
 	}
@@ -803,6 +844,8 @@ func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, er
 	if !response.OK {
 		_ = conn.Close()
 		switch response.Error {
+		case ErrNotRunning.Error():
+			return nil, ErrNotRunning
 		case ErrAttached.Error():
 			return nil, ErrAttached
 		case ErrUnauthorized.Error():
@@ -814,8 +857,12 @@ func attach(ctx context.Context, d Descriptor, reconnected bool) (*Transport, er
 	return &Transport{
 		Delivery:                 &DeliveryClient{descriptor: d},
 		LaunchCapabilityVerifier: response.LaunchCapabilityVerifier,
-		Stdin:                    conn, Stdout: reader, Reconnected: reconnected,
-		NextRequestID: response.NextRequestID, ACPState: response.ACPState,
+		SharedClaude:             response.SharedClaude, SharedCodex: response.SharedCodex,
+		Stdin: conn, Stdout: reader, Reconnected: reconnected && newSession == nil,
+		NextRequestID: response.NextRequestID, AOMCPURL: response.AOMCPURL,
+		ActiveTurn: response.ActiveTurn, ActiveTurnThreads: response.ActiveTurnThreads,
+		HasDetachedReplay: response.HasDetachedReplay,
+		ACPState:          response.ACPState,
 	}, nil
 }
 
@@ -1136,11 +1183,11 @@ func Run(ctx context.Context, cfg Config) error {
 	defer clearSpawnRecord(cfg.DataDir, cfg.SessionID, os.Getpid())
 	token, err := randomToken()
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	defer func() { _ = listener.Close() }()
 
@@ -1156,11 +1203,11 @@ func Run(ctx context.Context, cfg Config) error {
 	configureProviderProcess(child)
 	stdin, err := child.StdinPipe()
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	stdout, err := child.StdoutPipe()
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	// The adapter's stderr is the only record of why a turn went silent. Keep it
 	// beside the descriptor instead of discarding it.
@@ -1171,7 +1218,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	closeProviderTree, err := startProviderProcess(child)
 	if err != nil {
-		return err
+		return errors.WithStack(err)
 	}
 	// The job owns descendants even if the direct provider exits first. Close
 	// it before waiting for inherited pipes and releasing the host lock.
@@ -1190,10 +1237,14 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	if err := writeDescriptor(cfg.DataDir, d); err != nil {
 		_ = killProviderProcess(context.WithoutCancel(ctx), child)
-		return err
+		return errors.WithStack(err)
 	}
 	path, _ := descriptorPath(cfg.DataDir, cfg.SessionID)
-	defer func() { _ = os.Remove(path) }()
+	defer func() {
+		if current, err := readDescriptor(cfg.DataDir, cfg.SessionID); err == nil && current.Token == token {
+			_ = os.Remove(path)
+		}
+	}()
 
 	h := &host{
 		launchCapabilityVerifier: capabilityVerifierForEnv(cfg.Env),
@@ -1211,19 +1262,26 @@ func Run(ctx context.Context, cfg Config) error {
 		h.acp, err = newACPRelay(ctx, filepath.Join(filepath.Dir(path), "acp-prompt.journal"))
 		if err != nil {
 			_ = killProviderProcess(context.WithoutCancel(ctx), child)
-			return err
+			return errors.WithStack(err)
 		}
 		h.acp.delivery = h.delivery
 		defer func() { _ = h.acp.close(context.WithoutCancel(ctx)) }()
 	}
 	h.compactionDataDir = cfg.DataDir
 	h.compaction = h.compactionScope(cfg.DataDir)
+	if cfg.Protocol == protocolCodexPool || cfg.Protocol == protocolClaudePool {
+		h.pool = newProviderPool(h, filepath.Dir(cfg.DataDir), d)
+		defer h.pool.close()
+	}
 	h.cond = sync.NewCond(&h.mu)
 	providerDone := make(chan error, 1)
 	go func() { providerDone <- h.forwardProvider(stdout) }()
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	defer stopWatch()
+	if h.pool == nil {
+		go h.watchDetached(watchCtx, cfg.DataDir, cfg.SessionID, detachedCheckInterval)
+	}
 	if h.acp != nil {
-		watchCtx, stopWatch := context.WithCancel(ctx)
-		defer stopWatch()
 		go h.watchPromptStall(watchCtx)
 	}
 	acceptDone := make(chan error, 1)
@@ -1298,7 +1356,7 @@ func Run(ctx context.Context, cfg Config) error {
 		h.beginShutdown()
 		if err != nil && !errors.Is(err, net.ErrClosed) {
 			_ = killProviderProcess(context.WithoutCancel(ctx), child)
-			return err
+			return errors.WithStack(err)
 		}
 	}
 	_ = listener.Close()
@@ -1354,16 +1412,20 @@ type host struct {
 	stdin                    io.WriteCloser
 	token                    string
 	acp                      *acpRelay
+	pool                     *providerPool
 
 	mu               sync.Mutex
 	cond             *sync.Cond
 	client           net.Conn
 	clientGeneration uint64
+	detachedSince    time.Time
 	detached         [][]byte
 	detachedBytes    int
 	pendingRequests  map[string]*pendingRequest
 	pendingOrder     []string
 	maxRequestID     int64
+	aoMCPURL         string
+	activeTurns      map[string]struct{}
 	shutdown         chan struct{}
 	shutdownOnce     sync.Once
 	quickStop        atomic.Bool // set before shutdown closes; see ShutdownQuick
@@ -1431,7 +1493,15 @@ func (h *host) handle(conn net.Conn) {
 		_ = conn.Close()
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(request.Token), []byte(h.token)) != 1 {
+	if h.pool != nil {
+		session, err := h.pool.session(request)
+		if err != nil {
+			_ = json.NewEncoder(conn).Encode(helloResponse{Error: err.Error()})
+			_ = conn.Close()
+			return
+		}
+		h = session
+	} else if subtle.ConstantTimeCompare([]byte(request.Token), []byte(h.token)) != 1 {
 		_ = json.NewEncoder(conn).Encode(helloResponse{Error: ErrUnauthorized.Error()})
 		_ = conn.Close()
 		return
@@ -1524,7 +1594,26 @@ func (h *host) handle(conn net.Conn) {
 	h.admissionMu.Unlock()
 	h.clientGeneration++
 	generation := h.clientGeneration
-	response := helloResponse{OK: true, NextRequestID: h.maxRequestID, LaunchCapabilityVerifier: h.launchCapabilityVerifier}
+	_, shared := h.stdin.(*pooledSession)
+	if shared {
+		stop := context.AfterFunc(h.ctx, func() { _ = conn.Close() })
+		defer stop()
+	}
+	var activeTurnThreads []string
+	if len(h.activeTurns) > 0 {
+		activeTurnThreads = make([]string, 0, len(h.activeTurns))
+		for threadID := range h.activeTurns {
+			activeTurnThreads = append(activeTurnThreads, threadID)
+		}
+		slices.Sort(activeTurnThreads)
+	}
+	response := helloResponse{
+		OK: true, NextRequestID: h.maxRequestID, LaunchCapabilityVerifier: h.launchCapabilityVerifier,
+		AOMCPURL: h.aoMCPURL, ActiveTurn: len(activeTurnThreads) > 0,
+		ActiveTurnThreads: activeTurnThreads,
+		HasDetachedReplay: len(h.detached) > 0,
+		SharedCodex:       shared && h.acp == nil, SharedClaude: shared && h.acp != nil,
+	}
 	if h.acp != nil {
 		response.ACPState = h.acp.snapshot()
 	}
@@ -1619,6 +1708,7 @@ func (h *host) observeClientFrame(frame []byte) {
 	var value struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
 	}
 	if json.Unmarshal(frame, &value) != nil || len(value.ID) == 0 {
 		return
@@ -1629,6 +1719,11 @@ func (h *host) observeClientFrame(frame []byte) {
 		var id int64
 		if json.Unmarshal(value.ID, &id) == nil && id > h.maxRequestID {
 			h.maxRequestID = id
+		}
+		if value.Method == "thread/start" || value.Method == "thread/resume" || value.Method == "thread/fork" {
+			if aoURL, configured := codexAOMCPURL(value.Params); configured {
+				h.aoMCPURL = aoURL
+			}
 		}
 		return
 	}
@@ -1644,6 +1739,55 @@ func (h *host) observeClientFrame(frame []byte) {
 	}
 }
 
+func codexAOMCPURL(params json.RawMessage) (string, bool) {
+	if len(params) == 0 {
+		return "", false
+	}
+	var payload struct {
+		Config struct {
+			MCPServers map[string]struct {
+				URL string `json:"url"`
+			} `json:"mcp_servers"`
+		} `json:"config"`
+	}
+	if json.Unmarshal(params, &payload) != nil || payload.Config.MCPServers == nil {
+		return "", false
+	}
+	ao, ok := payload.Config.MCPServers["ao"]
+	if !ok {
+		return "", true
+	}
+	return strings.TrimSpace(ao.URL), true
+}
+
+func (h *host) observeProviderFrameLocked(frame []byte) {
+	if !bytes.Contains(frame, []byte(`"turn/`)) && !bytes.Contains(frame, []byte(`"thread/closed"`)) {
+		return
+	}
+	var value struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}
+	if json.Unmarshal(frame, &value) != nil || value.Method == "" {
+		return
+	}
+	var params struct {
+		ThreadID string `json:"threadId"`
+	}
+	if json.Unmarshal(value.Params, &params) != nil || params.ThreadID == "" {
+		return
+	}
+	switch value.Method {
+	case "turn/started":
+		if h.activeTurns == nil {
+			h.activeTurns = make(map[string]struct{})
+		}
+		h.activeTurns[params.ThreadID] = struct{}{}
+	case "turn/completed", "thread/closed":
+		delete(h.activeTurns, params.ThreadID)
+	}
+}
+
 func (h *host) detach(conn net.Conn) {
 	h.mu.Lock()
 	if h.client == conn {
@@ -1653,6 +1797,43 @@ func (h *host) detach(conn net.Conn) {
 	}
 	h.mu.Unlock()
 	_ = conn.Close()
+}
+
+// watchDetached stops the host while no controller is attached, once its
+// descriptor is gone or names another host, or after detachedLimit.
+func (h *host) watchDetached(ctx context.Context, dataDir, sessionID string, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	h.mu.Lock()
+	if h.detachedSince.IsZero() {
+		h.detachedSince = time.Now()
+	}
+	h.mu.Unlock()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		h.mu.Lock()
+		attached := h.client != nil
+		if attached {
+			h.detachedSince = time.Now()
+		}
+		h.mu.Unlock()
+		if attached {
+			continue
+		}
+		d, err := readDescriptor(dataDir, sessionID)
+		lost := errors.Is(err, os.ErrNotExist) || err == nil && d.Token != h.token
+		h.mu.Lock()
+		if h.client != nil {
+			h.detachedSince = time.Now()
+		} else if lost || time.Since(h.detachedSince) >= detachedLimit {
+			h.shutdownOnce.Do(func() { close(h.shutdown) })
+		}
+		h.mu.Unlock()
+	}
 }
 
 // deliverProviderFrameLocked routes one adapter frame to the attached
@@ -1667,6 +1848,11 @@ func (h *host) deliverProviderFrameLocked(frame []byte, retainedByACP bool) {
 		}
 	}
 	for h.client == nil && h.detachedBytes+len(frame) > maxDetachedBytes {
+		select {
+		case <-h.shutdown:
+			return
+		default:
+		}
 		h.cond.Wait()
 	}
 	if h.client != nil {
@@ -1752,45 +1938,53 @@ func (h *host) forwardProvider(stdout io.Reader) error {
 	reader := bufio.NewReader(stdout)
 	for {
 		frame, err := reader.ReadBytes('\n')
-		if len(frame) > 0 {
-			// ACP admission, raw evidence and the watchdog share this lock.
-			// The order is h.mu then delivery.mu, with provider writes outside.
-			if h.acp != nil {
-				h.mu.Lock()
+		if len(frame) > 0 && h.pool != nil {
+			h.pool.dispatch(frame)
+		} else if len(frame) > 0 {
+			if receiveErr := h.receive(frame); receiveErr != nil {
+				return receiveErr
 			}
-			if h.delivery != nil {
-				if err := h.delivery.observe(frame); err != nil {
-					_, _ = fmt.Fprintln(os.Stderr, "chat delivery evidence unavailable; provider forwarding continues")
-				}
-			}
-			if h.acp == nil {
-				h.mu.Lock()
-			}
-			retainedByACP := false
-			if h.acp != nil {
-				var relayErr error
-				frame, retainedByACP, relayErr = h.acp.providerFrame(
-					h.ctx, frame, h.clientGeneration, h.client != nil,
-				)
-				if relayErr != nil {
-					h.mu.Unlock()
-					return relayErr
-				}
-			}
-			if len(frame) == 0 {
-				h.mu.Unlock()
-				if err != nil {
-					return err
-				}
-				continue
-			}
-			h.deliverProviderFrameLocked(frame, retainedByACP)
-			h.mu.Unlock()
 		}
 		if err != nil {
 			return err
 		}
 	}
+}
+
+func (h *host) receive(frame []byte) error {
+	// ACP admission, raw evidence and the watchdog share this lock.
+	// The order is h.mu then delivery.mu, with provider writes outside.
+	if h.acp != nil {
+		h.mu.Lock()
+	}
+	if h.delivery != nil {
+		if err := h.delivery.observe(frame); err != nil {
+			_, _ = fmt.Fprintln(os.Stderr, "chat delivery evidence unavailable; provider forwarding continues")
+		}
+	}
+	if h.acp == nil {
+		h.mu.Lock()
+	}
+	defer h.mu.Unlock()
+	select {
+	case <-h.shutdown:
+		return nil
+	default:
+	}
+	retained := false
+	if h.acp != nil {
+		var err error
+		frame, retained, err = h.acp.providerFrame(h.ctx, frame, h.clientGeneration, h.client != nil)
+		if err != nil {
+			return err
+		}
+	} else {
+		h.observeProviderFrameLocked(frame)
+	}
+	if len(frame) > 0 {
+		h.deliverProviderFrameLocked(frame, retained)
+	}
+	return nil
 }
 
 func serverRequestID(frame []byte) (string, bool) {

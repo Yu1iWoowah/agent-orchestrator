@@ -56,7 +56,7 @@ func (s *Service) configureAgentSettingsController(c *Controller) {
 // QueueAgentSettings pins the admitted generation throughout acceptance and
 // execution without counting its own request as provider activity.
 func (s *Service) QueueAgentSettings(ctx context.Context, op domain.AgentSettingsOperation) (domain.AgentSettingsOperation, error) {
-	c, release, err := s.admitControllerWork(ctx, op.SessionID, true, controllerIntake)
+	c, release, err := s.admitControllerWork(ctx, op.SessionID, wakeForWork, controllerIntake)
 	if err != nil {
 		return domain.AgentSettingsOperation{}, err
 	}

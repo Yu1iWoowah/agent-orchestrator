@@ -3,6 +3,7 @@ package chat_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -407,8 +408,9 @@ func TestSettingsSchedulerBusyDefersSettersAndPrecedesQueuedRelay(t *testing.T) 
 	if conv.sent[0].Settings.Model != "" || conv.sent[1].Settings.Model != "new-model" || conv.sent[1].Settings.FastMode != domain.AgentFastOff {
 		t.Fatalf("busy or next wire changed incorrectly: %+v", conv.sent)
 	}
+	// Codex reads Orchestrator text from one overflow file (#11808); its pointer lists both in order.
 	batch := parseDeliveredBatch(t, conv.sent[1].Text)
-	if len(batch) != 2 || batch[0].Text != "queued unchanged" || batch[1].Text != "relay unchanged" {
+	if len(batch) != 1 || !strings.HasSuffix(batch[0].Text, "for the full text of 2 updates:\n- queued unchanged\n- relay unchanged") {
 		t.Fatalf("messages changed or lost: %+v", batch)
 	}
 }

@@ -14,12 +14,22 @@ listed as one artifact.
 
 ## What belongs in the artifact directory
 
-- A finished deliverable the user asked for or will open directly: a document,
-  page, dashboard, image, video, dataset, or export.
+- A durable file the human asked for or a finished output the human needs
+  to review to make a decision, such as a preview clip, demo or comparison page.
+  An orchestrator instruction counts as a user request only when it says the
+  human asked for that output.
 - Files a deliverable needs to work, such as images a page links to. Keep the
-  relative links between them intact.
+  relative links between them intact. Register and attach only the entry file
+  unless the user also asked for a supporting file as a separate deliverable.
 
-Everything else is working material and goes in the system temp directory unless
+For local and cloud HTML, embed small assets and use relative links for large
+media. Download saves only the selected file. For offline use, provide a
+self-contained file or a single archive with the page and its dependencies
+in the same relative layout.
+
+Only sessions with a registered deliverable may store an unregistered
+diagnostic needed for a [failure attachment](report.md).
+Other working material goes in the system temp directory unless
 the user asked for it: frames and partial renders, drafts, downloaded inputs,
 caches, build output, logs, and the scripts that generate the deliverable. Do not
 write deliverables into the git workspace, even temporarily or under `docs/` or
@@ -43,7 +53,7 @@ ao artifact add report.html
 
 - **Edits** need no command. AO records new versions on its own.
 - **A renamed or moved file** stays registered and keeps its version history and share link. Rename it with `mv` in the artifact directory.
-- **A copied file** is a new file, so run `ao artifact add` on the copy if it is a deliverable.
+- **A copied file** is a new file. Link the worker's original deliverable instead of copying it to your artifact directory.
 - **Supporting files**, such as a page's images, stay unregistered.
 
 The command prints how many files stay unlisted and names the ones at the root

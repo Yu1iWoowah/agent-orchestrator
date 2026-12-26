@@ -284,6 +284,139 @@ records:
 			want: ports.AgentAuthStatusUnknown,
 		},
 		{
+			name: "account login grant",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: tok-account
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusConfigured,
+		},
+		{
+			name: "account login grant without a token",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: ""
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account grant with unsupported payload version",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 2
+      token: tok-account
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account grant with a quoted payload version",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: "1"
+      token: tok-account
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account grant with a quoted document version",
+			store: `
+version: "1"
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: tok-account
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account grant without payload version",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      token: tok-account
+      issuer: https://platform.deepseek.com
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account grant without an issuer",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: tok-account
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account grant with an invalid issuer",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: grant
+    payload:
+      version: 1
+      token: tok-account
+      issuer: not-a-url
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account device record only",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/device:
+    kind: grant
+    payload:
+      id: 3b6f3f0e-8f64-4f0e-9c5e-0a3f4b8f6d11
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
+			name: "account record of the wrong kind",
+			store: `
+version: 1
+records:
+  deepseek-account-platform/default:
+    kind: api-key
+    key: sk-live
+`,
+			want: ports.AgentAuthStatusUnknown,
+		},
+		{
 			// The pre-release flat layout. Harness refuses to load a document
 			// with no `version: 1`, and the failure takes its whole credentials
 			// service down, so reading this as authorization would badge the

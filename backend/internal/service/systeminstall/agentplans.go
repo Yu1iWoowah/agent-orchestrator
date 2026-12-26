@@ -11,6 +11,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -55,6 +56,8 @@ var agentDocumentationURLs = map[Target]string{
 	TargetMastraCode:  "https://github.com/mastra-ai/mastra/tree/8a0fd46222d8737e4c369291a3efa59e632aadbd/mastracode",
 	TargetDockerAgent: "https://docs.docker.com/ai/docker-agent/getting-started/installation/",
 	TargetHermes:      "https://github.com/NousResearch/hermes-agent",
+	TargetPerplexity:  "https://github.com/perplexityai/perplexity",
+	TargetFreebuff:    "https://www.npmjs.com/package/freebuff",
 }
 
 func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation) []Plan {
@@ -163,7 +166,11 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 			}
 			plans = []Plan{plan}
 		case "darwin", "linux":
-			plans = []Plan{s.planShellInstaller(target, "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh", "bash")}
+			plan := s.planShellInstaller(target, "https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh", "bash")
+			if plan.Script != nil {
+				plan.Script.Env = []string{"CONFIGURE=false"}
+			}
+			plans = []Plan{plan}
 		default:
 			plans = []Plan{manualPlan(target, "Goose publishes this installer for macOS and Linux only.", agentDocumentationURLs[target])}
 		}
@@ -255,10 +262,11 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 			agentDocumentationURLs[target],
 		)}
 	case TargetUnreal:
-		plans = []Plan{{
-			Target: target, Unsupported: true, Method: "manual",
-			Reason: "Unreal Agent is built into Orchestrator; update Orchestrator to update the harness.",
-		}}
+		reason := "Unreal Agent is built into Orchestrator; update Orchestrator to update the harness."
+		if !domain.HarnessUnreal.BuiltInOn(s.goos) {
+			reason = "Unreal Agent is available only in Orchestrator for macOS and Linux."
+		}
+		plans = []Plan{{Target: target, Unsupported: true, Method: "manual", Reason: reason}}
 	case TargetMiMoCode:
 		plans = []Plan{s.planNPM(target, "@mimo-ai/cli")}
 	case TargetDeepSeek:
@@ -298,6 +306,10 @@ func (s requestPlanner) agentMethodPlans(target Target, operation AgentOperation
 		if s.goos == "darwin" || s.goos == "linux" {
 			plans = []Plan{s.planBrew(target, "hermes-agent"), plans[0]}
 		}
+	case TargetFreebuff:
+		plans = []Plan{s.planNPM(target, "freebuff")}
+	case TargetPerplexity:
+		plans = []Plan{s.officialByOS(target, "https://releases.perplexity.ai/install.sh", "sh", "https://releases.perplexity.ai/install.ps1", agentDocumentationURLs[target])}
 	case TargetCommandCode:
 		plans = []Plan{s.planNPM(target, "command-code")}
 	default:
@@ -421,7 +433,7 @@ func (s requestPlanner) planForOperation(plan Plan, operation AgentOperation) Pl
 		case "winget":
 			plan.Command = append(plan.Command, "--force")
 		case "uv":
-			plan.Command = []string{"uv", "tool", "install", plan.Package, "--force", "--reinstall"}
+			plan.Command = append(plan.Command, "--force", "--reinstall")
 		case "pipx":
 			plan.Command = []string{"pipx", "install", "--force", plan.Package}
 		case "bun":
@@ -560,6 +572,7 @@ var vendorUpdateCommands = map[Target][]string{
 	TargetOpencode:   {"opencode", "upgrade", "--method", "curl"},
 	TargetGoose:      {"goose", "update"},
 	TargetHermes:     {"hermes", "update", "--yes"},
+	TargetPerplexity: {"perplexity", "update"},
 	TargetKimchi:     {"kimchi", "update", "self", "--force"},
 	TargetOMP:        {"omp", "update"},
 	TargetAutohand:   {"autohand", "update"},

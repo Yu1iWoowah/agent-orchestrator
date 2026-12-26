@@ -72,6 +72,15 @@ type Manager interface {
 	// Remove unregisters a project, stopping its sessions and reclaiming
 	// managed workspaces.
 	Remove(ctx context.Context, id domain.ProjectID) (RemoveResult, error)
+	// ListRepos, AddRepo, UpdateRepo and RemoveRepo manage the repos of a
+	// project in either Orchestrator mode.
+	ListRepos(ctx context.Context, id domain.ProjectID) ([]WorkspaceRepo, error)
+	AddRepo(ctx context.Context, id domain.ProjectID, in AddRepoInput) (Project, error)
+	UpdateRepo(ctx context.Context, id domain.ProjectID, name string, in UpdateRepoInput) (Project, error)
+	RemoveRepo(ctx context.Context, id domain.ProjectID, name string) (Project, error)
+	// SetBot edits a project's V2 identity: name, color, objective and
+	// whether the user has seen the "Name your bot" card.
+	SetIdentity(ctx context.Context, id domain.ProjectID, in SetIdentityInput) (Project, error)
 }
 
 // SessionTeardowner is the narrow session-service surface project removal
@@ -95,6 +104,11 @@ type Service struct {
 	defaultHarness  domain.AgentHarness
 	logger          *slog.Logger
 	withProjectGate func(context.Context, domain.ProjectID, func(context.Context) error) error
+	preferredAgent  func(context.Context) domain.AgentHarness
+	dataDir         string
+	projectFiles    FilesWriter
+	supportsChat    func(domain.AgentHarness) bool
+	mode            func(context.Context) (domain.OrchestratorMode, error)
 
 	delegationPolicyChanged func(domain.ProjectID, domain.HCGDelegationPolicySnapshot)
 	milestones              ports.InstallMilestones
@@ -134,6 +148,25 @@ type Deps struct {
 	// GitHubRepos resolves a github.com origin to its current owner/name so
 	// Get can report CanonicalRepo after a rename. Left nil, it is omitted.
 	GitHubRepos ports.GitHubRepositoryResolver
+	// PreferredAgent ranks this machine's agents the way the desktop does
+	// (installed and signed in first, then AO's priority) and returns the top
+	// one, or "" when AO has found no launchable agent installed. A new project
+	// gets it for any role it names no agent for; when it returns "", those
+	// roles stay empty so session start can fill them once an agent is
+	// installed. Left nil, DefaultHarness is used.
+	PreferredAgent func(context.Context) domain.AgentHarness
+	// DataDir is where Orchestrator creates the roots it owns
+	// (<DataDir>/projects/<id>). Left empty, owned roots cannot be made.
+	DataDir string
+	// ProjectFiles rewrites REPOS.md and OBJECTIVE.md in a project's live
+	// orchestrator folders. Left nil, only the owned root's copy is written.
+	ProjectFiles FilesWriter
+	// SupportsChat reports whether an agent has a Chat driver, so a project
+	// whose orchestrator agent has none is not shown as an Orchestrator V2
+	// orchestrator. Left nil, every agent counts as supported.
+	SupportsChat func(domain.AgentHarness) bool
+	// OrchestratorMode is the V1/V2 setting; left nil, it is V1.
+	OrchestratorMode func(context.Context) (domain.OrchestratorMode, error)
 }
 
 // New returns a project service backed by the given durable store.
@@ -155,6 +188,11 @@ func NewWithDeps(d Deps) *Service {
 		defaultHarness:  defaultHarness,
 		logger:          d.Logger,
 		withProjectGate: d.WithProjectGate,
+		preferredAgent:  d.PreferredAgent,
+		dataDir:         d.DataDir,
+		projectFiles:    d.ProjectFiles,
+		supportsChat:    d.SupportsChat,
+		mode:            d.OrchestratorMode,
 
 		delegationPolicyChanged: d.DelegationPolicyChanged,
 		milestones:              d.Milestones,
@@ -176,6 +214,7 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 		return nil, apierr.Internal("PROJECTS_LIST_FAILED", "Failed to load projects")
 	}
 	out := make([]Summary, 0, len(projects))
+	views := m.identities(projects)
 	for _, row := range projects {
 		folderMissing := false
 		exists, err := folderExists(row.Path)
@@ -192,7 +231,11 @@ func (m *Service) List(ctx context.Context) ([]Summary, error) {
 			SessionPrefix:     resolveSessionPrefix(row),
 			OrchestratorAgent: row.Config.Orchestrator.Harness,
 			FolderMissing:     folderMissing,
+			RootManaged:       row.RootManaged,
 		})
+		if view, ok := views[row.ID]; ok {
+			out[len(out)-1].Identity = &view
+		}
 		if pauser, ok := m.sessions.(autoSpawnPauser); ok {
 			out[len(out)-1].AutoSpawnPauses = pauser.AutoSpawnPauses(ctx, row)
 		}
@@ -219,6 +262,11 @@ func (m *Service) Get(ctx context.Context, id domain.ProjectID) (GetResult, erro
 			return GetResult{}, apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load workspace repositories")
 		}
 		p.WorkspaceRepos = workspaceReposFromRecords(row.Path, repos)
+	}
+	if projects, err := m.store.ListProjects(ctx); err == nil {
+		if view, ok := m.identities(projects)[row.ID]; ok {
+			p.Identity = &view
+		}
 	}
 	canonical := m.canonicalGitHubRepo(ctx, p.Repo)
 	p.CanonicalRepo, p.CanonicalRepoID, p.CanonicalOwnerAvatarURL = canonical.FullName, canonical.ID, canonical.OwnerAvatarURL
@@ -279,6 +327,9 @@ func (m *Service) canonicalGitHubRepo(ctx context.Context, origin string) ports.
 // check and the store write — two concurrent calls for the same path would both
 // pass FindProjectByPath and then race on those mutations.
 func (m *Service) Add(ctx context.Context, in AddInput) (Project, error) {
+	if strings.TrimSpace(in.Path) == "" && (in.Name != nil || in.Repos != nil) {
+		return m.addOwned(ctx, in)
+	}
 	path, err := normalizePath(in.Path)
 	if err != nil {
 		return Project{}, err
@@ -894,9 +945,18 @@ func (m *Service) UpdateSettings(ctx context.Context, id domain.ProjectID, in Up
 	if err := in.Config.ValidateCanonicalRepository(row.RepoOriginURL); err != nil {
 		return Project{}, apierr.Invalid("INVALID_PROJECT_CONFIG", err.Error(), nil)
 	}
+	// Routine runs are kept by routine id, so the same locked check as SetConfig.
+	m.addMu.Lock()
+	defer m.addMu.Unlock()
+	if err := m.routineIDsFree(ctx, string(id), in.Config.Routines); err != nil {
+		return Project{}, err
+	}
+	if err := m.refuseAgentAccessChange(ctx, string(id), in.Config); err != nil {
+		return Project{}, err
+	}
 	updated, err := m.store.UpdateProjectSettings(ctx, string(id), inDisplayName, in.Config)
 	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
+		return Project{}, configWriteError(err, "PROJECT_SETTINGS_UPDATE_FAILED", "Failed to update project settings")
 	}
 	if !updated {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
@@ -1082,8 +1142,10 @@ func (m *Service) projectFromRow(ctx context.Context, row domain.ProjectRecord) 
 		DefaultBranch: defaultBranch,
 		Agent:         string(m.defaultHarness),
 		FolderMissing: folderMissing,
+		RootManaged:   row.RootManaged,
 	}
 	p.Config = projectConfigPtr(row.Config)
+	p.ConfigRevision = row.ConfigRevision
 	return p
 }
 
@@ -1364,11 +1426,12 @@ func (m *Service) ForgetPermissions(ctx context.Context, id domain.ProjectID) (P
 func (m *Service) storePermissions(ctx context.Context, id domain.ProjectID, permissions domain.PermissionMode) (Project, error) {
 	row, ok, err := m.store.SetProjectPermissions(ctx, string(id), permissions)
 	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_PERMISSIONS_UPDATE_FAILED", "Failed to update project permissions")
+		return Project{}, configWriteError(err, "PROJECT_PERMISSIONS_UPDATE_FAILED", "Failed to update project permissions")
 	}
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
 }
 
@@ -1394,10 +1457,96 @@ func (m *Service) SetInstructions(ctx context.Context, id domain.ProjectID, in S
 	}
 	row, ok, err := m.store.SetProjectInstructions(ctx, string(id), normalize(in.AgentRules), normalize(in.OrchestratorRules))
 	if err != nil {
-		return Project{}, apierr.Internal("PROJECT_INSTRUCTIONS_UPDATE_FAILED", "Failed to update project instructions")
+		return Project{}, configWriteError(err, "PROJECT_INSTRUCTIONS_UPDATE_FAILED", "Failed to update project instructions")
 	}
 	if !ok {
 		return Project{}, apierr.NotFound("PROJECT_NOT_FOUND", "Unknown project")
 	}
+	m.refreshProjectFiles(ctx, row)
 	return m.projectFromRow(ctx, row), nil
+}
+
+func (m *Service) routineIDsFree(ctx context.Context, id string, routines []domain.OrchestratorRoutine) error {
+	if len(routines) == 0 {
+		return nil
+	}
+	projects, err := m.store.ListProjects(ctx)
+	if err != nil {
+		return apierr.Internal("PROJECT_LOAD_FAILED", "Failed to load projects")
+	}
+	taken := map[string]string{}
+	for _, other := range projects {
+		if other.ID == id || !other.ArchivedAt.IsZero() {
+			continue
+		}
+		for _, r := range other.Config.Routines {
+			taken[r.ID] = other.ID
+		}
+	}
+	for _, r := range routines {
+		if owner, ok := taken[r.ID]; ok {
+			return apierr.Invalid("INVALID_PROJECT_CONFIG", fmt.Sprintf("routine id %s is already used by %s; give this routine a new id", r.ID, owner), nil)
+		}
+	}
+	return nil
+}
+
+// archivedProjectLister is the optional store read behind archivedProjects.
+type archivedProjectLister interface {
+	ListArchivedProjects(ctx context.Context) ([]domain.ProjectRecord, error)
+}
+
+// archivedProjects returns the archived project rows, whose session prefixes a
+// new project must not reuse: their branches and worktrees still carry them.
+// A failed read only weakens that check, so it never fails an add.
+func (m *Service) archivedProjects(ctx context.Context) []domain.ProjectRecord {
+	lister, ok := m.store.(archivedProjectLister)
+	if !ok {
+		return nil
+	}
+	rows, err := lister.ListArchivedProjects(ctx)
+	if err != nil {
+		m.logger.Warn("project: list archived projects for the session prefix check", "error", err)
+		return nil
+	}
+	return rows
+}
+
+// uniqueSessionPrefix returns the derived prefix for a new project id, or,
+// when an existing project (active or archived) already uses that prefix, the full id (unique
+// among project ids), suffixed with -2, -3, ... in the rare case an explicit
+// prefix already took it.
+func uniqueSessionPrefix(id string, existing []domain.ProjectRecord) string {
+	taken := make(map[string]bool, len(existing))
+	for _, row := range existing {
+		if row.ID == id {
+			continue
+		}
+		taken[resolveSessionPrefix(row)] = true
+	}
+	prefix := sessionPrefix(id)
+	if !taken[prefix] {
+		return prefix
+	}
+	if !taken[id] {
+		return id
+	}
+	for i := 2; ; i++ {
+		candidate := id + "-" + strconv.Itoa(i)
+		if !taken[candidate] {
+			return candidate
+		}
+	}
+}
+
+// PreferredAgent is the agent a project gets for a role it names none for.
+// When a ranker is wired, only an installed launchable agent is returned (""
+// when none is found, so empty roles remain eligible for spawn-time filling
+// once an agent is installed). When no ranker is wired, the daemon's default
+// agent is returned.
+func (m *Service) PreferredAgent(ctx context.Context) domain.AgentHarness {
+	if m.preferredAgent != nil {
+		return m.preferredAgent(ctx)
+	}
+	return m.defaultHarness
 }

@@ -38,6 +38,8 @@ var routineInternalCLICommands = []string{
 	"ao project documents read",
 	"ao project documents download",
 	"ao orchestrator ls",
+	"ao orchestrator get",
+	"ao subagent ls",
 	"ao orchestrator replacement get",
 	"ao orchestrator replacement intake",
 	"ao orchestrator replacement diagnose",
@@ -46,8 +48,10 @@ var routineInternalCLICommands = []string{
 	"ao pty-host",
 	"ao browser-host",
 	"ao unreal-provider",
+	"ao chat-bridge",
 	"ao codex-login",
 	"ao claude-login",
+	"ao opencode-v2-auth",
 }
 
 // CLIActorType infers the actor for legacy loopback CLI telemetry requests that
@@ -70,7 +74,11 @@ func CLIActorType(actorType, commandPath string) string {
 		return "user"
 	}
 	switch normalized {
-	case "ao hooks", "ao report", "ao artifact", "ao artifact add":
+	case "ao hooks", "ao report", "ao artifact", "ao artifact add",
+		"ao follow-up", "ao follow-up in", "ao follow-up watch", "ao follow-up list", "ao follow-up cancel",
+		"ao routine", "ao routine add", "ao routine list", "ao routine remove", "ao routine pause", "ao routine resume",
+		"ao orchestrator routine", "ao orchestrator routine add", "ao orchestrator routine list", "ao orchestrator routine remove",
+		"ao orchestrator routine pause", "ao orchestrator routine resume", "ao orchestrator set-objective-rules":
 		return "agent"
 	}
 	return "system"
@@ -87,6 +95,7 @@ var legacyActorlessSystemCLICommands = map[string]struct{}{
 	"ao pty-host":                {},
 	"ao start":                   {},
 	"ao unreal-provider":         {},
+	"ao chat-bridge":             {},
 }
 
 var legacyActorlessUserCLICommands = map[string]struct{}{
@@ -96,6 +105,10 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao account show":                           {},
 	"ao account switch":                         {},
 	"ao agent":                                  {},
+	"ao agent default":                          {},
+	"ao agent default clear":                    {},
+	"ao agent default set":                      {},
+	"ao agent default standalone":               {},
 	"ao agent ls":                               {},
 	"ao automation":                             {},
 	"ao automation create":                      {},
@@ -160,6 +173,9 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao launch":                                 {},
 	"ao orchestrator":                           {},
 	"ao orchestrator done":                      {},
+	"ao orchestrator pause":                     {},
+	"ao orchestrator set-config":                {},
+	"ao orchestrator unpause":                   {},
 	"ao pr":                                     {},
 	"ao pr merge":                               {},
 	"ao pr resolve-comments":                    {},
@@ -183,6 +199,10 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao project add":                            {},
 	"ao project rm":                             {},
 	"ao project set-config":                     {},
+	"ao project repo":                           {},
+	"ao project repo add":                       {},
+	"ao project repo ls":                        {},
+	"ao project repo rm":                        {},
 	"ao remote-host":                            {},
 	"ao remote-host status":                     {},
 	"ao remote-host enable":                     {},
@@ -204,6 +224,7 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao search":                            {},
 	"ao send":                              {},
 	"ao session":                           {},
+	"ao session answer":                    {},
 	"ao session claim-pr":                  {},
 	"ao session cleanup":                   {},
 	"ao session delete":                    {},
@@ -220,6 +241,10 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao slack-bot list":                    {},
 	"ao slack-bot serve":                   {},
 	"ao spawn":                             {},
+	"ao computer":                          {},
+	"ao subagent":                          {},
+	"ao subagent start":                    {},
+	"ao subagent wait":                     {},
 	"ao stop":                              {},
 	"ao version":                           {},
 	"ao usage":                             {},
@@ -276,12 +301,6 @@ var legacyActorlessUserCLICommands = map[string]struct{}{
 	"ao browser fill-secret":               {},
 	"ao browser login":                     {},
 	"ao browser batch":                     {},
-	"ao bot":                               {},
-	"ao bot create":                        {},
-	"ao bot delete":                        {},
-	"ao bot ls":                            {},
-	"ao bot objective":                     {},
-	"ao bot show":                          {},
 	"ao session wait":                      {},
 	"ao setup":                             {},
 	"ao serve":                             {},

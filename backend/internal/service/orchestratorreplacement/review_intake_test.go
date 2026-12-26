@@ -51,7 +51,7 @@ func TestReplacementQueuedStateChangesInvalidatePreparedIntake(t *testing.T) {
 				if action == "cancel one" {
 					err = x.f.store.CancelQueuedTurnByID(ctx, conv.ID, "cancel-intake-turn", time.Now())
 				} else {
-					err = x.f.store.CancelQueuedTurns(ctx, conv.ID, time.Now().Add(time.Second), time.Now())
+					err = x.f.store.CancelQueuedTurns(ctx, conv.ID, time.Now().Add(time.Second), time.Now(), "")
 				}
 				if err != nil {
 					t.Fatal(err)
