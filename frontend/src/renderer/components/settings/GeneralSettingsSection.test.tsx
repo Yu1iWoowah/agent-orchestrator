@@ -16,6 +16,7 @@ vi.mock("../../hooks/useSettings", () => ({
 	useUpdateVersionRefresh: () => idle,
 	useUpdateReplyLanguage: () => idle,
 	useUpdateSessionRetention: () => ({ update: updateRetentionMock, saving: false, error: undefined }),
+	useUpdateArchiveOnMerge: () => idle,
 }));
 
 vi.mock("../../hooks/useEditorHandoff", () => ({

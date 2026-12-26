@@ -14,6 +14,7 @@ import { clientForSessionHost } from "../lib/host-clients";
 import { sessionUiKey } from "../lib/hosts";
 import { fileMediaKind } from "../lib/file-media";
 import { artifactContentUrl } from "../lib/artifact-content-url";
+import { officeKind } from "../lib/office-files";
 import { WORKSPACE_REVIEW_BATCH_SIZE, WORKSPACE_REVIEW_PAGE_SIZE } from "../lib/workspace-review";
 import { useUiStore } from "../stores/ui-store";
 import {
@@ -29,7 +30,6 @@ export type WorkspaceFileSummary = Omit<components["schemas"]["WorkspaceFileSumm
 	previousPath?: string;
 	fileFingerprint?: string;
 };
-export type WorkspaceFileSections = components["schemas"]["WorkspaceFileSections"];
 export type WorkspaceCommitSummary = components["schemas"]["WorkspaceCommitSummary"];
 export type WorkspaceViewInfo = components["schemas"]["WorkspaceViewResponse"];
 export type WorkspaceHistoryResponse = Omit<components["schemas"]["WorkspaceHistoryResponse"], "view"> & {
@@ -429,7 +429,7 @@ async function fetchSessionArtifactFile(sessionId: string, path: string, rawUrl:
 		editable,
 		fileFingerprint: editable ? await artifactFingerprint(bytes) : "",
 		imageMediaType: media === "image" ? response.headers.get("content-type") ?? "image" : undefined,
-		mediaVersion: media ? response.headers.get("etag") ?? response.headers.get("last-modified") ?? undefined : undefined,
+		mediaVersion: media || officeKind(path) ? response.headers.get("etag") ?? response.headers.get("last-modified") ?? undefined : undefined,
 		path,
 		sessionId,
 		size,
@@ -479,7 +479,7 @@ async function artifactFingerprint(bytes: Uint8Array): Promise<string> {
 	return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function readBoundedResponseBytes(response: Response, limit: number): Promise<{ bytes: Uint8Array; size: number; truncated: boolean }> {
+export async function readBoundedResponseBytes(response: Response, limit: number): Promise<{ bytes: Uint8Array; size: number; truncated: boolean }> {
 	if (!response.body) {
 		const buffer = await response.arrayBuffer();
 		const bytes = new Uint8Array(buffer);
@@ -1098,7 +1098,21 @@ export function useSessionWorkspaceFilesChangedCount(sessionId: string | undefin
 // last hunk. A mismatch leaves the tab on "Loading diff…".
 const REVIEW_PREFETCH_EOF_MAX = 40;
 const REVIEW_PREFETCH_EOF_MAX_BYTES = 128 * 1024;
-const prefetchedReviews = new WeakMap<QueryClient, Map<string, { token: string }>>();
+const MAX_PREFETCHED_REVIEW_TARGETS = 4;
+const REVIEW_PREFETCH_GC_MS = 5 * 60 * 1000;
+const prefetchedReviews = new WeakMap<QueryClient, Map<string, { token: string; sessionId: string; hostId?: string }>>();
+
+function evictInactivePrefetchedReviewQueries(queryClient: QueryClient, sessionId: string, hostId?: string): void {
+	queryClient.removeQueries({
+		predicate: (query) => {
+			if (query.getObserversCount() > 0) return false;
+			const key = query.queryKey;
+			if (!Array.isArray(key) || key.length < 2) return false;
+			if (key[0] !== "session-workspace-diffs" && key[0] !== "files-review-end-of-file") return false;
+			return hostId ? key[1] === hostId && key[2] === sessionId : key[1] === sessionId;
+		},
+	});
+}
 
 function isDeferredReviewFile(file: WorkspaceFileSummary) {
 	if (file.binary) return false;
@@ -1150,8 +1164,16 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 	}
 	if (files.length === 0 && !reviews.has(cacheKey)) return;
 	const previous = reviews.get(cacheKey);
-	let request = previous?.token === token ? previous : { token };
+	let request = previous?.token === token ? previous : { token, sessionId, hostId };
+	reviews.delete(cacheKey);
 	reviews.set(cacheKey, request);
+	if (reviews.size > MAX_PREFETCHED_REVIEW_TARGETS) {
+		const oldest = reviews.entries().next().value;
+		if (oldest !== undefined) {
+			reviews.delete(oldest[0]);
+			evictInactivePrefetchedReviewQueries(queryClient, oldest[1].sessionId, oldest[1].hostId);
+		}
+	}
 
 	try {
 		const { REVIEW_CONTEXT_LINES, endsAtLastHunk, patchIdentity } = await import("../components/diffs/trailingContext");
@@ -1165,7 +1187,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 			const state = queryClient.getQueryState(sessionWorkspaceDiffsQueryKey(sessionId, target.scope, batch.map((file) => file.path), REVIEW_CONTEXT_LINES, ignoreWhitespace, target.workspaceVersion, target.selectionKey, hostId));
 			return state?.data !== undefined && !state.isInvalidated;
 		})) return;
-		request = { token };
+		request = { token, sessionId, hostId };
 		reviews.set(cacheKey, request);
 		removeInvalidatedReviewQueries(queryClient, sessionId, target, hostId);
 		// A speculative read takes one connection at a time. The renderer has
@@ -1188,7 +1210,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 				// A prefetch never retries, as fetchQuery's own default.
 				retry: false,
 				staleTime: Infinity,
-				gcTime: 30 * 60 * 1000,
+				gcTime: REVIEW_PREFETCH_GC_MS,
 			}));
 			if (reviews.get(cacheKey) !== request) return;
 		}
@@ -1232,7 +1254,7 @@ export async function prefetchReviewTargetDiffs(queryClient: QueryClient, { cach
 				},
 				retry: false,
 				staleTime: Infinity,
-				gcTime: 30 * 60 * 1000,
+				gcTime: REVIEW_PREFETCH_GC_MS,
 			});
 		}
 	} catch {

@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink, Loader2 } from "@/components/app-icons";
+import { ArrowUp, ChevronDown, ChevronLeft, ExternalLink } from "@/components/app-icons";
 import { aoBridge } from "../../lib/bridge";
 import { cn } from "../../lib/utils";
 import { ChatMarkdown } from "./ChatMarkdown";
@@ -66,7 +66,7 @@ export function ElicitationDock({
 			{activity.detail?.inputMode === "url" ? (
 				<URLRequest activity={activity} disabled={submitting || unavailable} onResolve={resolve} />
 			) : (
-				<FormRequest activity={activity} disabled={submitting || unavailable} harness={harness} onResolve={resolve} draftKey={draftKey} />
+				<FormRequest submitting={submitting} activity={activity} disabled={submitting || unavailable} harness={harness} onResolve={resolve} draftKey={draftKey} />
 			)}
 
 			{error ? (
@@ -304,6 +304,7 @@ function URLRequest({
 					</Button>
 				</div>
 				<Button
+					loading={opening} loadingLabel="Opening"
 					type="button"
 					variant="accent"
 					size="sm"
@@ -311,11 +312,7 @@ function URLRequest({
 					disabled={disabled || !parsed}
 					onClick={() => void consent()}
 				>
-					{opening ? (
-						<Loader2 aria-hidden="true" className="size-icon-sm animate-spin" />
-					) : (
-						<ExternalLink aria-hidden="true" className="size-icon-sm" />
-					)}
+					<ExternalLink aria-hidden="true" className="size-icon-sm" />
 					Open {parsed?.hostname ?? "link"}
 				</Button>
 			</DockFooter>
@@ -324,6 +321,7 @@ function URLRequest({
 }
 
 function FormRequest({
+	submitting,
 	activity,
 	harness,
 	disabled,
@@ -332,6 +330,7 @@ function FormRequest({
 }: {
 	activity: ConversationActivity;
 	harness?: string;
+	submitting: boolean;
 	disabled: boolean;
 	onResolve: (action: InputAction, content?: Record<string, unknown>) => Promise<void>;
 	draftKey?: string;
@@ -578,10 +577,10 @@ function FormRequest({
 						shape="pill"
 						className="min-w-20"
 						disabled={disabled}
+						loading={submitting} loadingLabel="Sending"
+						aria-label={submitting ? "Sending answer" : undefined}
 					>
-						{disabled ? (
-							<Loader2 aria-label="Sending answer" className="size-icon-sm animate-spin" />
-						) : hasNextQuestion ? (
+						{hasNextQuestion ? (
 							"Next"
 						) : (
 							<>

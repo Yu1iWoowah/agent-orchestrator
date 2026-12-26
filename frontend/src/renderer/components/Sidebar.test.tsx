@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 // Disable motion animations so AnimatePresence unmounts children immediately
 // (no exit-animation timer keeps them alive after conditional removal).
+vi.mock("./NotificationCenter", () => ({ NotificationCenter: () => <button type="button" aria-label="Notifications" data-testid="notification-bell" /> }));
 vi.mock("motion/react", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("motion/react")>();
 	return {
@@ -181,6 +182,13 @@ vi.mock("@tanstack/react-router", async (importOriginal) => {
 	return {
 		...actual,
 		useNavigate: () => navigateMock,
+		useRouter: () => ({
+			state: {
+				get location() {
+					return { pathname: mockLocation.pathname };
+				},
+			},
+		}),
 		useParams: () => {
 			useSyncExternalStore(subscribeRoute, routeVersion);
 			return { ...mockParams };
@@ -223,6 +231,7 @@ vi.mock("../lib/bridge", async (importOriginal) => {
 });
 
 vi.mock("../hooks/useSettings", () => ({
+	settingsQueryKey: ["settings"],
 	useSettings: () => ({ settings: { trackerIntakeEnabled: true }, isLoading: false, error: undefined }),
 }));
 
@@ -578,7 +587,6 @@ beforeEach(() => {
 	cloudSessionState.signOut.mockReset().mockResolvedValue(undefined);
 	useUiStore.setState({
 		developerMode: false,
-		prView: false,
 		isCommandPaletteOpen: false,
 		newTaskRequest: null,
 		settingsModal: null,
@@ -678,6 +686,7 @@ describe("Sidebar", () => {
 		}
 	});
 
+
 	it("creates local or remote projects from the header button", async () => {
 		const user = userEvent.setup();
 		renderSidebar({
@@ -735,6 +744,7 @@ describe("Sidebar", () => {
 			params: { hostId: "box-a", projectId: "proj-1", sessionId: "proj-1-1" },
 		});
 	});
+
 
 	it("shows the cloud sign-in entry point while signed out", () => {
 		cloudSessionState.configured = true;
@@ -1124,15 +1134,16 @@ describe("Sidebar", () => {
 				},
 			],
 		});
-		const before = useUiStore.getState().newTaskRequest?.nonce ?? 0;
-
 		expect(screen.queryByLabelText("Project actions for Scratchpad")).not.toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Open a new agent" }));
 
-		const request = useUiStore.getState().newTaskRequest;
-		expect(request?.projectId).toBe(STANDALONE_WORKSPACE_ID);
-		expect(request?.nonce ?? 0).toBeGreaterThan(before);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
 	});
+
 
 	it("opens a new ad hoc agent on a remote host from its Scratchpad row", async () => {
 		const user = userEvent.setup();
@@ -1403,7 +1414,11 @@ describe("Sidebar", () => {
 		expect(within(section).queryByText("Refused start")).toBeNull();
 		expect(document.querySelector('li[data-project-id="agent-refused"]')).toBeNull();
 		await user.click(within(section).getByRole("button", { name: "Open a new agent" }));
-		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
 	});
 
 	it("collapses the Scratchpad section from its header", async () => {
@@ -2697,6 +2712,8 @@ describe("Sidebar", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
+
+
 	it("opens the Mobile settings page from the footer and starts pairing", async () => {
 		const user = userEvent.setup();
 		renderSidebar();
@@ -2817,6 +2834,7 @@ describe("Sidebar", () => {
 			"2 open pull requests belong to this project. Removing it will hide those pull requests from Orchestrator, but will not close them.",
 		);
 	});
+
 
 	it("renames a session inline by double-clicking its name", async () => {
 		const user = userEvent.setup();
@@ -3724,6 +3742,7 @@ describe("Sidebar", () => {
 		await user.keyboard("{Escape}");
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 	});
+
 
 	it("keeps the preview closed through the archive confirm opened from the context menu", async () => {
 		const user = userEvent.setup();

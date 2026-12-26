@@ -1,10 +1,11 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
 import { apiClient } from "../lib/api-client";
 import { clientForSessionHost } from "../lib/host-clients";
-import { sessionUiKey } from "../lib/hosts";
+import { getEventsConnectionState, subscribeEventsConnection } from "../lib/events-connection";
+import { isLocal, sessionUiKey } from "../lib/hosts";
 import { markApiError } from "../lib/reported-errors";
 
 export type BackgroundTaskReading = components["schemas"]["ControllersBackgroundTasksResponse"];
@@ -19,6 +20,11 @@ function isTaskReading(data: BackgroundTaskReading | undefined): data is Backgro
 
 const missingTaskRoute = new AoError("BACKGROUND_TASKS_UNSUPPORTED", "This host does not report background tasks");
 markApiError(missingTaskRoute);
+
+/** The daemon leaves a finished task out of readings this long after it ended. */
+const finishedTaskShownMs = 30_000;
+/** Corrects a change nobody reported. The daemon's own copy expires sooner. */
+const safetyReadMs = 60_000;
 
 const selectReadings = (data: components["schemas"]["ControllersListBackgroundTasksResponse"]) =>
 	new Map(data.sessions.map((reading) => [reading.sessionId, reading]));
@@ -50,9 +56,12 @@ export function useBackgroundTaskReadings(enabled: boolean, projectId?: string) 
 
 /**
  * Only attached providers are inspected; this read never wakes an agent.
- * `fast` reads every 2 s, for the side panel's Background tasks tab.
+ * Over the local event stream, a provider that reports changes is read again
+ * on a change, when a finished task leaves the list and once a minute, and a
+ * chat with no readable provider when its session changes and once a minute.
  */
 export function useBackgroundTasks(sessionId: string, enabled: boolean, fast = false, hostId?: string) {
+	const connection = useSyncExternalStore(subscribeEventsConnection, getEventsConnectionState, getEventsConnectionState);
 	return useQuery({
 		queryKey: [...backgroundTasksQueryRoot, sessionUiKey(sessionId, hostId)],
 		enabled,
@@ -65,7 +74,19 @@ export function useBackgroundTasks(sessionId: string, enabled: boolean, fast = f
 			if (!isTaskReading(data)) throw new Error("Invalid background task response");
 			return data;
 		},
-		refetchInterval: (query) => query.state.error === missingTaskRoute ? 60_000 : fast ? 2_000 : 5_000,
+		refetchInterval: (query) => {
+			if (query.state.error === missingTaskRoute) return 60_000;
+			const reading = query.state.data;
+			if (connection === "connected" && (!hostId || isLocal(hostId)) && !query.state.error
+				&& (reading?.watching || reading?.availability === "unavailable")) {
+				const leaves = reading.tasks.flatMap((task) => task.state === "running" || task.state === "paused" || !task.endedAt
+					? [] : [Date.parse(task.endedAt) + finishedTaskShownMs]);
+				// Counted from the daemon's sample: a read its copy answered must not postpone this one.
+				const sampledAt = reading.observedAt ? Date.parse(reading.observedAt) : query.state.dataUpdatedAt;
+				return Math.max(1_000, Math.min(sampledAt + safetyReadMs, ...leaves) - Date.now());
+			}
+			return fast ? 2_000 : 5_000;
+		},
 		staleTime: 1_000,
 		retry: false,
 	});

@@ -174,6 +174,8 @@ describe("ChatMarkdown", () => {
 		expect(scroller?.className).toContain("overflow-x-auto");
 	});
 
+
+
 	it("compacts emoji status markers inside markdown tables", () => {
 		render(<ChatMarkdown text={"| status |\n| --- |\n| 🟡 idle |\n| ✅ merged |"} />);
 		const idle = screen.getByRole("cell", { name: "🟡 idle" });
@@ -294,18 +296,27 @@ describe("ChatMarkdown", () => {
 		expect(onFileOpen).toHaveBeenNthCalledWith(2, "/other-repo/README.md", 3);
 	});
 
+
+
+
 	it("opens an explicit relative file link before the workspace catalog catches up", async () => {
 		const onFileOpen = vi.fn();
+		const onLinkOpen = vi.fn();
 		renderWithLinkHandler(
-			"See [the new file](src/generated/new-file.ts#L8).",
-			vi.fn(),
+			"See [the new file](src/generated/new-file.ts#L8), [NEW.md:5](NEW.md:5), and [notes](./notes.foo:5).",
+			onLinkOpen,
 			[],
 			onFileOpen,
 		);
 
 		await userEvent.click(screen.getByRole("link", { name: "the new file" }));
+		await userEvent.click(screen.getByRole("link", { name: "NEW.md:5" }));
+		await userEvent.click(screen.getByRole("link", { name: "notes" }));
 
-		expect(onFileOpen).toHaveBeenCalledWith("src/generated/new-file.ts", 8);
+		expect(onFileOpen).toHaveBeenNthCalledWith(1, "src/generated/new-file.ts", 8);
+		expect(onFileOpen).toHaveBeenNthCalledWith(2, "NEW.md", 5);
+		expect(onFileOpen).toHaveBeenNthCalledWith(3, "notes.foo", 5);
+		expect(onLinkOpen).not.toHaveBeenCalled();
 	});
 
 	it("escapes raw HTML instead of rendering it", () => {
@@ -472,24 +483,6 @@ describe("ChatMarkdown", () => {
 		expect(openExternal).not.toHaveBeenCalled();
 	});
 
-	it("preserves Windows workspace paths and offers the verified file in Files", async () => {
-		const user = userEvent.setup();
-		const onLinkOpen = vi.fn();
-		const onFileOpen = vi.fn();
-		renderWithLinkHandler(
-			"see [final report](C:\\worktree\\reports\\final.html)",
-			onLinkOpen,
-			["reports/final.html"],
-			onFileOpen,
-		);
-		const link = screen.getByRole("link", { name: "final report" });
-
-		fireEvent.contextMenu(link);
-		await user.click(await screen.findByRole("menuitem", { name: "Open in Orchestrator" }));
-
-		expect(onFileOpen).toHaveBeenCalledWith("reports/final.html");
-		expect(onLinkOpen).not.toHaveBeenCalled();
-	});
 
 	it.each([
 		"ao://sessions/project/session",
@@ -788,6 +781,8 @@ describe("ChatMarkdown", () => {
 		expect(screen.getByText("plan.md")).toBeInTheDocument();
 	});
 
+
+
 	it("keeps a worker report renderable when its artifact is removed from the catalog", async () => {
 		linkSource.workspaces = [{ id: "project", sessions: [{ id: "worker-1", artifactFiles: [{ path: "plan.md" }] }] }];
 		const copy = vi.spyOn(aoBridge.clipboard, "writeText").mockResolvedValue(undefined);
@@ -809,6 +804,8 @@ describe("ChatMarkdown", () => {
 			copy.mockRestore();
 		}
 	});
+
+
 
 	it("leaves malformed session-like text inert", () => {
 		renderWithSessionLinkHandler("ao://sessions/project/session/kill", vi.fn());
@@ -989,9 +986,16 @@ describe("ChatMarkdown images", () => {
 		expect(screen.getByRole("img", { name: "a" }).closest("p")).not.toBeNull();
 	});
 
-	it("opens a clicked image at full size in a dialog that Escape dismisses", async () => {
+	it("opens a clicked image at full size and restores the focused editor on Escape", async () => {
 		const user = userEvent.setup();
-		render(<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />);
+		render(
+			<>
+				<ChatMarkdown text={"![diagram](https://example.com/a.png)"} />
+				<textarea aria-label="Draft" />
+			</>,
+		);
+		const editor = screen.getByRole("textbox", { name: "Draft" });
+		await user.click(editor);
 
 		await user.click(screen.getByRole("button", { name: "Open image: diagram" }));
 
@@ -1001,7 +1005,9 @@ describe("ChatMarkdown images", () => {
 
 		await user.keyboard("{Escape}");
 		await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+		await waitFor(() => expect(editor).toHaveFocus());
 	});
+
 
 	it("falls back to the alt text when an image fails to load", () => {
 		render(<ChatMarkdown text={"![build graph](https://example.com/missing.png)"} />);

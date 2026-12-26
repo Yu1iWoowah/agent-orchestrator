@@ -162,6 +162,7 @@ it("keeps a remote chat readable and open for typing while its host is away, and
 	expect(localPost).not.toHaveBeenCalled();
 });
 
+
 it.each(["disconnected", "upstream unavailable"])("pauses provider polling while the host is %s and resumes after reconnect", async (outage) => {
 	localGet.mockReset();
 	localPost.mockReset();
@@ -402,10 +403,12 @@ it("shows a normal inspector and reads its changed files from the remote host on
 	expect(inspector.style.getPropertyValue("--ao-inspector-w")).toBe(`${initialWidth + 100}px`);
 	await screen.findByRole("combobox", { name: "Message the agent" });
 	expect(screen.getByText("Box A")).toBeInTheDocument();
-	expect(screen.getByRole("link", { name: "Open PR #42" })).toHaveAttribute("href", "https://github.com/acme/app/pull/42");
-	await userEvent.click(screen.getByRole("tab", { name: "Files" }));
+	expect(screen.getByRole("button", { name: /^PR #42.*Fix login/ })).toBeInTheDocument();
+	await userEvent.click(await screen.findByTestId("inspector-add-tab"));
+	await userEvent.click(await screen.findByTestId("inspector-launcher-item-files"));
 	expect(await screen.findByRole("region", { name: "Session files" })).toBeInTheDocument();
-	await userEvent.click(await screen.findByRole("button", { name: "Open full file" }));
+	await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+	await userEvent.click(await screen.findByRole("menuitem", { name: "Open full file" }));
 	expect(screen.getByRole("tab", { name: "page.tsx" })).toBeInTheDocument();
 	expect(screen.getByTestId("session-file-workspace")).toBeInTheDocument();
 	await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
@@ -582,12 +585,11 @@ it("automatically reveals a remote preview after session data finishes loading",
 	previewStarted = true;
 	await act(async () => { await queryClient.invalidateQueries({ queryKey: remoteWorkspaceQueryKey("box-a") }); });
 	await waitFor(() => expect(navigate).toHaveBeenCalledWith({ viewId: "test:remote:box-a:session-1", url: "http://ao-preview.localhost/", preview: true }));
-	expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]).toMatchObject({ view: "browser", isOpen: true, browserUnseen: false });
+	await waitFor(() => expect(useUiStore.getState().inspectorSessions[sessionUiKey("session-1", "box-a")]).toMatchObject({ view: "browser:t1", isOpen: true, browserUnseen: false }));
 	expect(useUiStore.getState().inspectorSessions["session-1"]).toBeUndefined();
 	await waitFor(() => expect(resolvePreview).toHaveBeenCalledWith("box-a", "session-1", "http://127.0.0.1:4600/"));
 	await waitFor(() => expect(screen.getByRole("textbox", { name: "Browser URL" })).toHaveValue("ao-preview.localhost"));
-	expect(screen.getByRole("tablist", { name: "Browser tabs" })).toBeInTheDocument();
-	expect(await screen.findByRole("button", { name: "Close tab QA preview" })).toBeVisible();
+	await waitFor(() => expect(screen.getByRole("tab", { name: "QA preview", selected: true })).toBeVisible());
 	await userEvent.click(screen.getByRole("button", { name: "Maximize" }));
 	expect(screen.getByTestId("browser-popout-topbar")).toBeInTheDocument();
 	await userEvent.click(within(document.querySelector(".browser-popout-overlay") as HTMLElement).getByRole("button", { name: "Return to panel" }));
@@ -623,8 +625,10 @@ it("opens a TUI host file in a shared center tab and renames on that host", asyn
 	renderRemoteSession(new QueryClient({ defaultOptions: { queries: { retry: false } } }));
 	expect(await screen.findByTestId("remote-terminal-base")).toHaveTextContent("http://127.0.0.1:4000");
 	await userEvent.click(screen.getByRole("button", { name: "Open inspector panel" }));
-	await userEvent.click(screen.getByRole("tab", { name: "Files" }));
-	await userEvent.click(await screen.findByRole("button", { name: "Open full file" }));
+	await userEvent.click(await screen.findByTestId("inspector-add-tab"));
+	await userEvent.click(await screen.findByTestId("inspector-launcher-item-files"));
+	await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
+	await userEvent.click(await screen.findByRole("menuitem", { name: "Open full file" }));
 	expect(screen.getByRole("tab", { name: "page.tsx" })).toHaveAttribute("aria-selected", "true");
 	expect(screen.getByTestId("session-file-workspace")).toBeInTheDocument();
 	await userEvent.click(screen.getByRole("tab", { name: /Worker · Codex/ }));
@@ -649,6 +653,7 @@ it("loads older remote history once while refreshing only the latest page", asyn
 		const url = new URL(request.url);
 		let body: unknown;
 		if (url.pathname.endsWith("/projects")) body = { projects: [{ id: "project-1", name: "Remote", path: "/remote" }] };
+		else if (url.pathname.endsWith("/sessions") && url.searchParams.get("kind") === "subagent") body = { sessions: [] };
 		else if (url.pathname.endsWith("/sessions")) body = { sessions: [{ id: "session-1", projectId: "project-1", harness: "codex", status: "working", mode: "chat", prs: [] }] };
 		else if (url.pathname.endsWith("/conversation")) {
 			conversationReads.push(url);
@@ -947,7 +952,8 @@ it("adds the remote reviewer Chat tab without switching to it when a review is t
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
 	renderRemoteSession(queryClient, "box-b");
 	await userEvent.click(await screen.findByRole("button", { name: "Open inspector panel" }));
-	await userEvent.click(await screen.findByRole("tab", { name: "Reviews" }));
+	await userEvent.click(await screen.findByTestId("inspector-add-tab"));
+	await userEvent.click(await screen.findByTestId("inspector-launcher-item-reviews"));
 	await userEvent.click(await screen.findByRole("button", { name: "Review latest commit" }));
 	const reviewerTab = await screen.findByRole("tab", { name: "Reviewer" });
 	expect(mutations).toEqual(["http://127.0.0.1:4001/api/v1/sessions/session-1/reviews/trigger"]);

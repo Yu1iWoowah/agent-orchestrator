@@ -10,9 +10,11 @@
 import { CloudCpAuthError, CloudCpError, statusOnlyCloudCpMessage } from "./errors";
 import { createSseFrameParser } from "./sse";
 import type {
+	CloudCpSideChatEvent,
 	CloudCpOffering,
 	CloudCpAgentProvider,
 	CloudCpAddAgentAccountRequest,
+	CloudCpUpdateAgentAccountRequest,
 	CloudCpAgentAccountResponse,
 	CloudCpAgentAccountsResponse,
 	CloudCpSessionAgentAccount,
@@ -76,6 +78,7 @@ import type {
 	CloudCpSessionChatSettings,
 	CloudCpSharedSessionParticipants,
 	CloudCpMergeRequest,
+	CloudCpPullRequestDetails,
 	CloudCpCreateShareLinkRequest,
 	CloudCpShareLink,
 	CloudCpSharedProject,
@@ -158,6 +161,10 @@ export interface CloudCpRequestOptions {
 	signal?: AbortSignal;
 }
 
+export interface CloudCpMoveRepositories {
+	repositories?: boolean;
+}
+
 /**
  * Options for a session workspace call (/sessions/{id}/workspace/*). In a
  * multi-repository session, `repository` is the folder name of one of the
@@ -193,6 +200,12 @@ export interface CloudCpNotificationEventsOptions {
 	onError?: (error: CloudCpError) => void;
 	signal?: AbortSignal;
 	after?: number;
+}
+
+export interface CloudCpSideChatEventsOptions extends Omit<CloudCpNotificationEventsOptions, "onEvent"> {
+	onEvent: (event: CloudCpSideChatEvent) => void;
+	/** Invoked once the control plane accepted the stream, before any event. */
+	onOpen?: () => void;
 }
 
 export interface CloudCpClient {
@@ -400,6 +413,14 @@ export interface CloudCpClient {
 	mergePullRequest(orgId: string, sessionId: string, number: number, prUrl: string, expectedHeadSha: string, options?: CloudCpRequestOptions): Promise<{ status: string }>;
 	/** Ask a shared project's owner to merge a pull request this person may not merge. */
 	requestPullRequestMerge(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions): Promise<{ mergeRequest: CloudCpMergeRequest }>;
+	/** A pull request's details in local AO's shapes: description, labels, requested reviewers, commits, conversation, every check and review thread. */
+	getPullRequestDetails(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions): Promise<CloudCpPullRequestDetails>;
+	/** Posts a comment, or a reply in a review thread, as the person. */
+	postPullRequestComment(orgId: string, sessionId: string, number: number, input: { prUrl: string; body: string; threadId?: string }, options?: CloudCpRequestOptions): Promise<unknown>;
+	resolvePullRequestThread(orgId: string, sessionId: string, number: number, threadId: string, prUrl: string, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
+	/** Marks ready, converts to draft, closes or reopens a pull request as the person. */
+	changePullRequestState(orgId: string, sessionId: string, number: number, input: { prUrl: string; action: "ready" | "draft" | "close" | "reopen" }, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
+	mergeSessionPullRequest(orgId: string, sessionId: string, number: number, input: { prUrl: string; expectedHeadSha: string; method?: "merge" | "squash" | "rebase" }, options?: CloudCpRequestOptions): Promise<{ status: string }>;
 	/** A project's merge requests: all for its owner, a guest's own for them. */
 	listProjectMergeRequests(orgId: string, projectId: string, options?: CloudCpRequestOptions): Promise<{ mergeRequests: CloudCpMergeRequest[] }>;
 	/** Merge a requested pull request as its owner. */
@@ -470,6 +491,7 @@ export interface CloudCpClient {
 	/** Queues a message to the reviewer; a conversation that stopped after its verdict starts again. */
 	sendReviewChatMessage(orgId: string, sessionId: string, reviewRunId: string, text: string, options?: CloudCpMutationOptions): Promise<CloudCpSendMessageResponse>;
 	interruptReviewChat(orgId: string, sessionId: string, reviewRunId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** Follows one side chat's events live; only where the client can hold a stream open. */
 	cancelTurn(
 		orgId: string,
 		sessionId: string,
@@ -556,6 +578,8 @@ export interface CloudCpClient {
 	updateTeamMember(orgId: string, teamId: string, memberId: string, role: "owner" | "member", options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
 	removeTeamMember(orgId: string, teamId: string, memberId: string, options?: CloudCpRequestOptions): Promise<void>;
 	teamMemberImpact(orgId: string, teamId: string, memberId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamImpact>;
+	/** Restores what a team member left of the team's shares; team managers only (403 otherwise). */
+	reinviteTeamMember(orgId: string, teamId: string, memberId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
 	/** The teams the caller is in, in every workspace. */
 	listMyTeams(options?: CloudCpRequestOptions): Promise<{ teams: CloudCpTeam[] }>;
 	getMyTeam(teamId: string, options?: CloudCpRequestOptions): Promise<CloudCpTeamDetail>;
@@ -608,7 +632,8 @@ export interface CloudCpClient {
 	listAgentAccounts(options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountsResponse>;
 	/** Saves a login or key as another account; the agent's first account becomes its default. 409 AGENT_ACCOUNT_DUPLICATE: already saved. */
 	addAgentAccount(body: CloudCpAddAgentAccountRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
-	renameAgentAccount(accountId: string, name: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
+	/** Sends color only when given: a control plane from before account colors refuses it. 409 AGENT_ACCOUNT_COLOR_TAKEN: another account of the agent uses it. */
+	updateAgentAccount(accountId: string, change: CloudCpUpdateAgentAccountRequest, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
 	/** 409 AGENT_ACCOUNT_IN_USE: a live session runs on it. */
 	removeAgentAccount(accountId: string, options?: CloudCpRequestOptions): Promise<void>;
 	makeAgentAccountDefault(accountId: string, options?: CloudCpRequestOptions): Promise<CloudCpAgentAccountResponse>;
@@ -684,6 +709,14 @@ interface SendOptions {
 	signal?: AbortSignal;
 	idempotencyKey?: string;
 	accept?: string;
+	headers?: Record<string, string>;
+	/** Non-2xx statuses returned to the caller instead of thrown (e.g. 304). */
+	passStatuses?: readonly number[];
+	/**
+	 * A 403 here is about the resource (someone else's comment), not a stale
+	 * org, so it must not trigger onForbidden's org re-resolution.
+	 */
+	resourceForbidden?: boolean;
 }
 
 function buildUrl(baseUrl: string, path: string, query?: QueryParams): string {
@@ -781,6 +814,20 @@ function withoutProjectLayout(body: CloudCpProjectSettingsRequest): CloudCpProje
 	return { ...body, config: config as CloudCpProjectSettingsRequest["config"] };
 }
 
+/**
+ * This computer's time zone, such as Asia/Kolkata, sent with a message so a
+ * routine an orchestrator adds for the sender runs in it without asking. None
+ * when the zone can't be read.
+ */
+export function userTimezoneHeaders(): Record<string, string> | undefined {
+	try {
+		const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		return zone ? { "X-AO-Timezone": zone } : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClient {
 	const { baseUrl, getToken, onForbidden, onPlanRefused } = options;
 	// Wrap the default so the global fetch is never invoked detached from its
@@ -801,17 +848,18 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		});
 		if (init.body !== undefined) headers.set("Content-Type", "application/json");
 		if (init.idempotencyKey !== undefined) headers.set("Idempotency-Key", init.idempotencyKey);
+		for (const [name, value] of Object.entries(init.headers ?? {})) headers.set(name, value);
 		const response = await doFetch(buildUrl(baseUrl, path, init.query), {
 			method,
 			headers,
 			body: init.body === undefined ? undefined : JSON.stringify(init.body),
 			signal: init.signal,
 		});
-		if (!response.ok) {
+		if (!response.ok && init.passStatuses?.includes(response.status) !== true) {
 			// A 403 means the selected org is stale (membership changed) — notify so
 			// the renderer re-resolves the current org instead of stranding every
 			// org-scoped call. Fire before throwing so callers still see the error.
-			if (response.status === 403) onForbidden?.();
+			if (response.status === 403 && init.resourceForbidden !== true) onForbidden?.();
 			const error = await errorFromResponse(response);
 			if (error.code && PLAN_REFUSAL_CODES.has(error.code)) onPlanRefused?.(error.code);
 			throw error;
@@ -1069,6 +1117,16 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests`, {
 				signal: o?.signal,
 			}),
+		getPullRequestDetails: (orgId, sessionId, number, prUrl, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/details`, { query: { prUrl }, signal: o?.signal }),
+		postPullRequestComment: (orgId, sessionId, number, input, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/comments`, { body: input, resourceForbidden: true, signal: o?.signal }),
+		resolvePullRequestThread: (orgId, sessionId, number, threadId, prUrl, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/threads/${seg(threadId)}/resolve`, { body: { prUrl }, resourceForbidden: true, signal: o?.signal }),
+		changePullRequestState: (orgId, sessionId, number, input, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/state`, { body: input, resourceForbidden: true, signal: o?.signal }),
+		mergeSessionPullRequest: (orgId, sessionId, number, input, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/merge`, { body: input, resourceForbidden: true, signal: o?.signal }),
 		requestPullRequestMerge: (orgId, sessionId, number, prUrl, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${seg(String(number))}/merge-requests`, {
 				body: { prUrl }, signal: o?.signal,
@@ -1153,6 +1211,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 		sendSessionMessage: (orgId, sessionId, body, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/messages`, {
 				body,
+				headers: userTimezoneHeaders(),
 				signal: o?.signal,
 				idempotencyKey: o?.idempotencyKey ?? newIdempotencyKey(),
 			}),
@@ -1266,6 +1325,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}`, { signal: o?.signal }),
 		teamMemberImpact: (orgId, teamId, memberId, o) =>
 			requestJson("GET", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}/impact`, { signal: o?.signal }),
+		reinviteTeamMember: (orgId, teamId, memberId, o) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/teams/${seg(teamId)}/members/${seg(memberId)}/reinvite`, { signal: o?.signal, resourceForbidden: true }),
 		listMyTeams: (o) => requestJson("GET", "/teams", { signal: o?.signal }),
 		getMyTeam: (teamId, o) => requestJson("GET", `/teams/${seg(teamId)}`, { signal: o?.signal }),
 		leaveTeam: (teamId, o) => requestVoid("POST", `/teams/${seg(teamId)}/leave`, { signal: o?.signal }),
@@ -1312,8 +1373,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("PUT", `/me/providers/${seg(agent)}`, { body, signal: o?.signal }),
 		listAgentAccounts: (o) => requestJson("GET", "/me/agent-accounts", { signal: o?.signal }),
 		addAgentAccount: (body, o) => requestJson("POST", "/me/agent-accounts", { body, signal: o?.signal }),
-		renameAgentAccount: (accountId, name, o) =>
-			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: { name }, signal: o?.signal }),
+		updateAgentAccount: (accountId, change, o) =>
+			requestJson("PATCH", `/me/agent-accounts/${seg(accountId)}`, { body: change, signal: o?.signal }),
 		removeAgentAccount: (accountId, o) => requestVoid("DELETE", `/me/agent-accounts/${seg(accountId)}`, { signal: o?.signal }),
 		makeAgentAccountDefault: (accountId, o) =>
 			requestJson("POST", `/me/agent-accounts/${seg(accountId)}/default`, { signal: o?.signal }),
@@ -1366,3 +1427,4 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 	};
 }
+

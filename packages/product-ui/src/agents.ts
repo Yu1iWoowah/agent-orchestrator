@@ -40,6 +40,8 @@ export const AGENT_OPTIONS = [
 	"docker-agent",
 	"memcode",
 	"hermes",
+	"perplexity",
+	"freebuff",
 ] as const;
 
 export type AgentId = (typeof AGENT_OPTIONS)[number];
@@ -90,6 +92,8 @@ export const AGENT_LABELS: Record<AgentId, string> = {
 	"docker-agent": "Docker Agent",
 	memcode: "memcode",
 	"hermes": "Hermes Agent",
+	perplexity: "Perplexity",
+	freebuff: "Freebuff",
 };
 
 export const AGENT_IDENTITIES: ReadonlyMap<AgentId, AgentIdentity> = new Map(

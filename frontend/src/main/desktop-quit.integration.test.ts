@@ -71,6 +71,7 @@ function setup() {
 		clearUpdateRestartRequest: () => { updateRestartRequested = false; },
 		confirmUnsafeChatDraftLeave: () => true, chatDraftDialog: {}, chatDraftRisks: [],
 		chatDraftQuitConfirmed: false, chatDraftWindowCloseConfirmed: false, preserveAgentsOnQuit: false,
+		systemSessionEnding: false, chatDraftFlushGate: { intercept: () => false },
 		daemonProcess: null, daemonStatus: { state: "ready", port: 3001 }, appRunId: "test-run",
 		runFilePath: () => "/fixture/running.json",
 		readFile: async () => JSON.stringify({ pid: 42, port: 3001, owner: "app", appRunId: "test-run" }),

@@ -33,6 +33,7 @@ import {
 	subscribeChatDraftRuntime,
 	writeChatAttachments,
 	writeChatComposerText,
+	writeChatComposerResetContext,
 	writeChatExcerptReferences,
 	writeChatInlineEdit,
 	type DraftStorage,
@@ -160,12 +161,13 @@ describe("optimistic composer drafts", () => {
 		expect(readChatSessionDraft("empty-next-draft", storage).composer.delivery).toBeUndefined();
 	});
 
-	it.each(["empty", "text", "attachment"])("keeps the rejected original alongside a %s next draft", (kind) => {
+	it.each(["empty", "text", "attachment", "reset"])("keeps the rejected original alongside a %s next draft", (kind) => {
 		const storage = new MemoryStorage();
 		const prepared = prepareChatComposerDelivery("rejected", input, storage);
 		if (!prepared.ok) throw new Error("Failed to prepare test delivery");
 		if (kind === "text") writeChatComposerText("rejected", "next draft", storage);
 		if (kind === "attachment") writeChatAttachments("rejected", [next], storage);
+		if (kind === "reset") writeChatComposerResetContext("rejected", true, storage);
 		expect(clearRejectedChatComposerDelivery("rejected", input.clientMessageId, prepared.mutation.revision, storage).ok).toBe(true);
 		const restored = readChatSessionDraft("rejected", storage).composer;
 		if (kind === "empty") {
@@ -175,6 +177,7 @@ describe("optimistic composer drafts", () => {
 			expect(restored.text).toBe(kind === "text" ? "next draft" : "");
 			expect(restored.attachments).toEqual(kind === "attachment" ? [next] : []);
 			expect(restored.delivery).toEqual(prepared.mutation);
+			if (kind === "reset") expect(restored.resetContext).toBe(true);
 		}
 	});
 
@@ -885,7 +888,6 @@ describe("Chat draft storage", () => {
 			"session-refused-later-composer",
 			{
 				kind: "steer",
-				optimistic: true,
 				composerText: "submitted steer",
 				attachments: [],
 				requestText: "submitted steer",

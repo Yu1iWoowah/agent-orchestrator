@@ -134,6 +134,7 @@ describe("registerRemotesIpc", () => {
 		const args = channel === "remotes:add" ? [{ label: "self", url: "https://self.example", password: "new" }]
 			: channel === "remotes:update" ? ["http://192.0.2.1:1", { password: "new" }]
 			: channel.includes("Preview") || channel === "remotes:previewUrl" ? ["h_workbox", "s_1", "http://localhost:3000"]
+			: channel === "remotes:previewUrls" ? ["h_workbox", [{ sessionId: "s_1", sourceUrl: "http://localhost:3000" }]]
 			: channel === "remotes:externalUrl" ? ["h_workbox", "https://ao-preview-0123456789abcdef0123456789abcdef.localhost:41000/"]
 			: ["http://192.0.2.1:1"];
 		await expect(ipc.invoke(channel, ...args)).rejects.toThrow(/itself/);
@@ -167,7 +168,7 @@ describe("registerRemotesIpc", () => {
 		expect(start).not.toHaveBeenCalled();
 		localHostId = "h_this_mac";
 		await expect(ipc.invoke("remotes:connect", "http://192.0.2.1:1")).resolves.toMatchObject({ hostId: "h_workbox" });
-		expect(start).toHaveBeenCalledWith(expect.objectContaining({ password: "old" }));
+		expect(start).toHaveBeenCalledWith(expect.objectContaining({ password: "old" }), expect.any(Function));
 		localHostId = null;
 		await expect(ipc.invoke("remotes:connect", "http://192.0.2.1:1")).resolves.toMatchObject({ hostId: "h_workbox" });
 		expect(start).toHaveBeenCalledOnce();
@@ -199,7 +200,7 @@ describe("registerRemotesIpc", () => {
 		registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), requireAccount: signedIn, identity: async () => "h_workbox", probe });
 		await expect(ipc.invoke("remotes:connect", url)).resolves.toMatchObject({ hostId: "h_workbox", url });
 		expect(probe).toHaveBeenCalledWith(expect.objectContaining({ url, password: "original" }));
-		expect(start).toHaveBeenCalledWith(expect.objectContaining({ url, password: "original" }));
+		expect(start).toHaveBeenCalledWith(expect.objectContaining({ url, password: "original" }), expect.any(Function));
 		expect(await readFile(file, "utf8")).toBe(original);
 	});
 
@@ -215,6 +216,7 @@ describe("registerRemotesIpc", () => {
 		await expect(ipc.invoke("remotes:connect", "http://192.0.2.1:1")).resolves.toMatchObject({ hostId: "h_workbox" });
 		expect(close).not.toHaveBeenCalled();
 	});
+
 
 	it("invalidates identity on a same-port restart before allowing another remote connection", async () => {
 		const file = await tempFile();
@@ -293,9 +295,12 @@ describe("registerRemotesIpc", () => {
 		await expect(ipc.invoke("remotes:list")).rejects.toThrow(/Sign in to Orchestrator Cloud/);
 		await expect(ipc.invoke("remotes:connect", "http://192.0.2.1:1")).rejects.toThrow(/Sign in to Orchestrator Cloud/);
 		await expect(ipc.invoke("remotes:previewUrl", "h_workbox", "s_1", "http://localhost:3000")).rejects.toThrow(/Sign in to Orchestrator Cloud/);
+		await expect(ipc.invoke("remotes:previewUrls", "h_workbox", [{ sessionId: "s_1", sourceUrl: "http://localhost:3000" }])).rejects.toThrow(/Sign in to Orchestrator Cloud/);
 		await expect(ipc.invoke("remotes:externalUrl", "h_workbox", "https://example.com/")).rejects.toThrow(/Sign in to Orchestrator Cloud/);
-		expect(requireAccount).toHaveBeenCalledTimes(4);
+		expect(requireAccount).toHaveBeenCalledTimes(5);
 	});
+
+	// A remote session list used to ask for each artifact's address separately.
 
 	it("saves the observed host ID and authenticates only after the identity probe", async () => {
 		const requests: Array<{ path: string; authorization: string | undefined }> = [];
@@ -736,7 +741,7 @@ describe("registerRemotesIpc", () => {
 			registerRemotes(ipc.ipcMain, { file, registry: new RemoteRegistry(start), requireAccount: signedIn, identity: async () => "h_workbox", probe: async () => "online", pair });
 			await expect(ipc.invoke("remotes:connect", "http://192.0.2.1:1")).resolves.toMatchObject({ hostId: "h_workbox" });
 			expect(pair).toHaveBeenCalledExactlyOnceWith(expect.anything(), "old", expect.anything());
-			expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ password: token }));
+			expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ password: token }), expect.any(Function));
 			expect(await saved(file)).toEqual([{ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1", password: token, fallbackPassword: "old", accountUserId: TEST_ACCOUNT }]);
 			await ipc.invoke("remotes:connect", "http://192.0.2.1:1");
 			expect(pair).toHaveBeenCalledOnce();
@@ -786,7 +791,7 @@ describe("registerRemotesIpc", () => {
 				expect(await saved(file)).toMatchObject([{ password: token, fallbackPassword: "old" }]);
 			} else {
 				await expect(connected).resolves.toMatchObject({ hostId: "h_workbox" });
-				expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ password: "old" }));
+				expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ password: "old" }), expect.any(Function));
 				expect(await saved(file)).toEqual([{ hostId: "h_workbox", label: "workbox", url: "http://192.0.2.1:1", password: expectedPassword, accountUserId: TEST_ACCOUNT }]);
 			}
 		});

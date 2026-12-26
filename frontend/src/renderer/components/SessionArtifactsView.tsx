@@ -3,7 +3,7 @@ import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo,
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ChevronLeft, Code2, Eye, FolderOpen, Maximize2, MessageSquarePlus, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
+import { ChevronLeft, ChevronRight, Code2, Eye, FolderOpen, Maximize2, MessageSquarePlus, Minimize2, SquareTerminal, ZoomIn, ZoomOut } from "@/components/app-icons";
 import { isInlineArtifactUrl } from "../../shared/agent-page-url";
 import type { OpenArtifactsTargetId } from "../../shared/editor-handoff";
 import { useOpenSessionArtifacts } from "../hooks/useEditorHandoff";
@@ -297,6 +297,7 @@ const FULLSCREEN_FRAME_CLASS =
 // window itself is full screen.
 const FULLSCREEN_MAC_HEADER_CLASS = "min-h-traffic-light-clearance pl-(--size-titlebar-cluster-left) [html:has(.native-fullscreen)_&]:min-h-9 [html:has(.native-fullscreen)_&]:pl-1";
 const INLINE_FRAME_CLASS = "flex h-full min-h-0 flex-col outline-none";
+const ARROW_KEY_OWNERS = "input, textarea, select, video, audio, iframe, webview, [contenteditable], .cm-editor, [data-radix-popper-content-wrapper], [role='menu'], [role='menubar'], [role='listbox'], [role='dialog'], [role='alertdialog'], [role='slider'], [role='tablist'], [role='radiogroup'], [role='grid'], [role='tree']";
 
 /**
  * The open artifact's viewer, in the inspector or full screen. It renders
@@ -327,6 +328,7 @@ function ArtifactViewerFrame({
 	});
 	const slotRef = useRef<HTMLDivElement>(null);
 	const switchedRef = useRef(false);
+	const shownFullscreen = useRef(fullscreen);
 	useLayoutEffect(() => () => {
 		parkArtifactFramesInside(frame);
 		frame.remove();
@@ -387,7 +389,10 @@ function ArtifactViewerFrame({
 		}
 		commitArtifactFramesInside(frame);
 		// Moving the node drops focus; after a switch it lands on the frame.
-		if (switchedRef.current || fullscreen) frame.focus({ preventScroll: true });
+		const toggled = shownFullscreen.current !== fullscreen;
+		shownFullscreen.current = fullscreen;
+		const keepsFocus = !toggled && frame.contains(document.activeElement) && document.activeElement !== frame;
+		if ((switchedRef.current || fullscreen) && !keepsFocus) frame.focus({ preventScroll: true });
 		switchedRef.current = true;
 	}, [frame, fullscreen, label]);
 	useEffect(() => {
@@ -749,7 +754,33 @@ export function SessionArtifactsView({
 	useEffect(() => setPreviewVersion(null), [selectedPath, uiKey]);
 	// Every file, and each look at its page or source, opens at fit.
 	useEffect(() => zoomController.reset(), [htmlSourcePath, previewVersion, selectedPath, uiKey, zoomController]);
+	const listedIndex = listedArtifacts.findIndex((artifact) => artifact.path === selectedPath);
+	const canStepArtifacts = fullscreen && listedIndex >= 0 && listedArtifacts.length > 1;
+	const stepArtifact = useCallback((delta: 1 | -1) => {
+		const count = listedArtifacts.length;
+		const next = listedArtifacts[(listedIndex + delta + count) % count];
+		setEditingPath(null);
+		setHtmlSourcePath(null);
+		setSelectedPath(next.path);
+	}, [listedArtifacts, listedIndex]);
+	const stepFullscreenArtifact = useCallback((event: KeyboardEvent) => {
+		if (!canStepArtifacts || editingFile || event.defaultPrevented) return;
+		if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+		if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		const target = event.target instanceof HTMLElement ? event.target : null;
+		if (target?.isContentEditable) return;
+		const owner = target?.closest(ARROW_KEY_OWNERS);
+		if (owner && owner !== event.currentTarget) return;
+		const forward = event.key === "ArrowRight";
+		for (let element = target; element && element !== event.currentTarget; element = element.parentElement) {
+			const room = forward ? element.scrollLeft + element.clientWidth < element.scrollWidth : element.scrollLeft > 0;
+			if (room && /auto|scroll/.test(getComputedStyle(element).overflowX)) return;
+		}
+		event.preventDefault();
+		stepArtifact(forward ? 1 : -1);
+	}, [canStepArtifacts, editingFile, stepArtifact]);
 	const onViewerKeyDown = useCallback((event: KeyboardEvent) => {
+		stepFullscreenArtifact(event);
 		const action = zoomShortcut(event, isMacPlatform());
 		if (!action || event.defaultPrevented || !zoomController.hasTarget()) return;
 		// Ahead of the app menu's own zoom, which would scale the whole window.
@@ -757,7 +788,7 @@ export function SessionArtifactsView({
 		// engaged (below); this covers the same keys anywhere else.
 		event.preventDefault();
 		applyZoomShortcut(zoomController, action);
-	}, [zoomController]);
+	}, [stepFullscreenArtifact, zoomController]);
 	// While a viewer that can zoom is under the pointer or holds focus (also
 	// inside a framed page, whose keys never reach this view), main claims
 	// Cmd+=/-/0 ahead of the app menu and sends them here.
@@ -955,7 +986,7 @@ export function SessionArtifactsView({
 						</Tooltip>
 					</div>
 				</div>
-				<div className="relative min-h-0 flex-1" ref={contentRef}>
+				<div className="group/viewer relative min-h-0 flex-1" ref={contentRef}>
 					{cloud && !selected.rawUrl ? (
 						cloudAccess.isError ? (
 							<PanelMessage action={<RetryButton onClick={() => void cloudAccess.refetch()} />}>{t("artifacts.accessError")}</PanelMessage>
@@ -1001,6 +1032,13 @@ export function SessionArtifactsView({
 						/>
 					)}
 					<ArtifactZoomControls controller={zoomController} />
+					{canStepArtifacts && !editingFile ? ([[-1, "artifacts.previous", "start-3", ChevronLeft], [1, "artifacts.next", "end-3", ChevronRight]] as const).map(([delta, label, edge, Icon]) => (
+						<div className={cn("pointer-events-none absolute inset-y-0 z-10 flex items-center opacity-0 transition-opacity duration-fast group-hover/viewer:opacity-100 focus-within:opacity-100 motion-reduce:transition-none", edge)} key={label}>
+							<Button aria-keyshortcuts={delta === 1 ? "ArrowRight" : "ArrowLeft"} aria-label={t(label)} className="pointer-events-auto" onClick={() => stepArtifact(delta)} size="icon" type="button" variant="media">
+								<Icon aria-hidden="true" className="size-icon-md" />
+							</Button>
+						</div>
+					)) : null}
 				</div>
 			</ArtifactViewerFrame>
 		);

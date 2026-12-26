@@ -11,8 +11,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { OPEN_BROWSER_OVERLAY_SELECTOR } from "../lib/dom-selectors";
 import { aoBridge } from "../lib/bridge";
 
+type BrowserTabsState = import("../../main/browser-view-host").BrowserTabsState;
 type Listener = (state: BrowserNavState) => void;
-type TabsListener = (state: import("../../main/browser-view-host").BrowserTabsState) => void;
+type TabsListener = (state: BrowserTabsState) => void;
 type DevToolsListener = (state: import("../../main/browser-view-host").BrowserDevToolsState) => void;
 type ActivityListener = (state: import("../../main/browser-view-host").BrowserAgentActivityState) => void;
 type ProfileListener = (state: import("../../shared/browser-profiles").BrowserProfileViewState) => void;
@@ -45,6 +46,8 @@ function setupBridge() {
 	const annotationStateListeners = new Set<AnnotationStateListener>();
 	const bridge = {
 		nativeCompositionEnabled: false,
+		setNewTabsInCloud: vi.fn(),
+		onNewTab: vi.fn(() => () => undefined),
 		stateFor(viewId: string): BrowserNavState {
 			return {
 				viewId,
@@ -66,7 +69,7 @@ function setupBridge() {
 		setBounds: vi.fn(),
 		onBoundsApplied: vi.fn(() => () => undefined),
 		setOverlayOpen: vi.fn(),
-		navigate: vi.fn(async ({ viewId }: { viewId: string }) => bridge.stateFor(viewId)),
+		navigate: vi.fn(async ({ viewId }: { viewId: string; url: string; preview?: boolean }) => bridge.stateFor(viewId)),
 		clear: vi.fn(async (viewId: string) => bridge.stateFor(viewId)),
 		goBack: vi.fn(async (viewId: string) => bridge.stateFor(viewId)),
 		goForward: vi.fn(async (viewId: string) => bridge.stateFor(viewId)),
@@ -100,6 +103,11 @@ function setupBridge() {
 					active: true,
 				},
 			],
+		})),
+		detachAgentTabs: vi.fn(async (viewId: string) => ({
+			viewId,
+			activeTabId: "t1",
+			tabs: [{ id: "t1", url: "", title: "", active: true }],
 		})),
 		muteTab: vi.fn(async ({ viewId, tabId, muted }: { viewId: string; tabId: string; muted: boolean }) => ({
 			viewId,
@@ -155,7 +163,7 @@ function setupBridge() {
 				placement: placement ?? "undocked",
 			}),
 		),
-		getProfile: vi.fn(async (viewId: string) => ({
+		getProfile: vi.fn(async (viewId: string): Promise<import("../../shared/browser-profiles").BrowserProfileViewState> => ({
 			viewId,
 			profileId: null,
 			temporary: true,
@@ -291,27 +299,6 @@ describe("useBrowserView", () => {
 		expect(result.current.viewId).toBe("42:sess-1");
 	});
 
-	it("publishes the visible browser hole in opaque windows and clears it when hidden", async () => {
-		setupBridge();
-		const slot = createSlot();
-        const shell = document.createElement("div"); shell.className = "app-shell-root"; document.body.append(shell);
-		const { result, rerender, unmount } = renderHook(
-			({ active }) => useBrowserView({ sessionId: "hole", active, poppedOut: false }),
-			{ initialProps: { active: true } },
-		);
-		await waitFor(() => expect(result.current.viewId).toBe("42:hole"));
-		act(() => result.current.slotRef(slot));
-		expect(document.documentElement.dataset.browserHole).toBe("true");
-		expect(shell.style.getPropertyValue("--browser-hole-x")).toBe("12px");
-		expect(shell.style.getPropertyValue("--browser-hole-h")).toBe("240px");
-		rerender({ active: false });
-		await waitFor(() => expect(document.documentElement.dataset.browserHole).toBeUndefined());
-		rerender({ active: true });
-		await waitFor(() => expect(document.documentElement.dataset.browserHole).toBe("true"));
-		unmount();
-        shell.remove();
-		expect(document.documentElement.dataset.browserHole).toBeUndefined();
-	});
 
 	it("marks only agent commands whose start this session saw", async () => {
 		const bridge = setupBridge();
@@ -1152,17 +1139,18 @@ describe("useBrowserView", () => {
 		]);
 	});
 
-	it("forgets a session's Recently Closed list once the session is genuinely terminated", async () => {
+	it("forgets a session's Recently Closed list once daemon teardown clears a hidden session target", async () => {
 		const bridge = setupBridge();
 		const { result, rerender } = renderHook(
-			({ terminated }) =>
+			({ sessionEnded }) =>
 				useBrowserView({
 					sessionId: "sess-1",
-					active: true,
+					active: false,
 					poppedOut: false,
-					terminated,
+					previewUnavailable: sessionEnded,
+					sessionEnded,
 				}),
-			{ initialProps: { terminated: false } },
+			{ initialProps: { sessionEnded: false } },
 		);
 		await waitFor(() => expect(result.current.tabs.map((tab) => tab.id)).toEqual(["t1"]));
 		act(() =>
@@ -1189,8 +1177,8 @@ describe("useBrowserView", () => {
 		await act(() => result.current.closeTab("t2"));
 		expect(result.current.closedTabs).toHaveLength(1);
 
-		rerender({ terminated: true });
-		await waitFor(() => expect(result.current.viewId).toBe(""));
+		rerender({ sessionEnded: true });
+		await waitFor(() => expect(result.current.closedTabs).toEqual([]));
 
 		const revived = renderHook(() => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false }));
 		await waitFor(() => expect(revived.result.current.tabs.map((tab) => tab.id)).toEqual(["t1"]));
@@ -1809,17 +1797,17 @@ describe("useBrowserView", () => {
 		const browser = setupBridge();
 		const resolve = vi.spyOn(aoBridge.remotes, "previewUrl").mockImplementation(async (_hostId, _sessionId, source) =>
 			source ? "http://ao-preview-abc.localhost:4000/" : "");
-		const { rerender } = renderHook(({ previewUrl, previewRevision, terminated }) => useBrowserView({
+		const { rerender } = renderHook(({ previewUrl, previewRevision, previewUnavailable }) => useBrowserView({
 			sessionId: "remote:box-a:ao-1",
 			origin: { hostId: "box-a", sessionId: "ao-1", proxyBase: "http://127.0.0.1:4000/token" },
-			active: true, poppedOut: false, previewUrl, previewRevision, terminated,
-		}), { initialProps: { previewUrl: "http://localhost:5173/", previewRevision: 1, terminated: false } });
+			active: true, poppedOut: false, previewUrl, previewRevision, previewUnavailable, sessionEnded: previewUnavailable,
+		}), { initialProps: { previewUrl: "http://localhost:5173/", previewRevision: 1, previewUnavailable: false } });
 		await waitFor(() => expect(resolve).toHaveBeenCalledWith("box-a", "ao-1", "http://localhost:5173/"));
-		rerender({ previewUrl: "", previewRevision: 2, terminated: false });
+		rerender({ previewUrl: "", previewRevision: 2, previewUnavailable: false });
 		await waitFor(() => expect(resolve).toHaveBeenLastCalledWith("box-a", "ao-1", ""));
-		rerender({ previewUrl: "http://localhost:5173/", previewRevision: 3, terminated: false });
+		rerender({ previewUrl: "http://localhost:5173/", previewRevision: 3, previewUnavailable: false });
 		await waitFor(() => expect(resolve).toHaveBeenLastCalledWith("box-a", "ao-1", "http://localhost:5173/"));
-		rerender({ previewUrl: "http://localhost:5173/", previewRevision: 3, terminated: true });
+		rerender({ previewUrl: "http://localhost:5173/", previewRevision: 3, previewUnavailable: true });
 		await waitFor(() => expect(resolve).toHaveBeenLastCalledWith("box-a", "ao-1", ""));
 		expect(browser.navigate).not.toHaveBeenCalledWith(expect.objectContaining({ url: "http://localhost:5173/" }));
 	});
@@ -2092,20 +2080,21 @@ describe("useBrowserView", () => {
 	it("re-applies the preview after termination frees the consumed trigger for a reused session ID", async () => {
 		const bridge = setupBridge();
 		const first = renderHook(
-			({ terminated }) =>
+			({ sessionEnded }) =>
 				useBrowserView({
 					sessionId: "sess-1",
-					active: true,
+					active: false,
 					poppedOut: false,
-					terminated,
+					previewUnavailable: sessionEnded,
+					sessionEnded,
 					previewUrl: "http://localhost:5217/",
 					previewRevision: 1,
 				}),
-			{ initialProps: { terminated: false } },
+			{ initialProps: { sessionEnded: false } },
 		);
 		await waitFor(() => expect(bridge.navigate).toHaveBeenCalledTimes(1));
-		first.rerender({ terminated: true });
-		await waitFor(() => expect(bridge.destroy).toHaveBeenCalledWith("42:sess-1"));
+		first.rerender({ sessionEnded: true });
+		await waitFor(() => expect(bridge.ensure).toHaveBeenCalledTimes(2));
 		first.unmount();
 
 		// A fresh worker reusing the session ID gets its own preview navigation.
@@ -2265,7 +2254,7 @@ describe("useBrowserView", () => {
 		const bridge = setupBridge();
 		const { rerender } = renderHook(
 			({ sessionEnded }) => useBrowserView({
-				sessionId: "sess-1", active: true, poppedOut: false, terminated: false, sessionEnded,
+				sessionId: "sess-1", active: true, poppedOut: false, previewUnavailable: false, sessionEnded,
 				previewUrl: "http://ao-preview-artifact.onwxg.localhost:3300/report.html", previewRevision: 1,
 			}),
 			{ initialProps: { sessionEnded: false } },
@@ -2280,7 +2269,7 @@ describe("useBrowserView", () => {
 	it("preserves manual navigation when revisiting an already-ended artifact session", async () => {
 		const bridge = setupBridge();
 		const options = {
-			sessionId: "sess-1", active: true, poppedOut: false, terminated: false, sessionEnded: true,
+			sessionId: "sess-1", active: true, poppedOut: false, previewUnavailable: false, sessionEnded: true,
 			previewUrl: "http://ao-preview-artifact.onwxg.localhost:3300/report.html", previewRevision: 1,
 		};
 		const first = renderHook(() => useBrowserView(options));
@@ -2292,59 +2281,23 @@ describe("useBrowserView", () => {
 		expect(bridge.navigate).toHaveBeenCalledTimes(2);
 	});
 
-	it("does not create a browser for an already terminated session", () => {
+	it("keeps manual browsing available for an already terminated session while suppressing stale previews", async () => {
 		const bridge = setupBridge();
 		const { result } = renderHook(() => useBrowserView({
-			sessionId: "sess-1", active: true, poppedOut: false, terminated: true,
+			sessionId: "sess-1",
+			active: true,
+			poppedOut: false,
+			previewUnavailable: true,
+			sessionEnded: true,
+			previewUrl: "http://localhost:5173/",
+			previewRevision: 1,
 		}));
-		expect(bridge.ensure).not.toHaveBeenCalled();
-		expect(result.current.viewId).toBe("");
-	});
-
-	it("destroys a browser that finishes creating after termination", async () => {
-		const bridge = setupBridge();
-		let finish!: (state: BrowserNavState) => void;
-		bridge.ensure.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-		const { result, rerender } = renderHook(
-			({ terminated }) => useBrowserView({ sessionId: "sess-1", active: true, poppedOut: false, terminated }),
-			{ initialProps: { terminated: false } },
-		);
-		rerender({ terminated: true });
-		await act(async () => finish(bridge.stateFor("42:sess-1")));
-		expect(bridge.destroy).toHaveBeenCalledWith("42:sess-1");
-		expect(result.current.viewId).toBe("");
-		expect(bridge.navigate).not.toHaveBeenCalled();
-	});
-
-	it("destroys the complete browser target when the session is terminated", async () => {
-		const bridge = setupBridge();
-		const { rerender, result } = renderHook(
-			({ terminated }) =>
-				useBrowserView({
-					sessionId: "sess-1",
-					active: true,
-					poppedOut: false,
-					terminated,
-					previewUrl: "http://localhost:5173/",
-					previewRevision: 1,
-				}),
-			{ initialProps: { terminated: false } },
-		);
-		// The preview drives a navigate on mount.
-		await waitFor(() => expect(bridge.navigate).toHaveBeenCalledTimes(1));
-
-		// Terminate the session – the view must be cleared and no re-navigate.
-		rerender({ terminated: true });
-		await waitFor(() => expect(bridge.destroy).toHaveBeenCalledWith("42:sess-1"));
-		expect(bridge.clear).not.toHaveBeenCalled();
-		expect(bridge.navigate).toHaveBeenCalledTimes(1);
-		expect(result.current.viewId).toBe("");
-
-		// Restoring re-creates the target without a route change or remount.
-		rerender({ terminated: false });
 		await waitFor(() => expect(result.current.viewId).toBe("42:sess-1"));
-		expect(bridge.ensure).toHaveBeenCalledTimes(2);
-		await waitFor(() => expect(bridge.navigate).toHaveBeenCalledTimes(2));
+		expect(bridge.ensure).toHaveBeenCalledWith("sess-1", false);
+		expect(bridge.navigate).not.toHaveBeenCalled();
+
+		await act(() => result.current.navigate("https://example.com/"));
+		expect(bridge.navigate).toHaveBeenCalledWith({ viewId: "42:sess-1", url: "https://example.com/" });
 	});
 
 	it("hides the native view while an element outside the slot is fullscreen, and restores it on exit", async () => {
@@ -2451,6 +2404,28 @@ describe("useBrowserView", () => {
 				}),
 			),
 		);
+	});
+
+	it("publishes the visible browser hole in opaque windows and clears it when hidden", async () => {
+		setupBridge();
+		const slot = createSlot();
+        const shell = document.createElement("div"); shell.className = "app-shell-root"; document.body.append(shell);
+		const { result, rerender, unmount } = renderHook(
+			({ active }) => useBrowserView({ sessionId: "hole", active, poppedOut: false }),
+			{ initialProps: { active: true } },
+		);
+		await waitFor(() => expect(result.current.viewId).toBe("42:hole"));
+		act(() => result.current.slotRef(slot));
+		expect(document.documentElement.dataset.browserHole).toBe("true");
+		expect(shell.style.getPropertyValue("--browser-hole-x")).toBe("12px");
+		expect(shell.style.getPropertyValue("--browser-hole-h")).toBe("240px");
+		rerender({ active: false });
+		await waitFor(() => expect(document.documentElement.dataset.browserHole).toBeUndefined());
+		rerender({ active: true });
+		await waitFor(() => expect(document.documentElement.dataset.browserHole).toBe("true"));
+		unmount();
+        shell.remove();
+		expect(document.documentElement.dataset.browserHole).toBeUndefined();
 	});
 });
 
@@ -2564,4 +2539,5 @@ describe("useBrowserView scroll geometry while hidden", () => {
 		await nextFrame();
 		expect(bridge.setBounds).toHaveBeenCalledWith(expect.objectContaining({ viewId: "42:sess-1", visible: false }));
 	});
+
 });

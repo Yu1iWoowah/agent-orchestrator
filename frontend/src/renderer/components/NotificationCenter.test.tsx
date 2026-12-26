@@ -686,7 +686,7 @@ describe("NotificationCenter", () => {
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
 		expect(await screen.findByText("Could not load notifications.")).toBeInTheDocument();
-		expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 	});
 
 	it("shows the empty state when the all list loaded with nothing", async () => {
@@ -697,7 +697,7 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter();
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
-		expect(await screen.findByText("No notifications yet.")).toBeInTheDocument();
+		expect(await screen.findByText("No notifications yet")).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Clear all" })).toBeDisabled();
 	});
 
@@ -710,7 +710,7 @@ describe("NotificationCenter", () => {
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
 		expect(await screen.findByText("Could not load notifications.")).toBeInTheDocument();
-		expect(screen.queryByText("No notifications yet.")).not.toBeInTheDocument();
+		expect(screen.queryByText("No notifications yet")).not.toBeInTheDocument();
 	});
 
 	it("keeps the confirmed empty state when a background refresh fails after clear", async () => {
@@ -727,7 +727,7 @@ describe("NotificationCenter", () => {
 		renderNotificationCenter(queryClient);
 		await userEvent.click(screen.getByRole("button", { name: /notifications/i }));
 
-		expect(await screen.findByText("No notifications yet.")).toBeInTheDocument();
+		expect(await screen.findByText("No notifications yet")).toBeInTheDocument();
 		expect(screen.queryByText("Could not load notifications.")).not.toBeInTheDocument();
 	});
 

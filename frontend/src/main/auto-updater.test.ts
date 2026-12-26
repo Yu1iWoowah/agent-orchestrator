@@ -342,7 +342,8 @@ async function importAutoUpdater(
     return nativeEmitterOn(event, handler);
   };
   const startMacUpdateProgress = vi.fn(async () => ({ assertAlive: vi.fn(), fail: vi.fn(async () => undefined) }));
-  vi.doMock("./mac-update-progress", () => ({ startMacUpdateProgress }));
+  const hasInFlightMacUpdateRestart = vi.fn(async () => false);
+  vi.doMock("./mac-update-progress", () => ({ startMacUpdateProgress, hasInFlightMacUpdateRestart }));
   autoUpdater.on.mockImplementation(
     (event: string, handler: UpdaterEventHandler) => {
       updaterEvents.set(event, (...args: any[]) => {

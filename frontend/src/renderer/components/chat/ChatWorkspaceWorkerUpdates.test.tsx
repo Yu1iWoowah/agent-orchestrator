@@ -12,6 +12,8 @@ import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { ChatWorkspace } from "./ChatWorkspace";
 import { ChatLinkProvider, useChatLinkWorkspaces } from "./ChatMarkdown";
+import { BubbleReplies, formatMessageTimestamp } from "./ChatTimelineItems";
+import type { SubagentPanelHost } from "./SubagentPanel";
 import { usePlainReferences } from "./WorkerUpdates";
 import { workspaceQueryKey } from "../../hooks/useWorkspaceQuery";
 import { chatFixtureEmpty } from "../../lib/chat-fixture";
@@ -59,13 +61,15 @@ function snapshot(items: ConversationItem[], turnState: "completed" | "running" 
 	};
 }
 
-function renderOrchestrator(items: ConversationItem[], onRollback = vi.fn(), workspaces: WorkspaceSummary[] = [], sessionRole: "orchestrator" | "worker" = "orchestrator", turnState: "completed" | "running" = "completed", onSessionLinkOpen?: (url: string) => void) {
+function renderOrchestrator(items: ConversationItem[], onRollback = vi.fn(), workspaces: WorkspaceSummary[] = [], sessionRole: "orchestrator" | "worker" = "orchestrator", turnState: "completed" | "running" = "completed", onSessionLinkOpen?: (url: string) => void, subagentPanel?: SubagentPanelHost, bubbles = false) {
 	const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	queryClient.setQueryData(workspaceQueryKey, workspaces);
 	render(
 		<QueryClientProvider client={queryClient}>
 			<TooltipProvider>
-				<ChatWorkspace snapshot={snapshot(items, turnState)} sessionRole={sessionRole} onRollback={onRollback} onSessionLinkOpen={onSessionLinkOpen} />
+				<BubbleReplies.Provider value={bubbles}>
+					<ChatWorkspace snapshot={snapshot(items, turnState)} sessionRole={sessionRole} onRollback={onRollback} onSessionLinkOpen={onSessionLinkOpen} subagentPanel={subagentPanel} />
+				</BubbleReplies.Provider>
 			</TooltipProvider>
 		</QueryClientProvider>,
 	);
@@ -139,12 +143,15 @@ describe("orchestrator worker updates", () => {
 		const row = screen.getByTestId("worker-update");
 		expect(row).toHaveTextContent("Check regressions");
 		expect(row).toHaveTextContent("One strong candidate: #7043");
+		// The line has no date of its own, so a row from before today shows its date.
+		expect(within(row).getByText(formatMessageTimestamp(at(1)))).toBeInTheDocument();
 		expect(screen.queryByText(/Reports since your previous turn/)).not.toBeInTheDocument();
 
 		expect(screen.queryByTestId("orchestrator-reply")).not.toBeInTheDocument();
 		expect(screen.getByRole("button", { name: /^Worked for/ })).toBeInTheDocument();
 		expect(screen.getByText("#7054").closest("[data-chat-message-role]")).toHaveAttribute("data-chat-message-role", "assistant");
 	});
+
 
 	it("keeps an answer that asks the user something as the full reply", () => {
 		renderOrchestrator([
@@ -294,10 +301,14 @@ describe("agent messages in a worker chat", () => {
 		expect(within(message).getByRole("link", { name: "Sibling worker" })).toHaveAttribute("href", "ao://sessions/proj/proj-7");
 	});
 
-	it("leaves a message whose sender this chat cannot find as it was", () => {
+	it("leaves a message whose sender this chat cannot find as it was", async () => {
+		const user = userEvent.setup();
 		renderOrchestrator([sent("Rebased on main.", "proj-404"), reply("t1", 2, "Noted.")], vi.fn(), workspaces, "worker");
 
 		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
+		const disclosure = document.querySelector<HTMLButtonElement>(".cursor-chat-origin-message button");
+		expect(disclosure).not.toBeNull();
+		await user.click(disclosure!);
 		expect(screen.getByText("Rebased on main.")).toBeInTheDocument();
 	});
 });
@@ -321,7 +332,7 @@ describe("messages an outside tool relayed", () => {
 	it("draws one AO stored as the human's the same way, instead of as the user's bubble", () => {
 		renderOrchestrator([{ ...automation("t1", 1, `[via Grok Bot] ${ask}`), origin: "human" }, reply("t1", 2, "Two PRs merged.")]);
 
-		expect(screen.getByTestId("agent-message")).toHaveTextContent(`Grok Bot${ask}`);
+		expect(screen.getByTestId("agent-message")).toHaveTextContent(new RegExp(`^Grok Bot.*${ask}`));
 	});
 
 	it("draws a steer it sent into a running turn the same way", () => {
@@ -335,7 +346,7 @@ describe("messages an outside tool relayed", () => {
 			reply("t1", 2, "Stopped."),
 		]);
 
-		expect(screen.getByTestId("agent-message")).toHaveTextContent("Grok BotStop that.");
+		expect(screen.getByTestId("agent-message")).toHaveTextContent(/^Grok Bot.*Stop that\.$/);
 	});
 
 	it("keeps a message an AO session sent as that session's, whatever its text says", () => {
@@ -344,3 +355,5 @@ describe("messages an outside tool relayed", () => {
 		expect(screen.queryByTestId("agent-message")).not.toBeInTheDocument();
 	});
 });
+
+

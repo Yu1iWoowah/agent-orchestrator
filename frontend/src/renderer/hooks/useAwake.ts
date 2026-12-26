@@ -19,6 +19,13 @@ export type AwakeState = components["schemas"]["AwakeState"];
 export type AwakeStart = components["schemas"]["StartAwakeRequest"];
 export const awakeQueryKey = ["awake"] as const;
 
+export async function fetchAwakeState(): Promise<AwakeState> {
+	const { data, error } = await apiClient.GET("/api/v1/awake");
+	if (error) throw apiErrorException(error);
+	if (!data) throw new Error("Stay Awake status is unavailable");
+	return data;
+}
+
 type Action =
 	| { kind: "start"; request: Partial<AwakeStart> }
 	| { kind: "stop" | "resume" };
@@ -39,12 +46,7 @@ export function useAwake(enabled = true) {
 	const query = useQuery<AwakeState>({
 		queryKey: awakeQueryKey,
 		enabled,
-		queryFn: async () => {
-			const { data, error } = await apiClient.GET("/api/v1/awake");
-			if (error) throw apiErrorException(error);
-			if (!data) throw new Error("Stay Awake status is unavailable");
-			return data;
-		},
+		queryFn: fetchAwakeState,
 		// Back off while the endpoint is failing (Stay Awake disabled at startup,
 		// daemon restarting) so every poll is not reported as a fresh API error.
 		refetchInterval: enabled ? (q) => (q.state.status === "error" ? 60_000 : pushed ? AWAKE_PUSH_BACKSTOP_MS : 5_000) : false,

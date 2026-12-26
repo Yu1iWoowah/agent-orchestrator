@@ -9,7 +9,7 @@ describe("ChangedFilesList", () => {
 
 	it("leaves out a count with nothing on it", () => {
 		render(<ChangedFilesList files={[file("a.ts", "modified", 0, 3), file("b.png", "added", 0, 0)]} id="l" onOpenAll={() => {}} />);
-		expect(screen.getByRole("button", { name: /a\.ts/ })).toHaveTextContent(/^a\.ts−3M/);
+		expect(screen.getByRole("button", { name: /^a\.ts\s*3 lines deleted\s*, modified$/ })).toHaveTextContent(/^a\.ts−3/);
 		expect(screen.getByRole("button", { name: /b\.png/ })).not.toHaveTextContent(/[+−]/);
 	});
 

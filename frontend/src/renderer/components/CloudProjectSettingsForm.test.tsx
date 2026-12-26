@@ -293,8 +293,8 @@ describe("Cloud project settings", () => {
 		project.config.sessionPrefix = "team";
 		const view = mount("general");
 		expect(await screen.findByRole("link", { name: "https://github.com/owner/repo" })).toHaveAttribute("href", project.repositoryUrl);
-		await userEvent.click(screen.getByRole("button", { name: "Edit Session prefix" }));
-		const prefix = screen.getByRole("textbox", { name: "Session prefix" });
+		await userEvent.click(screen.getByRole("button", { name: "Edit Worker prefix" }));
+		const prefix = screen.getByRole("textbox", { name: "Worker prefix" });
 		await userEvent.clear(prefix);
 		await userEvent.type(prefix, "review");
 		fireEvent.submit(document.getElementById("project-settings-form")!);
@@ -329,7 +329,7 @@ describe("Cloud project settings", () => {
 		expect(await screen.findByText(/opened by the repository's owners, members and collaborators/)).toHaveTextContent(
 			"Issues from anyone else are skipped. These sessions don't get the project's environment variables.",
 		);
-		expect(screen.queryByText("Auto-spawn worker sessions from matching tracker issues.")).not.toBeInTheDocument();
+		expect(screen.queryByText("Auto-spawn workers from matching tracker issues.")).not.toBeInTheDocument();
 	});
 
 	it("refreshes the shared project list after a rename so the sidebar and board show the new name", async () => {
@@ -509,7 +509,7 @@ describe("Cloud project Coder template", () => {
 	it("flags a template-less project when the org's own Coder has no default template", async () => {
 		mocks.orgCoderConfig = { baseUrl: "https://coder.acme.test" };
 		renderCoder();
-		expect(await screen.findByRole("alert")).toHaveTextContent("No template. Sessions can't start");
+		expect(await screen.findByRole("alert")).toHaveTextContent("No template. Workers can't start");
 	});
 
 	it("shows the inherited default when the org has no bring-your-own Coder", async () => {
@@ -809,8 +809,8 @@ it("sends only orchestrator effort and refuses a stale same-leaf Cloud save", as
 it("preflights a conflicting edited leaf and never PATCHes over its new value", async () => {
 	const onSaveState = vi.fn();
 	mount("general", onSaveState);
-	await userEvent.click(await screen.findByRole("button", { name: "Edit Session prefix" }));
-	const prefix = screen.getByRole("textbox", { name: "Session prefix" });
+	await userEvent.click(await screen.findByRole("button", { name: "Edit Worker prefix" }));
+	const prefix = screen.getByRole("textbox", { name: "Worker prefix" });
 	await userEvent.type(prefix, "mine");
 	await userEvent.keyboard("{Enter}");
 	project = { ...project, config: { ...project.config, sessionPrefix: "external" } };

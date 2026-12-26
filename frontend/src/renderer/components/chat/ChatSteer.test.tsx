@@ -100,7 +100,7 @@ describe("ChatComposer steering", () => {
 		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
 	});
 
-	it("does not steer the message just queued when Cmd/Ctrl+Enter follows right after sending", async () => {
+	it("steers the message just queued when Cmd/Ctrl+Enter follows right after sending, but ignores plain Enter", async () => {
 		const onPromoteQueuedTurn = vi.fn().mockResolvedValue(undefined);
 		const onSend = vi.fn().mockResolvedValue(undefined);
 		render(
@@ -125,11 +125,15 @@ describe("ChatComposer steering", () => {
 		await waitFor(() => expect(onSend).toHaveBeenCalledWith("just queued"));
 		await waitFor(() => expect(field).toHaveAttribute("contenteditable", "true"));
 		await userEvent.keyboard("{Enter}");
-		await userEvent.keyboard("{Control>}{Enter}{/Control}");
 		await act(async () => {});
-
 		expect(onPromoteQueuedTurn).not.toHaveBeenCalled();
+
+		await userEvent.keyboard("{Control>}{Enter}{/Control}");
+		await waitFor(() => expect(onPromoteQueuedTurn).toHaveBeenCalledWith("queued-1"));
 	});
+
+
+
 
 	it("does not steer the next queued message from a held Enter key", async () => {
 		const onPromoteQueuedTurn = vi.fn().mockResolvedValue(undefined);
@@ -933,6 +937,22 @@ describe("ChatWorkspace steering", () => {
 		).not.toHaveClass("opacity-0");
 	});
 
+	// A failed turn holds the queue with nothing running, so the next message is
+	// sent now rather than steered, and there is no turn for Stop to stop.
+
+
+	// Starting the queue is an ordinary send, so it does not need an agent that can
+	// steer. Joining a running turn still does.
+
+	// Starting the queue sends its earliest turn. When that is an automation item the
+	// dock does not show, Send now on the first docked message would send the wrong one.
+
+	// While one Send now is on its way, the row under it would be offered the same
+	// button for a message that is no longer next.
+
+	// The agent can still own a turn the snapshot does not show running. Stop acts
+	// on that turn, and the queue goes when it ends.
+
 	it("does not show delivery indicators in the composer for a running turn without a pending approval", () => {
 		const snapshot = {
 			...chatFixture,
@@ -998,7 +1018,7 @@ describe("ChatWorkspace steering", () => {
 				}}
 			/>,
 		);
-		const carried = screen.getByText(/Rename the pairing helper/);
+		const carried = screen.getByText("Automation update");
 		const answer = screen.getByText("Writing the explainer first.");
 		expect(carried.compareDocumentPosition(answer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
@@ -1109,7 +1129,7 @@ describe("ChatWorkspace steering", () => {
 			fireEvent.keyDown(field, { key: "Enter", ctrlKey: true });
 		});
 		const echo = await screen.findByText("Then update the docs", { selector: ":not([contenteditable] *)" });
-		expect(screen.getByText(/Rename the pairing helper/).compareDocumentPosition(echo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getByText("Automation update").compareDocumentPosition(echo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
 	it("keeps each steer's carried rows before the next row when many steers carry turns", () => {

@@ -41,7 +41,9 @@ describe("shared UI locale schema", () => {
 	it("defaults soundNotificationsEnabled to true and accepts a persisted boolean", () => {
 		expect(DEFAULT_UI_SETTINGS).toEqual({
 			locale: "en",
+			notificationsEnabled: true,
 			soundNotificationsEnabled: true,
+			notificationFilters: { mutedKinds: [], mutedSources: [] },
 			terminalShell: { kind: "auto" },
 		});
 		expect(coerceUiSettings({ locale: "en", soundNotificationsEnabled: false })).toEqual({
@@ -53,6 +55,7 @@ describe("shared UI locale schema", () => {
 			soundNotificationsEnabled: true,
 		});
 	});
+
 
 	it("coerces a non-boolean or missing soundNotificationsEnabled to the default (true)", () => {
 		expect(coerceUiSettings({ locale: "en" })).toEqual(DEFAULT_UI_SETTINGS);

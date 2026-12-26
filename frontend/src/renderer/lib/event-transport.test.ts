@@ -110,6 +110,7 @@ function fakeQueryClient(openChats: Array<[string, string]> = []) {
 		getQueryCache: () => ({
 			find: ({ queryKey }: { queryKey: readonly unknown[] }) => open.find((query) => query.queryKey.length === queryKey.length && matches(query.queryKey, queryKey)),
 			findAll: ({ queryKey }: { queryKey: readonly unknown[] }) => open.filter((query) => matches(query.queryKey, queryKey)),
+			subscribe: () => () => undefined,
 		}),
 	} as unknown as Parameters<typeof createEventTransport>[0];
 }
@@ -122,7 +123,7 @@ function accountSources() { return EventSourceStub.instances.filter((source) => 
 
 function cdcSources() {
 	// The local stream is opened by path; remote hosts carry their own origin.
-	return EventSourceStub.instances.filter((source) => source.url === "/api/v1/events?after=latest");
+	return EventSourceStub.instances.filter((source) => source.url === "/api/v1/events?after=latest&deltas=1");
 }
 
 beforeEach(() => {
@@ -494,7 +495,7 @@ describe("createEventTransport", () => {
 		expect(EventSourceStub.instances).toHaveLength(2);
 		expect(cdcSources()).toHaveLength(1);
 		expect(accountSources()).toHaveLength(1);
-		expect(cdcSources()[0].url).toBe("/api/v1/events?after=latest");
+		expect(cdcSources()[0].url).toBe("/api/v1/events?after=latest&deltas=1");
 		expect(accountSources()[0].url).toBe("/api/v1/agents/codex/accounts/events");
 		// All CDC event types plus onmessage are wired up.
 		expect(cdcSources()[0].listeners).toContain("session_updated");
@@ -540,7 +541,7 @@ describe("createEventTransport", () => {
 		expect(cdcSources()).toHaveLength(2);
 		expect(accountSources()).toHaveLength(2);
 
-		expect(cdcSources()[1].url).toBe("/api/v1/events?after=latest");
+		expect(cdcSources()[1].url).toBe("/api/v1/events?after=latest&deltas=1");
 	});
 
 	it("does not make a new daemon port serve the dead port's backoff delay", () => {
@@ -1010,7 +1011,7 @@ describe("createEventTransport", () => {
 			expect(cdcSources()).toHaveLength(1);
 			vi.advanceTimersByTime(5_000);
 			expect(cdcSources()).toHaveLength(2);
-			expect(cdcSources()[1].url).toBe("/api/v1/events?after=latest");
+			expect(cdcSources()[1].url).toBe("/api/v1/events?after=latest&deltas=1");
 		} finally {
 			vi.useRealTimers();
 			vi.unstubAllGlobals();
@@ -1028,11 +1029,11 @@ describe("createEventTransport", () => {
 			// An older daemon answers 400, so the stream closes without ever opening.
 			source.readyState = 2;
 			source.onerror?.();
-			expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:3001/api/v1/events?after=latest", expect.anything());
+			expect(fetchMock).toHaveBeenCalledWith("http://127.0.0.1:3001/api/v1/events?after=latest&deltas=1", expect.anything());
 
 			await vi.advanceTimersByTimeAsync(5_000);
 			const latest = EventSourceStub.instances.filter((s) => s.url.includes("/api/v1/events")).at(-1);
-			expect(latest?.url).toBe("/api/v1/events");
+			expect(latest?.url).toBe("/api/v1/events?deltas=1");
 		} finally {
 			vi.useRealTimers();
 			vi.unstubAllGlobals();
@@ -1069,7 +1070,7 @@ describe("createEventTransport", () => {
 		expect(cdcSources()).toHaveLength(2);
 		expect(accountSources()).toHaveLength(2);
 
-		expect(cdcSources()[1].url).toBe("/api/v1/events?after=latest");
+		expect(cdcSources()[1].url).toBe("/api/v1/events?after=latest&deltas=1");
 	});
 
 	it("resets the connection state and unsubscribes on disconnect", () => {
@@ -1130,7 +1131,13 @@ describe("bounded live refresh", () => {
 		vi.useFakeTimers();
 		const client = fakeQueryClient();
 		let finish!: () => void;
-		vi.mocked(client.invalidateQueries).mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+		const pending = new Promise<void>((resolve) => { finish = resolve; });
+		let held = false;
+		vi.mocked(client.invalidateQueries).mockImplementation(((options?: { queryKey?: readonly unknown[] }) => {
+			if (held || options?.queryKey?.[0] !== "conversation") return Promise.resolve();
+			held = true;
+			return pending;
+		}) as never);
 		const disconnect = createEventTransport(client).connect();
 		emit();
 		await vi.advanceTimersByTimeAsync(150);
@@ -1146,7 +1153,12 @@ describe("bounded live refresh", () => {
 	it("catches up after a fetch started outside the transport without cancelling it", async () => {
 		vi.useFakeTimers();
 		const client = fakeQueryClient();
-		vi.mocked(client.isFetching).mockReturnValueOnce(1);
+		let fetched = false;
+		vi.mocked(client.isFetching).mockImplementation(((options?: { queryKey?: readonly unknown[] }) => {
+			if (fetched || options?.queryKey?.[0] !== "conversation") return 0;
+			fetched = true;
+			return 1;
+		}) as never);
 		const disconnect = createEventTransport(client).connect();
 		emit();
 		await vi.advanceTimersByTimeAsync(150);
@@ -1158,7 +1170,13 @@ describe("bounded live refresh", () => {
 		vi.useFakeTimers();
 		const client = fakeQueryClient();
 		let finish!: () => void;
-		vi.mocked(client.invalidateQueries).mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+		const pending = new Promise<void>((resolve) => { finish = resolve; });
+		let held = false;
+		vi.mocked(client.invalidateQueries).mockImplementation(((options?: { queryKey?: readonly unknown[] }) => {
+			if (held || options?.queryKey?.[0] !== "conversation") return Promise.resolve();
+			held = true;
+			return pending;
+		}) as never);
 		const disconnect = createEventTransport(client).connect();
 		emit(); await vi.advanceTimersByTimeAsync(150);
 		emit(); await vi.advanceTimersByTimeAsync(150);

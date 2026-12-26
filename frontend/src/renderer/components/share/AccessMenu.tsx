@@ -1,4 +1,4 @@
-import { Check, ChevronDown, Eye, PencilLine, X } from "@/components/app-icons";
+import { Check, Eye, PencilLine, X } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import type { CloudCpShareRole } from "../../lib/cloud-cp";
@@ -11,13 +11,13 @@ import {
 	DropdownMenuTrigger,
 } from "../ui/dropdown-menu";
 import { capLabel, roleLabel, type ShareModeCap, type ShareScope } from "./accessLabels";
-import { Button } from "../ui/button";
+import { SETTINGS_MENU_SURFACE, SettingsMenuTrigger } from "../settings/SettingsMenuTrigger";
 
 const ALL_CAPS: readonly ShareModeCap[] = ["read-only", "standard", "trusted"];
 
 /**
- * One row's access, as a borderless trigger like the Settings selects: the
- * level, and for writing the agent's permissions. The menu holds the two
+ * One row's access, as a Settings dropdown trigger: the level, and for
+ * writing the agent's permissions. The menu holds the two
  * levels, the agent's permissions while writing, and removing access.
  */
 export function AccessMenu({
@@ -33,6 +33,8 @@ export function AccessMenu({
 	align = "end",
 	caps = ALL_CAPS,
 	describedBy,
+	variant = "secondary",
+	className,
 }: {
 	role: CloudCpShareRole;
 	modeCap: ShareModeCap;
@@ -49,6 +51,9 @@ export function AccessMenu({
 	caps?: readonly ShareModeCap[];
 	/** The id of text that explains this access, read with the trigger. */
 	describedBy?: string;
+	/** The Settings trigger's filled face, or ghost inside a field. */
+	variant?: "secondary" | "ghost";
+	className?: string;
 }) {
 	const { t } = useTranslation();
 	const level = roleLabel(t, role, scope);
@@ -61,11 +66,10 @@ export function AccessMenu({
 	return (
 		<DropdownMenu modal={false}>
 			<DropdownMenuTrigger asChild disabled={disabled}>
-				<Button
+				<SettingsMenuTrigger
 					type="button"
-					variant="quiet"
-					size="none"
-					className="h-7 max-w-full gap-1 px-2 text-control"
+					variant={variant}
+					className={className}
 					aria-label={t("share.changeAccess", { access: label })}
 					aria-describedby={describedBy}
 					data-access-menu=""
@@ -73,10 +77,9 @@ export function AccessMenu({
 					<span className="truncate">{label}</span>
 					{/* Standard is what writing means by default; only another cap is worth naming. */}
 					{showCap && role === "editor" && modeCap !== "standard" ? <span className="text-passive">· {capLabel(t, modeCap)}</span> : null}
-					<ChevronDown className="size-icon-xs shrink-0" aria-hidden="true" />
-				</Button>
+				</SettingsMenuTrigger>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align={align} className="w-68">
+			<DropdownMenuContent align={align} className={cn(SETTINGS_MENU_SURFACE, "w-68")}>
 				<AccessOption
 					icon={<Eye />}
 					label={roleLabel(t, "viewer", scope)}
@@ -107,7 +110,8 @@ export function AccessMenu({
 					<>
 						<DropdownMenuSeparator />
 						<DropdownMenuItem onSelect={onStop} className="text-destructive focus:text-destructive [&_svg]:text-destructive!" data-access-stop="">
-							<X aria-hidden="true" />
+							{/* Wrapped like the options' icons: Interface v2 drops a menu row's bare leading icon. */}
+							<span className="flex"><X aria-hidden="true" /></span>
 							<span>{stopLabel ?? t("share.removeAccess")}</span>
 						</DropdownMenuItem>
 					</>
@@ -142,12 +146,11 @@ export function CapMenu({ value, onChange }: { value: ShareModeCap; onChange: (c
 	return (
 		<DropdownMenu modal={false}>
 			<DropdownMenuTrigger asChild>
-				<Button type="button" variant="ghost" size="none" className="h-7 gap-1 px-2 text-control text-foreground hover:text-foreground" aria-label={t("share.modeCap")} data-cap-menu="">
-					{capLabel(t, value)}
-					<ChevronDown className="size-icon-xs" aria-hidden="true" />
-				</Button>
+				<SettingsMenuTrigger type="button" aria-label={t("share.modeCap")} data-cap-menu="">
+					<span className="truncate">{capLabel(t, value)}</span>
+				</SettingsMenuTrigger>
 			</DropdownMenuTrigger>
-			<DropdownMenuContent align="end" className="w-48">
+			<DropdownMenuContent align="end" className={cn(SETTINGS_MENU_SURFACE, "w-48")}>
 				{(["read-only", "standard", "trusted"] as const).map((cap) => (
 					<DropdownMenuItem key={cap} onSelect={() => onChange(cap)}>
 						<span className={cn("flex-1", cap === value ? "text-foreground" : "")}>{capLabel(t, cap)}</span>

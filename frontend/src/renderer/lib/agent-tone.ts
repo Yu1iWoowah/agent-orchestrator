@@ -40,6 +40,8 @@ const AGENT_HUES: Record<AgentId, number | null> = {
 	"docker-agent": null,
 	memcode: 140,
 	hermes: 75,
+	perplexity: null,
+	freebuff: null,
 };
 
 export function agentTone(harness: string): string {
