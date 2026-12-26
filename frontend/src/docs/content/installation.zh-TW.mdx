@@ -12,6 +12,17 @@ translatedFrom: 7460247266d0
 
 桌面應用程式是主要安裝方式。它會管理本機背景服務，不需要全域的 `ao` 指令，並在啟動後及執行期間檢查更新。
 
+<span id="install-the-cli-only" />
+## 只安裝 CLI
+
+在 macOS 和 Linux（arm64／x64）上，可以不安裝桌面應用程式，只安裝 `ao` 及其背景服務。安裝腳本會從最新版本下載主機套件，驗證 SHA-256，安裝到 `~/.ao/host`，並寫入 `~/.local/bin/ao`。不需要 `sudo`。
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+接著在儲存庫中執行 `ao setup`。之後用 `ao update` 更新。選項請參閱[英文版](https://docs.orchestrator.inc/installation#install-the-cli-only)。
+
 <span id="optional-macos-install-with-homebrew" />
 ## 選用：在 macOS 透過 Homebrew 安裝
 
@@ -36,7 +47,6 @@ brew upgrade --cask agentwrapper/tap/agent-orchestrator
 | Git | 使用儲存庫的專案 | 建立並管理隔離的 worktree 與分支。 |
 | GitHub CLI `gh` | GitHub 專案 | 使用你既有的登入資訊，執行儲存庫與 PR 操作。 |
 | 外部程式設計 agent（Orchestrator 稱為 harness） | 使用已安裝 CLI 的 agent session | 安裝 Claude Code、Codex、Cursor、Aider 或 OpenCode 等受支援工具。目前清單及介面支援請參閱[agent 目錄](/plugins/agents)。macOS 與 Linux 上的 Orchestrator 內建 Unreal Agent，可用於對話介面。 |
-| tmux | macOS 啟動前檢查，以及舊版／備援終端機 session | macOS／Linux 桌面套件已隨附。從原始碼啟動時可能需要系統上的 tmux；請參閱[執行環境](/plugins/runtimes)。 |
 
 Orchestrator 會使用電腦上已安裝的程式設計 agent 及其登入資訊。**設定 → harness**提供受支援 agent 的設定與就緒檢查；部分工具必須在 Orchestrator 外部安裝或登入。Unreal Agent 是例外：它內建於應用程式、僅支援對話介面，且有自己的平台與權限限制。請參閱[agent 目錄](/plugins/agents)。
 
@@ -136,7 +146,7 @@ Orchestrator 預設將所有應用程式狀態儲存在 `~/.ao`，包括背景�
 		請執行 `gh auth status`，確認目前使用的帳號可以存取該儲存庫及其 PR。
 	</Accordion>
 	<Accordion title="macOS 或 Linux 無法啟動終端機介面">
-		安裝套件已隨附 tmux。新的 session 通常使用原生 PTY 主機；macOS 仍會檢查 tmux 是否可用，較舊的 session 也可能需要它。從原始碼安裝與備援行為請參閱[執行環境診斷](/plugins/runtimes/tmux)。
+		Orchestrator 會在每個 session 自己的原生終端機主機中執行，不需要額外的終端機工具。請閱讀 session 啟動時顯示的錯誤、執行 `ao doctor`，並確認 agent 能在一般終端機中啟動。請參閱[執行環境](/plugins/runtimes)。
 	</Accordion>
 	<Accordion title="找不到舊版 `ao` 指令">
 		桌面應用程式不需要此指令。只有刻意使用已凍結的舊版 CLI 時，才需要檢查套件管理工具的全域 bin 路徑。

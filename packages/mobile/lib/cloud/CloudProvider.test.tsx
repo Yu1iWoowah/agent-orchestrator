@@ -14,6 +14,7 @@ const fixtures = vi.hoisted(() => ({
 	accountChanged: undefined as undefined | ((account: { id: string; email: string } | null, change?: { expired?: true }) => void),
 	accountState: { kind: "signed-in", account: { id: "u1", email: "u@example.com" } } as { kind: string; account?: { id: string; email: string } },
 	signOutOfAccount: undefined as unknown as Fn,
+	permissionGranted: undefined as (() => void) | undefined,
 	savedBoard: null as unknown,
 	saveBoard: undefined as unknown as Fn,
 }));
@@ -35,6 +36,7 @@ vi.mock("../account", () => ({
 }));
 vi.mock("../accountHosts", () => ({ clearAccountHosts: async () => {}, syncAccountHosts: async () => {} }));
 vi.mock("../appStatePoll", () => ({ shouldPoll: () => false }));
+vi.mock("../push", () => ({ onPushPermissionGranted: (listener: () => void) => { fixtures.permissionGranted = listener; return () => {}; } }));
 vi.mock("./drafts", () => ({ forgetCloudDrafts: (...args: unknown[]) => fixtures.forgetDrafts(...args) }));
 vi.mock("./cloudBoard", () => ({
 	loadCloudBoard: async () => fixtures.savedBoard,
@@ -100,6 +102,8 @@ afterEach(() => {
 
 describe("CloudProvider", () => {
 
+
+
 	it("drops the old organization's projects, and its loads still out, when it resolves to another", async () => {
 		await mount();
 		expect(latest).toMatchObject({ status: "ready", org: { id: "a" }, projects: [{ id: "a-p" }] });
@@ -115,6 +119,14 @@ describe("CloudProvider", () => {
 		await act(async () => { finishOld(page([project("a-p", "a")])); await stale; await flush(); });
 		expect(latest?.projects).toEqual([project("b-p", "b")]);
 	});
+
+
+
+
+
+
+
+
 
 	it("comes back to ready when retried from an error, though it kept its organization", async () => {
 		await mount();
@@ -163,6 +175,22 @@ describe("CloudProvider", () => {
 		expect(fixtures.signOutOfAccount).toHaveBeenCalledOnce();
 	});
 
+	// The wait for it is bounded, though: a registration that never ends (an
+	// FCM or Expo request nobody answers) must not keep Sign out spinning.
+
+	// Once a registration is on its way to the control plane, the DELETE must
+	// not overtake it, however long it takes: the wait ends only at its answer.
+
+	// A permission grant starts a second registration while the connect's is
+	// still on its way: sign-out waits for the one already sent, not only the
+	// newest.
+
+	// A sign-in landing while sign-out waits clears `signingOut`; a registration
+	// started before the sign-out must still see itself cancelled.
+
+	// Removal failed and the account stays signed in: the registration this
+	// sign-out stopped is replaced, not lost until the next launch.
+
 	// Unsent Cloud drafts outlive a restart, but not the account that wrote them.
 	it("forgets Cloud drafts when the account signs out or changes, not when the app opens", async () => {
 		await mount();
@@ -177,6 +205,17 @@ describe("CloudProvider", () => {
 		expect(fixtures.forgetDrafts).toHaveBeenCalledTimes(2);
 		expect(fixtures.forgetAccountState).toHaveBeenLastCalledWith("u2");
 	});
+
+	// No token, so the registration can't be removed: signing out would leave
+	// the account's notifications coming. The person decides, knowing that.
+
+
+	// The removal's own token refresh can find the session ended: that is the
+	// same expired session, and the person is asked the same way.
+
+	// WorkOS ending the session is not the person leaving: their drafts wait
+	// for them to sign in again, and go only if someone else signs in instead.
+
 
 	// The clearing runs in the background: the next account's Cloud screens,
 	// which draw a composer only once an organization is resolved, must not

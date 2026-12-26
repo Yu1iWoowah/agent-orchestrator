@@ -7,7 +7,7 @@ import { CLOUD_CLASSIFY_WAIT_MS, NewTaskNavigator } from "./NewTaskNavigator";
 
 const { navigateMock, route, dialog, cloudLists } = vi.hoisted(() => ({
 	navigateMock: vi.fn(),
-	route: { onNewChat: false },
+	route: { onNewChat: false, onHome: false, entry: "entry-1" },
 	dialog: { props: undefined as { open: boolean; projectId?: string } | undefined },
 	// The Cloud lists: answered, on their first read, or not started yet (as
 	// right after start-up); and whether the person is signed in to Cloud.
@@ -21,7 +21,9 @@ function cloudList<T>(data: T) {
 
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => navigateMock,
-	useRouter: () => ({ matchRoute: ({ to }: { to: string }) => to === "/new" && route.onNewChat }),
+	useRouter: () => ({ matchRoute: ({ to }: { to: string }) => (to === "/new" && route.onNewChat) || (to === "/" && route.onHome) }),
+	useRouterState: ({ select }: { select: (state: { location: { state: { __TSR_key?: string } } }) => unknown }) =>
+		select({ location: { state: { __TSR_key: route.entry } } }),
 }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: () => ({ data: [
@@ -65,6 +67,8 @@ function renderNavigator(client = new QueryClient()) {
 beforeEach(() => {
 	navigateMock.mockReset();
 	route.onNewChat = false;
+	route.onHome = false;
+	route.entry = "entry-1";
 	dialog.props = undefined;
 	cloudLists.state = "answered";
 	cloudLists.session = "authenticated";
@@ -186,10 +190,15 @@ describe("NewTaskNavigator", () => {
 
 	it("keeps the New Task dialog for a Coder project", () => {
 		renderNavigator();
+		act(() => useUiStore.getState().requestNewTask("coder-1", undefined, { cloudProject: false }));
+		expect(navigateMock).toHaveBeenCalledWith(expect.objectContaining({ to: "/new", search: expect.objectContaining({ project: "coder-1" }) }));
+		navigateMock.mockClear();
 		act(() => useUiStore.getState().requestNewTask("coder-1"));
 		expect(navigateMock).not.toHaveBeenCalled();
 		expect(dialog.props).toMatchObject({ open: true, projectId: "coder-1" });
 	});
+
+
 
 	it("does not replay a request raised before it mounted", () => {
 		act(() => useUiStore.getState().requestNewTask("proj-1"));

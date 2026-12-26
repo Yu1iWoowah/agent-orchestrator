@@ -4,7 +4,7 @@ import { TRAY_OPEN_SESSION_CHANNEL, type TrayAttentionState, type TrayOpenSessio
 import { OPEN_SETTINGS_SHORTCUT_CHANNEL } from "../shared/shortcuts";
 
 export function isTrayEnabled(platform: NodeJS.Platform): boolean {
-	return platform === "darwin";
+	return platform === "darwin" || platform === "win32" || platform === "linux";
 }
 
 export type TrayLifecycleDeps = {

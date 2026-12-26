@@ -253,7 +253,7 @@ export function ChatSelectionActions({
 				{error ? (
 					<span
 						role="alert"
-						className="basis-full px-2 pb-1 text-xs text-destructive break-words"
+						className="px-2 text-xs text-destructive break-words"
 					>
 						{translateDraft(error)}
 					</span>

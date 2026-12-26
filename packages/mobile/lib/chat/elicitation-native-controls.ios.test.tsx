@@ -15,7 +15,7 @@ vi.mock("@expo/ui/swift-ui", () => ({
 // Each modifier records its name and arguments, so a test can read what a view was given.
 vi.mock("@expo/ui/swift-ui/modifiers", () => ({
 	...Object.fromEntries([
-		"accessibilityAddTraits", "accessibilityHidden", "buttonStyle", "contentShape", "controlSize", "disabled", "fixedSize", "font", "foregroundStyle", "frame",
+		"accessibilityAddTraits", "accessibilityHidden", "buttonStyle", "contentShape", "controlSize", "disabled", "fixedSize", "font", "foregroundStyle", "frame", "labelsHidden",
 		"lineLimit", "minimumScaleFactor", "multilineTextAlignment", "padding", "textFieldStyle", "tint",
 	].map((name) => [name, (...args: unknown[]) => ({ [name]: args })])),
 	shapes: { rectangle: () => ({ shape: "rectangle" }) },
@@ -186,6 +186,8 @@ it("taps on press unless the caller buzzes for the outcome", () => {
 	expect(haptics.tap).toHaveBeenCalledOnce();
 	expect(onPress).toHaveBeenCalledTimes(2);
 });
+
+// The timeline reveals a request field when it takes focus; losing it asks nothing.
 
 // An approval's decisions share one line, whatever their labels or the text
 // size: one native row lays them out, and a crowded row scales labels down a

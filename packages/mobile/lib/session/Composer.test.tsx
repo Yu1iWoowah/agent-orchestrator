@@ -5,12 +5,14 @@ const fixtures = vi.hoisted(() => ({
 	theme: new Proxy({}, { get: (_target, key) => `#${String(key)}` }),
 	haptics: { tap: vi.fn(), select: vi.fn() },
 	dismissKeyboard: vi.fn(),
+	platform: { OS: "android" },
 }));
 
 vi.mock("react-native", async () => {
 	const React = await import("react");
 	const host = (name: string) => ({ children, ...props }: { children?: React.ReactNode }) => React.createElement(name, props, children);
-	return { ActivityIndicator: host("ActivityIndicator"), Keyboard: { dismiss: fixtures.dismissKeyboard }, Pressable: host("Pressable"), StyleSheet: { create: (styles: object) => styles }, TextInput: host("TextInput"), View: host("View") };
+	const input = React.forwardRef((props: object, ref) => React.createElement("TextInput", { ...props, ref }));
+	return { ActivityIndicator: host("ActivityIndicator"), Keyboard: { dismiss: fixtures.dismissKeyboard }, Platform: fixtures.platform, Pressable: host("Pressable"), StyleSheet: { create: (styles: object) => styles }, TextInput: input, View: host("View") };
 });
 vi.mock("../ThemeProvider", () => ({
 	useTheme: () => fixtures.theme,
@@ -97,6 +99,8 @@ describe("the terminal composer", () => {
 		expect(props.onSend).toHaveBeenCalledOnce();
 		expect(fixtures.haptics.tap).not.toHaveBeenCalled();
 	});
+
+
 
 	it("cannot send an empty field or while a send is running", async () => {
 		await render({ value: "  ", voice: { ...voice, state: "unavailable" } });

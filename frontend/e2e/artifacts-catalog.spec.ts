@@ -180,7 +180,7 @@ test("gallery keeps healthy metadata on cursor invalidation and offers Refresh",
 test("@P0 an uninitialized Shared source has a known empty state, not a source failure", async ({ page }) => {
 	await setup(page, "empty");
 	await expect(page.getByText("0 files loaded", { exact: true })).toBeVisible();
-	await expect(page.getByRole("heading", { name: "Create your first artifact" })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "No artifacts yet" })).toBeVisible();
 	await expect(page.getByText("Total unavailable", { exact: true })).toHaveCount(0);
 	await expect(page.getByText("Some sources could not be loaded")).toHaveCount(0);
 	await expect(page.getByText("Not created yet")).toHaveCount(0);

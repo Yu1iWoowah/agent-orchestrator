@@ -924,7 +924,7 @@ describe("ProjectSettingsForm", () => {
 
 		expect(await beginEdit("Default branch")).toHaveValue("develop");
 		await userEvent.keyboard("{Escape}");
-		expect(await beginEdit("Session prefix")).toHaveValue("po");
+		expect(await beginEdit("Worker prefix")).toHaveValue("po");
 	});
 
 	it("loads and saves the project auto review setting", async () => {
@@ -1027,7 +1027,7 @@ describe("ProjectSettingsForm", () => {
 
 		expect(await beginEdit("Default branch")).toHaveValue("auto");
 		await userEvent.keyboard("{Escape}");
-		await userEvent.type(await beginEdit("Session prefix"), "new-prefix");
+		await userEvent.type(await beginEdit("Worker prefix"), "new-prefix");
 		submitSettings();
 
 		await waitFor(() => expect(patchMock).toHaveBeenCalledTimes(1));
@@ -2021,7 +2021,7 @@ describe("ProjectSettingsForm", () => {
 
 		expect(await screen.findByText("Project details")).toBeInTheDocument();
 		expect(screen.queryByLabelText("Default branch")).not.toBeInTheDocument();
-		expect(screen.queryByLabelText("Session prefix")).not.toBeInTheDocument();
+		expect(screen.queryByLabelText("Worker prefix")).not.toBeInTheDocument();
 		expect(screen.queryByLabelText("Auto-review pull requests")).not.toBeInTheDocument();
 		expect(screen.queryByText("Reviewers")).not.toBeInTheDocument();
 		expect(screen.queryByText("Tracker intake")).not.toBeInTheDocument();
@@ -2129,7 +2129,7 @@ describe("ProjectSettingsForm", () => {
 		renderSettings("proj-1", undefined, "general");
 		expect(await screen.findByText("Pull requests")).toBeInTheDocument();
 
-		const prefix = await beginEdit("Session prefix");
+		const prefix = await beginEdit("Worker prefix");
 		await userEvent.clear(prefix);
 		await userEvent.type(prefix, "gated");
 		submitSettings();

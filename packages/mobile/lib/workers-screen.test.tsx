@@ -7,13 +7,18 @@ import type { HostSnapshot } from "./otherHosts";
 const fixtures = vi.hoisted(() => {
 	const push = vi.fn(), navigate = vi.fn();
 	return {
+		scrollToOffset: vi.fn(),
 		platform: "ios",
+		back: new Set<() => boolean>(),
+		focused: true,
+		keyboardUp: false,
 		headerHeight: 155,
 		navigation: { setOptions: vi.fn() },
 		hostStates: [] as HostSnapshot[],
 		projects: [] as HostedProject[],
 		refreshAll: vi.fn(async () => {}),
 		refreshHost: vi.fn(async (_hostId: string) => {}),
+		getArchivedSessions: vi.fn(async () => ({ sessions: [], nextCursor: null })),
 		select: vi.fn(),
 		showMenu: vi.fn(),
 		push,
@@ -24,8 +29,10 @@ const fixtures = vi.hoisted(() => {
 		connection: "open" as "open" | "closed",
 		cloudSessionsLoaded: false,
 		cloudSessionsError: null as string | null,
+		error: null as string | null,
 		cloud: null as null | { hostId: string; name: string; appearance: { symbol: string }; connection: "open"; projects: []; sessions: []; orchestrators: [] },
 		notificationsUnread: 0,
+		stripOrderLoaded: true,
 		sharedEntries: [] as unknown[],
 		theme: new Proxy({}, { get: (_, key) => `#${String(key)}` }),
 	};
@@ -38,7 +45,7 @@ vi.mock("expo-router", async () => {
 		useRouter: () => fixtures.router,
 		useNavigation: () => fixtures.navigation,
 		// Focused for the whole of a test: the effect runs once, as on mount.
-		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(effect, [effect]),
+		useFocusEffect: (effect: () => void | (() => void)) => React.useEffect(() => fixtures.focused ? effect() : undefined, [effect, fixtures.focused]),
 		Stack: {
 			SearchBar: host("StackSearchBar"),
 			Toolbar: Object.assign(host("StackToolbar"), {
@@ -52,8 +59,9 @@ vi.mock("expo-router", async () => {
 });
 vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => fixtures.headerHeight }));
 vi.mock("react-native", () => ({
-	ActivityIndicator: "ActivityIndicator", FlatList: "FlatList", ScrollView: "ScrollView", View: "View", Text: "Text", Pressable: "Pressable", Platform: { get OS() { return fixtures.platform; } },
-	Keyboard: { dismiss: vi.fn() }, StyleSheet: { create: (styles: object) => styles },
+	ActivityIndicator: "ActivityIndicator", FlatList: "FlatList", ScrollView: "ScrollView", View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", Platform: { get OS() { return fixtures.platform; } },
+	Keyboard: { dismiss: vi.fn(), isVisible: () => fixtures.keyboardUp }, StyleSheet: { create: (styles: object) => styles },
+	BackHandler: { addEventListener: (_event: string, handler: () => boolean) => { fixtures.back.add(handler); return { remove: () => fixtures.back.delete(handler) }; } },
 }));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) }));
 // The board's expired-session banner is under test in AccountExpiredBanner.test.tsx.
@@ -85,8 +93,8 @@ vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => ({
 }) }));
 vi.mock("./cloud/useSharedProjects", () => ({ useSharedProjects: () => ({ entries: fixtures.sharedEntries, loaded: true, error: null }) }));
 vi.mock("./store", () => ({ useApp: () => ({
-	configured: fixtures.configured, configResolved: true, connection: fixtures.connection, loading: false, error: null, cloud: fixtures.cloud,
-	config: { hostId: "mac" },
+	configured: fixtures.configured, configResolved: true, connection: fixtures.connection, loading: false, error: fixtures.error, cloud: fixtures.cloud,
+	config: { hostId: "mac" }, configForHost: (hostId: string) => ({ hostId }),
 	refreshAll: fixtures.refreshAll, refreshHost: fixtures.refreshHost,
 	allSessions: fixtures.hostStates.flatMap((host) => host.sessions.map((session) => ({ ...session, hostId: host.hostId }))), allProjects: fixtures.projects,
 	hostStates: fixtures.hostStates, notificationsUnread: fixtures.notificationsUnread,
@@ -94,6 +102,7 @@ vi.mock("./store", () => ({ useApp: () => ({
 }) }));
 vi.mock("./FreshnessLine", () => ({ FreshnessLine: "FreshnessLine" }));
 vi.mock("./orchestrator-strip", () => ({ OrchestratorStrip: "OrchestratorStrip" }));
+vi.mock("./stripOrder", () => ({ useStripOrderLoaded: () => fixtures.stripOrderLoaded }));
 vi.mock("./useOrchestratorLauncher", () => ({ useOrchestratorLauncher: () => ({ busyProjects: new Set(), openOrchestrator: vi.fn(), openSession: vi.fn() }) }));
 vi.mock("./useMachineFreshness", () => ({ useMachineFreshness: () => new Map() }));
 vi.mock("./useBoardFailure", () => ({ useBoardFailure: () => ({ icon: "wifi-off", title: "Can't connect", hint: "Try again" }), useBoardFailureKind: () => "unreachable" }));
@@ -112,13 +121,19 @@ vi.mock("./ui", async () => {
 });
 vi.mock("./worker-board-list", async () => {
 	const React = await import("react");
-	return { WorkerBoardList: ({ ListHeaderComponent, ListEmptyComponent, ...props }: { ListHeaderComponent: React.ReactNode; ListEmptyComponent: React.ReactNode; sessions: unknown[] }) =>
-		React.createElement("WorkerBoardList", props, ListHeaderComponent, props.sessions.length === 0 ? ListEmptyComponent : null) };
+	return { WorkerBoardList: ({ ListHeaderComponent, ListEmptyComponent, ...props }: { ListHeaderComponent: React.ReactNode; ListEmptyComponent: React.ReactNode; sessions: unknown[]; listRef?: { current: unknown } }) => {
+		if (props.listRef) props.listRef.current = { scrollToOffset: fixtures.scrollToOffset };
+		return React.createElement("WorkerBoardList", props, ListHeaderComponent, props.sessions.length === 0 ? ListEmptyComponent : null);
+	} };
 });
 // The real one draws nothing on iOS; this stands in for Android's FAB on both.
 vi.mock("./workers-idle-state", () => ({ WorkersIdleState: "WorkersIdleState" }));
-vi.mock("./archive/useLatestArchivedAt", () => ({ useLatestArchivedAt: () => undefined }));
-vi.mock("./frost", () => ({ useTabBarFrost: () => ({ inset: 0, frost: null }) }));
+// Every archive page read goes through this; the screen itself must make none.
+vi.mock("./api", () => ({ getArchivedSessions: fixtures.getArchivedSessions }));
+vi.mock("./frost", () => ({
+	useTabBarFrost: () => ({ inset: 0, frost: null }),
+	Frost: "Frost", FROST_TAIL: 56, frostStops: () => [], pillFrostStops: () => [],
+}));
 // As the real hook places the title's accessory: back to the page on iOS,
 // pinned under the bar (inside the edge) on Android.
 vi.mock("./largeTitle", async () => {
@@ -134,6 +149,7 @@ vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
 import { startNewTask } from "./newTaskAction";
 import FleetScreen from "../app/(tabs)/(workers)/index";
 import { WorkerBoardList } from "./worker-board-list";
+import { SEARCH_KEYBOARD_RETRY_MS } from "./worker-search-bar";
 import { WorkerEnvironmentFilter } from "./worker-environment-filter";
 import { ALL_WORKER_ENVIRONMENTS } from "./worker-controls";
 
@@ -159,7 +175,18 @@ function chooseMachine(name: string) {
 	act(() => strip.props.onSelectEnvironment(id));
 }
 function choices(menu: ReactTestInstance): ReactTestInstance[] {
-	return menu.findAllByType("StackToolbarMenuAction" as never);
+	return menu.findAllByType("StackToolbarMenuAction" as never).filter((node) => node.props.children !== "Search");
+}
+/** The board's search field, there only while a search is open. */
+function searchField(): ReactTestInstance | undefined {
+	return renderer.root.findAllByType("TextInput" as never).find((node) => node.props.testID === "worker-search-field");
+}
+/** The open search's spacer laying out, as it does once it has its place in the list. */
+function layOutSearch() {
+	act(() => renderer.root.findByProps({ testID: "worker-search-spacer" }).props.onLayout());
+}
+function searchAction(): ReactTestInstance {
+	return filterMenu().findAllByType("StackToolbarMenuAction" as never).find((node) => node.props.children === "Search")!;
 }
 function choose(menu: ReactTestInstance, label: string) {
 	const action = choices(menu).find((node) => node.props.children === label);
@@ -192,6 +219,7 @@ function session(id: string): DashboardSession {
 const CONNECTED = { reach: { phase: "connected", attempting: false }, connection: "open", loading: false } as const;
 const CONNECTING = { reach: { phase: "connecting", attempting: true }, connection: "connecting", loading: true } as const;
 const OFFLINE = { reach: { phase: "offline", attempting: false }, connection: "closed", loading: false } as const;
+const RETRYING = { reach: { phase: "offline", attempting: true }, connection: "closed", loading: false } as const;
 function snapshot(patch: Partial<HostSnapshot>): HostSnapshot {
 	return {
 		hostId: "windows", name: "Windows", appearance: { symbol: "desktop" },
@@ -206,9 +234,13 @@ function project(id: string, name: string, hostId: string, hostName: string): Ho
 
 beforeEach(() => {
 	fixtures.platform = "ios";
+	fixtures.focused = true;
+	fixtures.keyboardUp = false;
 	fixtures.configured = true;
 	fixtures.connection = "open";
+	fixtures.error = null;
 	fixtures.cloud = null;
+	fixtures.stripOrderLoaded = true;
 	fixtures.cloudSessionsLoaded = false;
 	fixtures.cloudSessionsError = null;
 	fixtures.notificationsUnread = 0;
@@ -216,7 +248,9 @@ beforeEach(() => {
 	fixtures.sharedEntries = [];
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	fixtures.refreshAll.mockClear();
+	fixtures.scrollToOffset.mockClear();
 	fixtures.refreshHost.mockClear();
+	fixtures.getArchivedSessions.mockClear();
 	fixtures.select.mockClear();
 	fixtures.showMenu.mockClear();
 	fixtures.push.mockClear();
@@ -323,14 +357,23 @@ describe("Workers filter menu", () => {
 		expect(filterMenu().props.accessibilityLabel).toBe("Filter workers, filtered to AO");
 	});
 
-	// Machines are filtered by the chips alone; with one project there is
-	// nothing left for the filter to narrow.
-	it("leaves the filter out with one project, however many machines", () => {
+	it("holds Search alone with one project, however many machines", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac")];
 		act(() => { renderer = create(<FleetScreen />); });
-		expect(renderer.root.findAllByType("StackToolbarMenu" as never)).toHaveLength(0);
+		expect(filterMenu().findAllByType("StackToolbarMenuAction" as never).map((node) => node.props.children)).toEqual(["Search"]);
+		expect(filterMenu().findAllByType("StackToolbarMenu" as never).filter((node) => node.props.title)).toHaveLength(0);
 		expect(renderer.root.findAllByType(WorkerEnvironmentFilter)).toHaveLength(1);
 	});
+
+	// Nothing of the search is on the board until Search is chosen: no header
+	// search bar on either platform, and Cancel takes the field and its query away.
+
+	// The filter menu's popup drops a keyboard asked for before it has gone.
+
+
+	// A worker opened from the results keeps Back for itself, and the board it
+	// returns to still shows the query it is filtered by.
+
 
 	// A project filter can put every row on one machine while All machines stays
 	// chosen; the line under the title then speaks for that machine.
@@ -446,6 +489,9 @@ describe("Workers spawn action", () => {
 		expect(fixtures.push).toHaveBeenLastCalledWith({ pathname: "/spawn", params: { hostId: "orchestrator-cloud" } });
 	});
 
+
+
+
 	it("carries the project filter into the spawn sheet", () => {
 		fixtures.projects = [project("ao", "AO", "mac", "Mac"), project("game", "Game", "windows", "Windows")];
 		act(() => { renderer = create(<FleetScreen />); });
@@ -468,6 +514,9 @@ describe("Workers filtered to Cloud", () => {
 		expect(renderer.root.findAllByType("ActivityIndicator" as never)).toHaveLength(1);
 		expect(renderer.root.findAllByType("EmptyState" as never)).toHaveLength(0);
 	});
+
+	// A session someone shared with this person is one of its Cloud workers here,
+	// as the desktop lists it with the person's own.
 
 	it("offers Retry when Cloud's first list failed", () => {
 		signIn();
@@ -520,6 +569,14 @@ describe("Workers machine label", () => {
 		expect(renderer.root.findByType(WorkerBoardList).props.showMachine).toBe(false);
 	});
 });
+
+// Every machine down, nothing saved: the board used to spin whenever any one
+// of them was being retried, which an offline machine is for 15-35 s of every
+// ~50 s, so the spinner and "No machines connected" took turns forever.
+
+// One machine paired and it isn't answering at launch: the store has no error
+// of its own yet, and the board used to say the machine was merely idle.
+
 
 describe("Workers selected-machine reachability", () => {
 	it.each(["open", "closed"] as const)("targets the selected environment when creating work, even when %s", (connection) => {
@@ -642,3 +699,4 @@ describe("Workers selected-machine reachability", () => {
 		expect(renderer.root.findAllByType("EmptyState" as never)).toHaveLength(0);
 	});
 });
+

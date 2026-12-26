@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installFakeAgent } from "./support/fake-bridge";
-import { openInspector } from "./support/open-inspector";
+import { openInspector, openInspectorPanel } from "./support/open-inspector";
 
 async function pixel(page: Page, x: number, y: number) {
 	const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 }, omitBackground: true });
@@ -35,7 +35,7 @@ test("Settings restores its canvas while the live Browser stays mounted @P0", as
 	await page.goto("/#/projects/fake-proj/sessions/native-settings");
 	await page.evaluate(() => { document.documentElement.dataset.nativeBrowserComposition = "true"; });
 	await openInspector(page);
-	await page.locator("#inspector").getByRole("tab", { name: "Browser", exact: true }).click();
+	await openInspectorPanel(page, "browser");
 	await page.getByPlaceholder("Search or enter a URL").fill("http://localhost:4173/");
 	await page.getByPlaceholder("Search or enter a URL").press("Enter");
 	await expect(page.getByTestId("browser-panel")).toHaveAttribute("data-browser-native-page", "live");

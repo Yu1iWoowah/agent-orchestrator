@@ -11,7 +11,7 @@ function forwardCapture(input: RendererTelemetryCaptureInput): void {
 }
 
 export type ObservabilityContext = { release?: string; channel?: string; platform?: string; distinctId?: string };
-export type CaptureMeta = ClassifyInput & { operation?: string; surface?: string; domain?: string; requestId?: string };
+export type CaptureMeta = ClassifyInput & { operation?: string; surface?: string; domain?: string; requestId?: string; queryKeyHash?: string };
 let context: ObservabilityContext = {};
 export async function initSentry(next: ObservabilityContext): Promise<void> { context = next; }
 function domainOf(operation?: string): string | undefined {

@@ -677,14 +677,19 @@ describe("SessionArtifactsView", () => {
 	it("zooms an HTML page from the toolbar and its shortcuts, and resets to fit", async () => {
 		renderView(<SessionArtifactsView request={{ key: 1, path: "report.html" }} session={session()} />);
 		const reset = screen.getByRole("button", { name: "Reset zoom" });
+		const zoomOut = screen.getByRole("button", { name: "Zoom out" });
 		expect(reset).toHaveTextContent("100%");
+		expect(zoomOut).toBeDisabled();
 		await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));
 		expect(reset).toHaveTextContent("110%");
-		await userEvent.click(screen.getByRole("button", { name: "Zoom out" }));
-		await userEvent.click(screen.getByRole("button", { name: "Zoom out" }));
-		expect(reset).toHaveTextContent("90%");
+		expect(zoomOut).toBeEnabled();
+		await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+		expect(reset).toHaveTextContent("125%");
+		await userEvent.click(zoomOut);
+		expect(reset).toHaveTextContent("110%");
 		await userEvent.click(reset);
 		expect(reset).toHaveTextContent("100%");
+		expect(zoomOut).toBeDisabled();
 		act(() => { screen.getByRole("button", { name: "Zoom in" }).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...primaryModifier(), key: "=" })); });
 		expect(reset).toHaveTextContent("110%");
 	});

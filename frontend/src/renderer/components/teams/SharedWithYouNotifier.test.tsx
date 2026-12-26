@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "../../stores/ui-store";
+import { useNotificationPreferencesStore } from "../../stores/notification-preferences-store";
 import type { WorkspaceSummary } from "../../types/workspace";
 import { SessionAccessTag } from "./SessionAccessTag";
 import { SharedWithYouNotifier, shareArrivals } from "./SharedWithYouNotifier";
@@ -53,6 +54,7 @@ describe("SharedWithYouNotifier", () => {
 		useUiStore.setState({ globalToasts: [] });
 		mocks.navigate.mockReset();
 		mocks.teams = true;
+		useNotificationPreferencesStore.setState({ enabled: true, filters: { mutedKinds: [], mutedSources: [] }, loaded: true });
 	});
 
 	it("in a build without Teams announces nothing and keeps no record", async () => {
@@ -111,6 +113,8 @@ describe("SharedWithYouNotifier", () => {
 		// All five are remembered, so the two not shown don't pop up later.
 		expect(JSON.parse(window.localStorage.getItem(STORAGE) ?? "[]")).toHaveLength(5);
 	});
+
+
 
 	it("doesn't announce a link the person opened themselves, but remembers it", async () => {
 		window.localStorage.setItem(STORAGE, JSON.stringify([]));

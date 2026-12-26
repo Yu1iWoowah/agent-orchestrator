@@ -348,7 +348,7 @@ describe("archived session delete", () => {
 		const dialog = await screen.findByRole("dialog", { name: "Delete this session permanently?" });
 		const box = within(dialog).getByRole("checkbox", { name: "Also delete its 2 artifacts" });
 		expect(box).not.toBeChecked();
-		expect(dialog).toHaveTextContent("Otherwise they stay on the Artifacts page, view only.");
+		expect(dialog).toHaveTextContent("Otherwise they stay on the Artifacts page. They can't be edited, and comments on them don't go to an agent.");
 		await userEvent.click(within(dialog).getByRole("button", { name: "Confirm, delete session permanently" }));
 
 		await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/api/v1/sessions/{sessionId}", {

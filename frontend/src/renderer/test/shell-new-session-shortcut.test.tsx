@@ -26,6 +26,7 @@ const shellMocks = vi.hoisted(() => {
 		cloudSessionStatus: "authenticated" as "loading" | "authenticated" | "unauthenticated",
 		cloudClient: {} as Record<string, unknown>,
 		cloudReady: false,
+		sharedCloudLoading: false,
 		cloudOrg: { org: undefined as { id: string } | undefined, isLoading: false },
 		remoteHostsState: null as null | { hosts: Array<{ hostId: string; status: string }>; listed: boolean; settled: boolean; refresh: () => Promise<void> },
 		routeParams: {} as { hostId?: string; projectId?: string; sessionId?: string },
@@ -141,6 +142,7 @@ const shellMocks = vi.hoisted(() => {
 			setQueryData: vi.fn(),
 			setQueriesData: vi.fn(),
 		},
+		seedProject: vi.fn(),
 		remoteDelete: vi.fn(),
 		listRemoteHosts: vi.fn(async () => []),
 		state,
@@ -231,6 +233,12 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceScope: () => ({ data: undefined }),
 	useCloudProjectsQuery: () => ({ data: undefined }),
 	useCloudSessionsQuery: () => ({ data: undefined }),
+	retainLinkedCloudProject: shellMocks.seedProject,
+	useSharedCloudWorkspacesQuery: () => {
+		useShellMockState();
+		return { isLoading: shellMocks.state.sharedCloudLoading };
+	},
+	sharedCloudWorkspacesQueryKey: ["cloud-shared-workspaces"],
 	workspaceQueryKey: ["workspaces"],
 	remoteWorkspaceQueryKey: (hostId: string) => ["remote-workspaces", hostId],
 	remoteProjectsQueryKey: (hostId: string) => ["remote-workspaces", hostId, "projects"],
@@ -302,6 +310,8 @@ vi.mock("../lib/daemon-status", () => ({
 // TerminalCacheProvider resolves the cloud terminal transport in production.
 // These shell shortcut tests never mount a terminal, so keep that unrelated
 // settings/query path out of the provider-free harness.
+vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => undefined }));
+vi.mock("../hooks/useSyncNotificationsRevamp", () => ({ useSyncNotificationsRevamp: () => undefined }));
 vi.mock("../hooks/useCloudCp", () => ({
 	useCloudCp: () => {
 		useShellMockState();
@@ -587,6 +597,7 @@ beforeEach(() => {
 	shellMocks.state.remoteFailedHostIds = [];
 	shellMocks.state.cloudClient = {};
 	shellMocks.state.cloudReady = false;
+	shellMocks.state.sharedCloudLoading = false;
 	shellMocks.state.cloudOrg = { org: undefined, isLoading: false };
 	shellMocks.listRemoteHosts.mockClear();
 	shellMocks.state.removeRemoteProject = undefined;
@@ -1244,31 +1255,44 @@ describe("shell quit confirm subscription", () => {
 });
 
 describe("shell new-session shortcut subscription", () => {
-	it("opens the new-task flow for the route project", async () => {
+	it("opens the new-task page directly for the route project", async () => {
 		shellMocks.state.routeParams = { projectId: "proj-1" };
 		await renderShell();
 
 		emitShortcut();
 
-		expect(screen.getByTestId("new-task-flow")).toHaveAttribute("data-project", "proj-1");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-1", host: undefined, report: undefined },
+			replace: false,
+		});
+		expect(screen.queryByTestId("new-task-flow")).not.toBeInTheDocument();
 		expect(screen.queryByTestId("create-project-flow")).not.toBeInTheDocument();
 	});
 
-	it("opens the new-task flow for the project owning the current session", async () => {
+	it("opens the new-task page directly for the project owning the current session", async () => {
 		shellMocks.state.routeParams = { sessionId: "sess-1" };
 		await renderShell();
 
 		emitShortcut();
 
-		expect(screen.getByTestId("new-task-flow")).toHaveAttribute("data-project", "proj-1");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-1", host: undefined, report: undefined },
+			replace: false,
+		});
 	});
 
-	it("opens the standalone new-task flow when no project is in scope", async () => {
+	it("opens the standalone new-task page directly when no project is in scope", async () => {
 		await renderShell();
 
 		emitShortcut();
 
-		expect(screen.getByTestId("new-task-flow")).toHaveAttribute("data-project", "__standalone__");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
 		expect(screen.queryByTestId("create-project-flow")).not.toBeInTheDocument();
 	});
 
@@ -1952,12 +1976,14 @@ describe("shell session deep links", () => {
 		});
 	});
 
-	it("refuses a terminated session with the same toast as in-app ao:// links", async () => {
+	it("opens a terminated session", async () => {
 		await renderShellWithReadyDaemon();
 		emitSessionDeepLink("ao-app://sessions/proj-1/sess-2");
-		expect(shellMocks.navigate).not.toHaveBeenCalled();
-		expect(useUiStore.getState().globalToast?.title).toContain("sess-2");
-		expect(useUiStore.getState().globalToast?.title).toContain("terminated");
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/projects/$projectId/sessions/$sessionId",
+			params: { projectId: "proj-1", sessionId: "sess-2" },
+		});
+		expect(useUiStore.getState().globalToast).toBeNull();
 	});
 
 	it("shows the quiet not-found toast for a stale link", async () => {

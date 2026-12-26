@@ -303,7 +303,7 @@ export function steps({ platform = process.platform, arch = process.arch, dryRun
 		darwin && {
 			name: "wake-helper",
 			outDir: "wake-helper",
-			sentinels: ["ao-wake", "THIRD_PARTY_NOTICES.md"],
+			sentinels: ["ao-wake"],
 			command: ["scripts/build-wake-helper.mjs", "--if-supported"],
 			inputs() {
 				const files = gitSourceFiles(repoRoot, ["frontend/native/wake-helper"]);
@@ -347,6 +347,7 @@ export function steps({ platform = process.platform, arch = process.arch, dryRun
 			outDir: "resources/acp-runtime",
 			sentinels: [
 				".ao-acp-runtime.json",
+				"claude-host.mjs",
 				win ? "node/node.exe" : "node/bin/node",
 				"node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js",
 			],
@@ -357,6 +358,9 @@ export function steps({ platform = process.platform, arch = process.arch, dryRun
 					files: [
 						"acp-runtime/package.json",
 						"acp-runtime/package-lock.json",
+						"acp-runtime/claude-host.mjs",
+						"acp-runtime/sandbox-launcher.mjs",
+						"acp-runtime/sandbox-policy.mjs",
 						"scripts/build-acp-runtime.mjs",
 						"scripts/build-acp-runtime-helpers.mjs",
 					].map(frontendFile),

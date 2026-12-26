@@ -96,7 +96,14 @@ vi.mock("../browserLive", () => ({
 		close() { if (this.record) this.record.closed = true; }
 	},
 }));
-vi.mock("../store", () => ({ useApp: () => ({ config: fixtures.config, paired: fixtures.paired, unreachable: fixtures.unreachable, connection: fixtures.connection, error: fixtures.error, errorStatus: fixtures.errorStatus }) }));
+vi.mock("../store", () => {
+	const currentApp = () => ({ config: fixtures.config, paired: fixtures.paired, unreachable: fixtures.unreachable, connection: fixtures.connection, error: fixtures.error, errorStatus: fixtures.errorStatus });
+	return {
+		useApp: currentApp,
+		useAppSnapshot: () => currentApp,
+		useAppSelector: <T,>(selector: (state: ReturnType<typeof currentApp>) => T) => selector(currentApp()),
+	};
+});
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, name) => `theme.${String(name)}` });
 	return { useTheme: () => theme, useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
@@ -252,6 +259,7 @@ describe("live browser controls", () => {
 		expect(nodes("LoadingBar")[0].props.loading).toBe(false);
 	});
 
+
 	it("lists the tabs with the showing one checked, and opens, switches and closes them", async () => {
 		await render();
 		await open();
@@ -319,6 +327,7 @@ describe("live browser controls", () => {
 		act(() => screen.unmount());
 		expect(onTitle).toHaveBeenLastCalledWith(undefined);
 	});
+
 });
 
 describe("live browser states", () => {
@@ -329,6 +338,7 @@ describe("live browser states", () => {
 		expect(nodes("ToastHost")[0].props.toast.current.text).toBe("Desktop browser control is active");
 		expect(screen.root.findAll((node) => node.props.accessibilityRole === "alert")).toHaveLength(0);
 	});
+
 
 	it("announces a failed connection with a retry that reconnects", async () => {
 		await render();
@@ -353,6 +363,7 @@ describe("live browser states", () => {
 	});
 });
 
+
 describe("live browser gestures", () => {
 
 	it("stays still until there is a frame to touch, and ignores a screen reader's activation", async () => {
@@ -372,6 +383,13 @@ describe("live browser gestures", () => {
 		await act(async () => frame.props.onAccessibilityTap());
 		expect(sent()).toEqual([]);
 	});
+
+	// The pane stays on screen through an app switch, and so does the last
+	// stream's frame. The desktop page may have moved meanwhile, so a tap on
+	// that frame could click another control: it waits for the new stream's own.
+
+
+
 
 	it("clicks the page where a tap lands, and ignores the letterbox", async () => {
 		await render();
@@ -412,3 +430,7 @@ describe("live browser gestures", () => {
 		expect(sent()[0]).toEqual({ type: "input", payload: { kind: "pointer", phase: "down", x: 0.625, y: 0.5, button: "left" } });
 	});
 });
+
+
+
+

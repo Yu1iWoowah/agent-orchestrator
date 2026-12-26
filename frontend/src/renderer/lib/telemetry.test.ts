@@ -769,11 +769,11 @@ describe("telemetry sanitizers", () => {
 
 	it("allowlists ao.setup.checked to booleans, bounded counts and registry ids", async () => {
 		expect(await sanitizeRendererProperties("ao.setup.checked", {
-			git: true, tmux: false, gh: true, gh_signed_in: false, agents_installed: 2, agents_signed_in: 1,
+			git: true, gh: true, gh_signed_in: false, agents_installed: 2, agents_signed_in: 1,
 			agents_installed_ids: "claude-code,codex", agents_signed_in_ids: "claude-code",
 			detail: "/Users/someone/bin/git", github_login: "someone",
 		})).toEqual({
-			git: true, tmux: false, gh: true, gh_signed_in: false, agents_installed: 2, agents_signed_in: 1,
+			git: true, gh: true, gh_signed_in: false, agents_installed: 2, agents_signed_in: 1,
 			agents_installed_ids: "claude-code,codex", agents_signed_in_ids: "claude-code",
 		});
 		expect(await sanitizeRendererProperties("ao.setup.checked", { git: "yes", agents_installed: -1, agents_installed_ids: "../../etc,Claude Code" })).toEqual({});
@@ -984,6 +984,7 @@ describe("daily active heartbeat", () => {
 			stop();
 		}
 	});
+
 
 	it("retries the same UTC day when PostHog rejects the first capture", async () => {
 		const storage = memoryStorage();

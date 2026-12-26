@@ -38,13 +38,14 @@ export function AgentModelField({
 	supportedEfforts,
 	followCatalogDefaults = true,
 	pinCatalogDefault = false,
+	pinnedNote,
 	emptyLabel,
 	independentMode = false,
 	cloudOrgId,
 	warningClassName,
 	agentSwitch,
 }: {
-	role: "worker" | "orchestrator" | "reviewer";
+	role: "worker" | "orchestrator" | "reviewer" | "default";
 	variant?: "settings" | "task";
 	agentId: string;
 	projectId: string;
@@ -66,6 +67,8 @@ export function AgentModelField({
 	/** Local catalog defaults may differ from the Cloud worker runtime. */
 	followCatalogDefaults?: boolean;
 	pinCatalogDefault?: boolean;
+	/** The note on a saved model the catalog does not list; defaults to the project wording. */
+	pinnedNote?: string;
 	emptyLabel?: string;
 	/** Cloud Cursor can select both a model and a launch mode. */
 	independentMode?: boolean;
@@ -88,7 +91,9 @@ export function AgentModelField({
 	// older control plane, opencode's credential-scoped list), never after a
 	// failed read: its models may not run in Cloud.
 	const localWanted = !cloudOrgId || listsLocalModelsForCloud(cloud.gap, agentId, projectId);
-	const query = useQuery({ ...agentModelsQueryOptions(agentId, projectId, hostId), enabled: localWanted });
+	// This replaces the query options' own `enabled`, so keep its agent check: with
+	// no agent resolved yet there are no models to ask for, only an error.
+	const query = useQuery({ ...agentModelsQueryOptions(agentId, projectId, hostId), enabled: localWanted && agentId !== "" });
 	const catalog: AgentModelCatalog | undefined = cloudListed
 		? cloudCatalogAsAgentCatalog(agentId, cloudListed)
 		: localWanted ? query.data : undefined;
@@ -214,13 +219,15 @@ export function AgentModelField({
 		// its replacement is saved, so a failed save can still return to it.
 		for (const pin of [savedModel, model]) {
 			if (!isConcreteModelID(pin) || models.some((item) => item.id === pin)) continue;
-			const pinned = { id: pin, label: pin, note: t("settings.models.pinnedNotListed", { agent: agentLabel(agentId) }) };
+			const pinned = { id: pin, label: pin, note: pinnedNote ?? t("settings.models.pinnedNotListed", { agent: agentLabel(agentId) }) };
 			models.push(pinned);
 		}
 	}
 	// Cloud saves only explicit picks, but an unset model still names the one the
 	// agent uses by default rather than a generic placeholder.
-	const catalogDefault = followCatalogDefaults ? undefined : catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
+	const cloudStart = role === "worker" || role === "orchestrator" ? cloudListed?.newSessionDefault : undefined;
+	const catalogDefault = followCatalogDefaults ? undefined
+		: catalog?.models?.find((item) => item.id === cloudStart?.model) ?? catalog?.models?.find((item) => item.isDefault && isConcreteModelID(item.id));
 	const unsetLabel = emptyLabel ?? (catalogDefault ? agentModelDisplayLabel(agentId, catalogDefault.label) : undefined);
 	const customModelEntry = catalog?.customModelEntry ?? (catalog?.allowCustom || allowCustomFallback ? "direct" : "none");
 	const refreshCatalog = async () => {
@@ -271,6 +278,7 @@ export function AgentModelField({
 				tuning={{
 					effort,
 					effortsWithoutModel: supportedEfforts,
+					defaultEffortWithoutModel: followCatalogDefaults ? undefined : cloudStart?.reasoningEffort,
 					onEffortChange,
 					onEffortReset,
 					onValidityChange,

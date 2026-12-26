@@ -41,6 +41,7 @@ import { shellTerminalsQueryKeyForHost, type ShellTerminal } from "../../../hook
 import { AgentCheckError } from "../../../lib/agent-check-error";
 import { agentLoginKey, isAgentLoginPending, pendingAgentLogins, subscribeAgentLogins } from "../../../lib/agent-login-lifecycle";
 import { agentLabel, AGENT_OPTIONS, type AgentId } from "../../../lib/agent-options";
+import { isUnusedBuiltInAgent } from "../../../lib/agent-select-options";
 import { apiErrorMessage } from "../../../lib/api-client";
 import { captureRendererEvent } from "../../../lib/telemetry";
 import { aoBridge } from "../../../lib/bridge";
@@ -63,6 +64,7 @@ import { diagnosticsText, healthText, machineText, updateDiagnosticsText } from 
 import { HarnessHealthTab } from "./HarnessHealthTab";
 import { FOCUS_HIGHLIGHT_MS, HARNESS_TAB_CLASS, HARNESS_TABS_CLASS, HarnessStatusDot, useWideLayout, type HarnessDetailTab } from "./harness-ui";
 import { HarnessModelsPanel, MULTI_PROVIDER_HARNESSES } from "./HarnessModelsPanel";
+import { StandaloneDefaultSettings } from "./DefaultModelSettings";
 import { HarnessSessionsDialog } from "./HarnessSessionsDialog";
 import { IMPORTABLE_AGENTS } from "../../../lib/session-import-agents";
 import { SessionImportPanel } from "./SessionImportPanel";
@@ -74,7 +76,7 @@ const AUTH_TERMINAL_LIFETIME_MS = 15 * 60_000;
 const AUTH_VERIFY_ATTEMPTS = 4;
 const AUTH_VERIFY_RETRY_MS = 1_500;
 // Harnesses whose auth probe reports stored credentials as "configured", never "authorized".
-const LOCALLY_CONFIRMED_AUTH_AGENTS = new Set(["mimo-code"]);
+const LOCALLY_CONFIRMED_AUTH_AGENTS = new Set(["mimo-code", "freebuff"]);
 
 function authWorkflowSucceeded(workflow: AuthTerminalWorkflow, status: string | undefined): boolean {
 	if (workflow.action === "logout") return status === "unauthorized";
@@ -274,6 +276,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 		.sort((left, right) => {
 			const leftAgent = readinessAgents.get(left);
 			const rightAgent = readinessAgents.get(right);
+			const unusedOrder = Number(isUnusedBuiltInAgent(leftAgent)) - Number(isUnusedBuiltInAgent(rightAgent));
+			if (unusedOrder !== 0) return unusedOrder;
 			const authOrder = AUTH_STATE_RANK[leftAgent?.authentication.state ?? "unknown"]
 				- AUTH_STATE_RANK[rightAgent?.authentication.state ?? "unknown"];
 			if (authOrder !== 0) return authOrder;
@@ -878,6 +882,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 
 	const accountTab = (details: HarnessDetails) => {
 		const { agentId, rowAuthWorkflow } = details;
+		const authPlan = agentAuthPlans.get(agentId);
+		const documentationOnly = authPlan?.launchMode === "documentation";
 		// Signing the computer's own login in (again) offers the custom base URL
 		// too, as adding an account does: it is the harness's, not an account's.
 		const customEndpoint = endpointWritable && details.isInstalled ? agentAuthPlans.get(agentId)?.customEndpoint : undefined;
@@ -890,14 +896,15 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			loginPanel={uiLoginAgent === agentId ? <HarnessLoginPanel
 				key={agentId}
 				agentId={agentId}
-				methods={agentAuthPlans.get(agentId)?.methods ?? []}
+				methods={authPlan?.methods ?? []}
 				hostId={hostId}
 				providerKeys={providerKeys.data}
 				providerKeysError={providerKeys.isError ? providerKeys.error.message : undefined}
 				onRetryProviderKeys={() => void providerKeys.refetch()}
 				onProviderKeysChanged={() => void invalidateProviderKeys()}
 				onClose={closeUILogin}
-				onTerminal={async () => { closeUILogin(); await startAuth(agentId, "login", true); }}
+				onTerminal={documentationOnly ? undefined : async () => { closeUILogin(); await startAuth(agentId, "login", true); }}
+				documentationUrl={documentationOnly && authPlan?.documentationUrl ? authPlan.documentationUrl : undefined}
 				endpoint={customEndpoint ? {
 					status: customEndpoint,
 					onChanged: async () => {
@@ -994,6 +1001,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 				</div>
 			) : null}
 
+			{/* The split layout always has an agent open beside the list, so it keeps this card too. */}
+			{split || !selectedDetails ? <StandaloneDefaultSettings hostId={hostId} /> : null}
 			<div ref={layoutRef} data-harness-detail="" className={cn("relative flex w-full min-w-0 max-w-full min-h-0 flex-1 flex-col overflow-hidden", split && "grid-rows-[minmax(0,1fr)]", split && "grid grid-cols-[minmax(14rem,16rem)_minmax(0,1fr)] items-stretch overflow-clip rounded-xl border border-border bg-(--color-bg-primary)")}>
 				{split || !selectedDetails ? (
 					<div className={cn("flex w-full flex-col", split
@@ -1023,13 +1032,14 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 							>
 								{/* sr-only is absolutely positioned: the list is `relative` so these stay inside its scroll box instead of stretching the app shell. */}
 								<span id={statusId} className="sr-only">{details.statusLabel}</span>
-								{/* Not-installed harnesses stay in place but recede. */}
-								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !details.isInstalled && "opacity-45 grayscale")} decorative provider={agentId} />
-								<span className={cn("min-w-0 flex-1 truncate text-sm", details.isInstalled || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
+								{/* Harnesses not installed, or built in and never set up, stay in place but recede. */}
+								<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", !details.isInstalled ? "opacity-45 grayscale" : details.isUnusedBuiltIn && "grayscale")} decorative provider={agentId} />
+								<span className={cn("min-w-0 flex-1 truncate text-sm", (details.isInstalled && !details.isUnusedBuiltIn) || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
 								{/* One status slot: progress replaces the update icon while an install, update or login runs. */}
 								{/* AO Cloud's side shares it: one mark per harness, whichever places it covers. */}
 								{details.busy || cloudSide?.pending ? <span role="status" className="flex size-4 shrink-0 items-center justify-center"><LoaderCircle className="size-icon-md animate-spin text-settings-muted" aria-hidden="true" /><span className="sr-only">{details.busy ? details.progressLabel : t("settings.harness.updating")}</span></span>
 									: details.authBusy ? <LoaderCircle className="size-icon-md shrink-0 animate-spin text-settings-muted" aria-hidden="true" />
+									: details.perplexityNotConnected ? <HarnessStatusDot tone="error" />
 									: localUpdate || cloudUpdate ? <CircleArrowUp
 										className="size-icon-md shrink-0 text-settings-muted"
 										aria-label={localUpdate && cloudUpdate ? (hostId ? t("settings.harness.cloud.updatesAvailableBoth", { host: labelForHost(hostId) ?? hostId }) : t("settings.harness.cloud.updatesAvailableBothLocal"))

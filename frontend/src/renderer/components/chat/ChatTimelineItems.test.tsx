@@ -7,6 +7,8 @@ import {
 	AdaptiveStreamPacingContext,
 	AssistantMessage,
 	ChatHostId,
+	formatMessageTimestamp,
+	formatTime,
 	HumanMessage,
 	LiveResponseStatus,
 	liveTaskLabel,
@@ -17,7 +19,7 @@ import claudeCodeLogo from "../../assets/agents/claude-code.svg";
 import codexLogo from "../../assets/agents/codex.svg";
 import { agentModelsQueryKey } from "../../hooks/useAgentModelsQuery";
 import { groupScriptRuns } from "../../lib/cloud-script-runs";
-import type { ConversationMessage } from "../../types/conversation";
+import { type ConversationMessage } from "../../types/conversation";
 import { TooltipProvider } from "../ui/tooltip";
 
 function render(ui: ReactElement) {
@@ -85,6 +87,8 @@ function drain(from = 0, limitMs = 5000) {
 	while (frames.size && now - from < limitMs) runFrame((now += 16));
 	return now - from;
 }
+
+
 
 describe("TurnOutcome", () => {
 	it("keeps a recovered historical turn distinct from success", () => {
@@ -207,13 +211,13 @@ describe("TurnOutcome", () => {
 		expect(onRetry).not.toHaveBeenCalled();
 	});
 
-	it.each([{ pending: true }, { disabled: true }])("keeps limited-prompt retry errors visible while recovery is unavailable: %j", (control) => {
+	it.each([["Working", { pending: true }], ["Resume", { disabled: true }]] as const)("keeps limited-prompt retry errors visible while recovery is unavailable: %s", (name, control) => {
 		const onRetry = vi.fn();
 		render(<TurnOutcome state="failed" usageLimit={{ autoResume: false }} retry={{ onRetry, error: "Stop the current turn before retrying this one", ...control }} />);
 
 		expect(screen.getByRole("alert")).toHaveTextContent("Stop the current turn before retrying this one");
-		expect(screen.getByRole("button", { name: "Resume" })).toBeDisabled();
-		fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+		expect(screen.getByRole("button", { name })).toBeDisabled();
+		fireEvent.click(screen.getByRole("button", { name }));
 		expect(onRetry).not.toHaveBeenCalled();
 	});
 
@@ -353,6 +357,9 @@ describe("AssistantMessage streaming", () => {
 		expect(frames.size).toBe(0);
 	});
 
+
+
+
 	it("shows a provider correction immediately and starts a fresh drain afterward", () => {
 		const view = render(<AssistantMessage message={message()} />);
 		view.rerender(<AssistantMessage message={message({ text: "a".padEnd(2000, "x") })} />);
@@ -369,15 +376,17 @@ describe("AssistantMessage streaming", () => {
 		expect(document.querySelector("p")?.textContent).toBe("Corrected text");
 	});
 
+
 	it("does not force a character on high-refresh frames", () => {
-		const view = render(<AssistantMessage message={message()} />);
-		view.rerender(<AssistantMessage message={message({ text: "abcdefghij" })} />);
+		const opening = "a".repeat(32);
+		const view = render(<AssistantMessage message={message({ text: opening })} />);
+		view.rerender(<AssistantMessage message={message({ text: opening + "bcdefghij" })} />);
 
 		runFrame(0);
 		runFrame(8);
 
-		expect(screen.getByText("a")).toBeInTheDocument();
-		expect(screen.queryByText("ab")).not.toBeInTheDocument();
+		expect(screen.getByText(opening)).toBeInTheDocument();
+		expect(screen.queryByText(opening + "b")).not.toBeInTheDocument();
 	});
 
 	it("shows the current snapshot immediately when an occluded tab resumes", () => {
@@ -499,37 +508,40 @@ describe("AssistantMessage streaming", () => {
 	});
 
 	it("keeps emoji and combining sequences intact while streaming", () => {
-		const view = render(<AssistantMessage message={message()} />);
-		view.rerender(<AssistantMessage message={message({ text: "a👨‍👩‍👧‍👦e\u0301" })} />);
+		const opening = "a".repeat(32);
+		const view = render(<AssistantMessage message={message({ text: opening })} />);
+		view.rerender(<AssistantMessage message={message({ text: opening + "👨‍👩‍👧‍👦e\u0301" })} />);
 
 		runFrame(0);
 		runFrame(1000);
 
-		expect(document.querySelector("p")?.textContent).toBe("a👨‍👩‍👧‍👦e\u0301");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "👨‍👩‍👧‍👦e\u0301");
 	});
 
 	it("reconciles a grapheme when a later snapshot adds a ZWJ", () => {
-		const view = render(<AssistantMessage message={message()} />);
-		view.rerender(<AssistantMessage message={message({ text: "a👨" })} />);
+		const opening = "a".repeat(32);
+		const view = render(<AssistantMessage message={message({ text: opening })} />);
+		view.rerender(<AssistantMessage message={message({ text: opening + "👨" })} />);
 		drain();
-		expect(document.querySelector("p")?.textContent).toBe("a👨");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "👨");
 
-		view.rerender(<AssistantMessage message={message({ text: "a👨‍👩" })} />);
-		expect(document.querySelector("p")?.textContent).toBe("a");
+		view.rerender(<AssistantMessage message={message({ text: opening + "👨‍👩" })} />);
+		expect(document.querySelector("p")?.textContent).toBe(opening);
 		drain();
 
-		expect(document.querySelector("p")?.textContent).toBe("a👨‍👩");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "👨‍👩");
 	});
 
 	it("reconciles a later combining mark without skipping the following grapheme", () => {
-		const view = render(<AssistantMessage message={message({ text: "ae" })} />);
-		view.rerender(<AssistantMessage message={message({ text: "ae\u0301z" })} />);
-		expect(document.querySelector("p")?.textContent).toBe("a");
+		const opening = "a".repeat(32);
+		const view = render(<AssistantMessage message={message({ text: opening + "e" })} />);
+		view.rerender(<AssistantMessage message={message({ text: opening + "e\u0301z" })} />);
+		expect(document.querySelector("p")?.textContent).toBe(opening);
 		runFrame(0);
 		runFrame(20);
-		expect(document.querySelector("p")?.textContent).toBe("ae\u0301");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "e\u0301");
 		runFrame(40);
-		expect(document.querySelector("p")?.textContent).toBe("ae\u0301z");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "e\u0301z");
 	});
 
 	it("shows the latest snapshot immediately when reduced motion is requested", () => {
@@ -551,27 +563,29 @@ describe("AssistantMessage streaming", () => {
 	});
 
 	it("flushes buffered text when streaming completes and restores actions", () => {
-		const view = render(<AssistantMessage message={message()} showCopy />);
-		view.rerender(<AssistantMessage message={message({ text: "aThe complete answer", streaming: true })} showCopy />);
+		const opening = "a".repeat(32);
+		const view = render(<AssistantMessage message={message({ text: opening })} showCopy />);
+		view.rerender(<AssistantMessage message={message({ text: opening + "The complete answer", streaming: true })} showCopy />);
 		runFrame(0);
 		view.rerender(
-			<AssistantMessage message={message({ text: "aThe complete answer", streaming: false })} showCopy />,
+			<AssistantMessage message={message({ text: opening + "The complete answer", streaming: false })} showCopy />,
 		);
 
 		// The fade spans linger briefly after the stream settles, so match the paragraph.
-		expect(document.querySelector("p")?.textContent).toBe("aThe complete answer");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "The complete answer");
 		expect(screen.getByRole("button", { name: "Copy message as markdown" })).toBeInTheDocument();
 	});
 
 	it("in Cloud chat, plays out a finished reply's buffered text quickly", () => {
-		const view = render(<Cloud><AssistantMessage message={message()} showCopy /></Cloud>);
-		view.rerender(<Cloud><AssistantMessage message={message({ text: "aThe complete answer", streaming: true })} showCopy /></Cloud>);
+		const opening = "a".repeat(32);
+		const view = render(<Cloud><AssistantMessage message={message({ text: opening })} showCopy /></Cloud>);
+		view.rerender(<Cloud><AssistantMessage message={message({ text: opening + "The complete answer", streaming: true })} showCopy /></Cloud>);
 		runFrame(0);
-		view.rerender(<Cloud><AssistantMessage message={message({ text: "aThe complete answer", streaming: false })} showCopy /></Cloud>);
+		view.rerender(<Cloud><AssistantMessage message={message({ text: opening + "The complete answer", streaming: false })} showCopy /></Cloud>);
 		// The remainder plays out over a few frames rather than landing at once.
-		expect(document.querySelector("p")?.textContent).not.toBe("aThe complete answer");
+		expect(document.querySelector("p")?.textContent).not.toBe(opening + "The complete answer");
 		drain(32);
-		expect(document.querySelector("p")?.textContent).toBe("aThe complete answer");
+		expect(document.querySelector("p")?.textContent).toBe(opening + "The complete answer");
 		expect(screen.getByRole("button", { name: "Copy message as markdown" })).toBeInTheDocument();
 	});
 
@@ -646,11 +660,12 @@ describe("AssistantMessage streaming", () => {
 			<AssistantMessage message={message({ createdAt: yesterday, streaming: false })} showCopy />,
 		);
 
-		expect(screen.getByLabelText(/^Sent Yesterday · \d{2}:\d{2}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(`Sent Yesterday · ${formatTime(yesterday)}`)).toBeInTheDocument();
 		view.rerender(<AssistantMessage message={message({ createdAt: older, streaming: false })} showCopy />);
 		expect(screen.queryByLabelText(/^Sent Yesterday ·/)).toBeNull();
-		expect(screen.getByLabelText(/^Sent .+\d{4}$/)).toBeInTheDocument();
+		expect(screen.getByLabelText(`Sent ${formatMessageTimestamp(older)}`)).toBeInTheDocument();
 	});
+
 
 	it("survives StrictMode effect cleanup and keeps draining", () => {
 		const view = render(
@@ -791,6 +806,7 @@ describe("HumanMessage", () => {
 		rerender(<HumanMessage message={human()} sessionId="s1" queued />);
 		expect(container.querySelector(".cursor-chat-human-message")).toHaveAttribute("data-queued");
 	});
+
 
 	describe("attachments", () => {
 		const attached = (paths: string[], body = "") =>
@@ -971,3 +987,5 @@ describe("MCP tool rows", () => {
 		})).toBe("Searching for ActivityRow +3");
 	});
 });
+
+

@@ -4,6 +4,7 @@ import type { ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { ArtifactSelectionAsk } from "./ArtifactSelectionAsk";
 import { FileContentPane, type FileViewMode } from "./FileContentPane";
 import { isDelimitedTextPath } from "../lib/delimited-text";
+import { officeKind } from "../lib/office-files";
 import { isMermaidPath, isSvgPath } from "../lib/image-files";
 import { isMarkdownPreviewPath } from "../lib/markdown-frontmatter";
 import type { ArtifactMenuActions } from "../lib/artifact-menu";
@@ -95,10 +96,12 @@ export function ArtifactFileView({
 		setEditing(next);
 		onEditingChange?.(next);
 	}, [onEditingChange]);
+	// Media and Office files fill the view and scroll in their own viewers.
+	const scrollsItself = Boolean(fileMediaKind(path) || officeKind(path));
 	// A document scales with a transform and pans by the pane's scroll; media
 	// zoom in their own viewers, and an open editor keeps its own size.
 	// Applied straight to the DOM, so a pinch does not re-render the document.
-	const zoomController = useArtifactZoomRegistration(!fileMediaKind(path) && !editing);
+	const zoomController = useArtifactZoomRegistration(!scrollsItself && !editing);
 	const contentRef = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
 		const element = scrollRef.current;

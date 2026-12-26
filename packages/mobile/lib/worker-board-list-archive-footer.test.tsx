@@ -3,7 +3,7 @@ import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DashboardSession } from "./api";
 
-const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: () => "#000000" }) }));
+const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: () => "#000000" }), archiveActive: [] as boolean[] }));
 
 vi.mock("expo-router", () => ({ useFocusEffect: vi.fn(), useRouter: () => ({ push: vi.fn() }) }));
 
@@ -16,7 +16,12 @@ vi.mock("react-native", () => ({
 	useWindowDimensions: () => ({ fontScale: 1 }),
 }));
 vi.mock("react-native-reanimated", () => ({ LayoutAnimationConfig: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock("react-native-keyboard-controller", () => ({
+	useKeyboardState: (select: (state: { isVisible: boolean; height: number }) => unknown) => select({ isVisible: false, height: 0 }),
+	useWindowDimensions: () => ({ width: 390, height: 844 }),
+}));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaListener: "SafeAreaListener" }));
+vi.mock("./orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
 vi.mock("./store", () => ({ useApp: () => ({
 	projects: [], allProjects: [], currentHostId: "mac", connection: "open", hostStates: [],
 	kill: vi.fn(), renameWorker: vi.fn(), setWorkerPinned: vi.fn(), restore: vi.fn(), resumeAgent: vi.fn(),
@@ -35,7 +40,7 @@ vi.mock("./refreshControlColors", () => ({ refreshControlColors: () => ({}) }));
 vi.mock("./archived-worker-row", () => ({ ArchivedWorkerRow: "ArchivedWorkerRow" }));
 // Inline archive only, as from a machine that still sends it with the poll.
 vi.mock("./archive/useArchivedSessions", () => ({
-	useArchivedSessions: (_sources: unknown, options: { inline: DashboardSession[] }) => ({
+	useArchivedSessions: (_sources: unknown, options: { inline: DashboardSession[]; active: boolean }) => (fixtures.archiveActive.push(options.active), {
 		rows: options.inline, total: options.inline.length, loading: false, error: null, hasMore: false, loadMore: vi.fn(), retry: vi.fn(),
 	}),
 }));
@@ -52,13 +57,13 @@ function session(id: string, status: DashboardSession["status"]): DashboardSessi
 	};
 }
 
-function render(sessions: DashboardSession[], { archiveFooter = true } = {}) {
-	act(() => {
-		renderer = create(
-			<WorkerBoardList sessions={sessions} contentBottomInset={0} refreshing={false} onRefresh={() => {}}
-				archiveFooter={archiveFooter} ListEmptyComponent={React.createElement("EmptyState")} />,
-		);
-	});
+function board(sessions: DashboardSession[], archiveFooter: boolean, query: string) {
+	return <WorkerBoardList sessions={sessions} contentBottomInset={0} refreshing={false} onRefresh={() => {}}
+		archiveFooter={archiveFooter} query={query} ListEmptyComponent={React.createElement("EmptyState")} />;
+}
+
+function render(sessions: DashboardSession[], { archiveFooter = true, query = "" } = {}) {
+	act(() => { renderer = create(board(sessions, archiveFooter, query)); });
 	return renderer.root.findByType("FlatList" as never);
 }
 
@@ -70,7 +75,7 @@ function headerTree() {
 	return header.root;
 }
 
-beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
+beforeEach(() => { vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true); fixtures.archiveActive = []; });
 afterEach(() => { act(() => renderer?.unmount()); vi.unstubAllGlobals(); });
 
 describe("board with only archived workers", () => {
@@ -79,7 +84,7 @@ describe("board with only archived workers", () => {
 	it("shows the empty state, with Archive beneath it rather than as the only row", () => {
 		const list = render([session("old-1", "terminated"), session("old-2", "terminated")]);
 		expect(list.props.data).toEqual([]);
-		expect(list.props.ListEmptyComponent).toBeNull();
+		expect(list.props.ListEmptyComponent).toBeUndefined();
 		expect(list.props.ListHeaderComponentStyle).toEqual({ flexGrow: 1 });
 
 		const header = headerTree();
@@ -113,3 +118,4 @@ describe("board with only archived workers", () => {
 		expect(list.props.ListHeaderComponentStyle).toBeUndefined();
 	});
 });
+

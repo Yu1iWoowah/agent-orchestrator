@@ -5,6 +5,8 @@ const screenSource = readFileSync(new URL("./ChatSessionScreen.tsx", import.meta
 const composerSource = readFileSync(new URL("./ChatComposer.tsx", import.meta.url), "utf8");
 const apiSource = readFileSync(new URL("./api.ts", import.meta.url), "utf8");
 const cloudScreenSource = readFileSync(new URL("../cloud/CloudSessionScreen.tsx", import.meta.url), "utf8");
+const archivedScreenSource = readFileSync(new URL("./ArchivedChatScreen.tsx", import.meta.url), "utf8");
+const timelineSource = readFileSync(new URL("./ChatTimeline.tsx", import.meta.url), "utf8");
 
 describe("active turn controls", () => {
 	it("remounts the composer when a same-ID session changes host", () => {
@@ -26,7 +28,7 @@ describe("active turn controls", () => {
 	it("uses one composer control for queued/running sends and interruption", () => {
 		expect(composerSource).toContain("Boolean(activeTurn(snapshot))");
 		// Stop needs a turn the host can stop; a machine's daemon stops queued turns too.
-		expect(composerSource).toContain("composerPrimaryAction({ stoppable: active && Boolean(onInterrupt), hasDraft, hasAttachments:");
+		expect(composerSource).toContain("composerPrimaryAction({ stoppable: active && !direct && Boolean(onInterrupt), hasDraft, hasAttachments:");
 		expect(screenSource).toContain("onInterrupt={() => void conversation.interrupt().catch(() => {})}");
 		expect(composerSource).toContain("interrupting ? <ActivityIndicator");
 	});
@@ -42,12 +44,11 @@ describe("active turn controls", () => {
 		expect(composerSource).toContain('accessibilityLabel={`Steer queued message: ${entry.message.text}`}');
 	});
 
-	// Orchestrator Cloud has no route to steer with or delete a queued turn: its
-	// queue showed both, and Steer hid a message that stayed queued.
 	it("offers a queued message's actions only where the host takes them", () => {
 		expect(composerSource).toContain("{canSteer && onPromoteQueuedTurn ? <Pressable");
 		expect(composerSource).toContain("{onCancelQueuedTurn ? <Pressable");
-		expect(cloudScreenSource).not.toMatch(/onPromoteQueuedTurn=|onCancelQueuedTurn=/);
+		expect(cloudScreenSource).toContain("onPromoteQueuedTurn={queuedActions.steer ? promoteQueuedTurn : undefined}");
+		expect(cloudScreenSource).toContain("onCancelQueuedTurn={queuedActions.delete ? cancelQueuedTurn : undefined}");
 	});
 
 	it("keeps the queued row compact without a second labeled steer pill", () => {
@@ -63,7 +64,7 @@ describe("active turn controls", () => {
 	// PATCH. With the precedence inverted, renaming on the board changed the row
 	// and left this header showing the agent's auto-generated title.
 	it("prefers the session's name over the conversation title", () => {
-		expect(screenSource).toContain("const title = sessionName || conversation.snapshot?.title");
+		expect(screenSource).toContain("const title = orchestratorFace?.name || sessionName || conversation.snapshot?.title");
 	});
 
 	// The actions sheet holds only Shell, Preview, Artifacts, Pin, PR Review, Compact and Archive.
@@ -96,6 +97,7 @@ describe("active turn controls", () => {
 		expect(screenSource).toContain('disabled={switchingToTerminal || Boolean(failedStart)}');
 	});
 
+
 });
 
 describe("whole-screen states", () => {
@@ -122,18 +124,50 @@ describe("ao://sessions links in the conversation", () => {
 		expect(openLink).toMatch(/const target = sessionLink\(url\);\s*if \(target\) \{\s*router\.push\(\{ pathname: "\/session\/\[id\]", params: \{ id: target\.sessionId, projectId: target\.projectId, hostId: currentHostId \} \}\);\s*return;/);
 		expect(source).toContain("<ChatLinkProvider onLinkOpen={openLink} sessionName={nameOfSession}");
 	});
+
+	// Handed to Linking.openURL instead, an ao:// link opens nothing on the phone.
+
+	// Away from the active organization (a shared chat, or a member chat of another
+	// organization), the target is this chat's organization's only once Cloud has it there.
+
 });
 
 describe("the composer and the keyboard", () => {
 	// In a long chat, or one still loading as it opened, focusing the field kept
 	// the JS thread busy for most of a second, and the keyboard came up over a
 	// composer still at the bottom: the padded root held it back.
-	it("rides the keyboard outside the padded root, by a transform", () => {
-		const root = screenSource.indexOf("</KeyboardGestureArea>");
-		const follower = screenSource.indexOf("<KeyboardFollower lift={chatKeyboard.composerLift} style={styles.floatingComposer} onLayout={measureComposer}>");
-		expect(follower).toBeGreaterThan(root);
-		expect(screenSource.indexOf("<StableChatComposer")).toBeGreaterThan(follower);
+	// One layout for every screen with a floating composer, so New task (which
+	// sat in a keyboard-avoiding view and lagged the keys) gets the chat's ride.
+	it("rides the keyboard outside the conversation's root, by a transform, on every composer screen", () => {
+		const layout = readFileSync(new URL("./FloatingComposerLayout.tsx", import.meta.url), "utf8");
+		const root = layout.indexOf("const root = <View style={[styles.screen, keyboard.floatingRootStyle]}>{content}</View>;");
+		// The conversation's root is a real view inside the keyboard drag's
+		// gesture area, and the composer is outside it: below Android 11 that area
+		// renders its children alone, and a drag on a long draft must scroll it.
+		const area = layout.indexOf("<KeyboardGestureArea style={styles.screen} {...gestureArea}>{root}</KeyboardGestureArea>");
+		const follower = layout.indexOf("<KeyboardFollower lift={keyboard.composerLift} style={styles.floating} onLayout={onComposerLayout}>{composer}</KeyboardFollower>");
+		expect(root).toBeGreaterThan(-1);
+		expect(area).toBeGreaterThan(root);
+		expect(follower).toBeGreaterThan(area);
+		// The chat drives the keyboard from the composer's top edge.
+		expect(screenSource).toContain("offset: dragOffset,");
+		expect(layout).toContain("<KeyboardMotionScope>");
+		const spawnSource = readFileSync(new URL("../../app/spawn.tsx", import.meta.url), "utf8");
+		for (const source of [screenSource, cloudScreenSource, spawnSource]) {
+			expect(source).toContain("<FloatingComposerLayout");
+			expect(source).toContain("keyboard={chatKeyboard}");
+			expect(source).not.toContain("KeyboardAvoidingView");
+		}
+		expect(spawnSource).toContain("useChatKeyboard({ underHeader: SYSTEM_GLASS_HEADER, floating: true })");
+		expect(screenSource.indexOf("composer={<>")).toBeLessThan(screenSource.indexOf("<StableChatComposer"));
 	});
+	// The root padded for the keyboard shrank the list, which then chased its end
+	// from JS a frame or more behind the keys: the text lagged, then jumped up.
+	// Padding that followed the pill opening (a measured height, then React)
+	// left it over the last line until the list jumped up after the keyboard.
+	// Focus reaches JS late, so a pill opened by its own state opened after the keyboard had landed.
+
+	// The spring waited for the blur to reach JS and closed after the keys had gone.
 });
 
 // iOS 26's glass blurred only the status bar over the conversation and left
@@ -145,3 +179,4 @@ describe("the bar over the conversation", () => {
 		expect(screenSource).not.toContain("headerBlurEffect");
 	});
 });
+

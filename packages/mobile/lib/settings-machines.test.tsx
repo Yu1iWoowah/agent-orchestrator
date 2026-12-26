@@ -44,6 +44,7 @@ vi.mock("expo-router", async () => {
 		Stack: { Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }) },
 		useRouter: () => router,
 		useFocusEffect: (effect: () => void) => React.useEffect(effect, [effect]),
+		useIsFocused: () => true,
 	};
 });
 vi.mock("react-native", () => ({
@@ -74,6 +75,7 @@ vi.mock("./emulatedMachines", () => ({
 	useEmulatedMachines: () => fixtures.emulating,
 }));
 vi.mock("./Spinner", () => ({ Spinner: "Spinner" }));
+vi.mock("./experiments/store", () => ({ experimentsAvailable: () => [], useExperimentsState: () => ({ enabled: false, chosen: {} }) }));
 vi.mock("expo-application", () => ({ nativeApplicationVersion: "1.0", nativeBuildVersion: "1" }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("expo-device", () => ({ modelName: "Phone" }));
@@ -260,6 +262,13 @@ describe("Settings", () => {
 		expect(fixtures.push).toHaveBeenCalledWith({ pathname: "/settings/machine/[id]", params: { id: "dev" } });
 	});
 
+	// A machine carried over from the single-server config has no id until it
+	// first connects; an offline one keeps it empty. Pushed as-is, its page
+	// resolved to /settings/machine/ and showed "Unmatched Route".
+
+	// It may adopt an id while Settings stays open with the list read before:
+	// the key tells its page which saved machine the stand-in route means.
+
 	it("marks the default only beside another machine, and names it on its repair row", async () => {
 		fixtures.hosts = [DEV, LAB];
 		fixtures.hostStates = [{ hostId: "lab", reach: { phase: "connected" as const, attempting: false }, connection: "open", loading: false }];
@@ -394,14 +403,37 @@ describe("Settings", () => {
 		expect(fixtures.clearAccountHosts).toHaveBeenCalledOnce();
 	});
 
+	// Signing in is the person's action; bringing the account's machines over
+	// and reconnecting are not. The row stops spinning once the account lands,
+	// however long the machines take to answer.
+
+	// Sign-out is open while a sign-in's machines still sync: that sync ending
+	// afterwards must not bring the signed-out account's machines back.
+
+	// Out and back in as the same person: the first sign-in's sync, ending
+	// last, is from before the sign-out and is dropped too.
+
+	// WorkOS ended the session: the person and their machines stay, and the
+	// account asks to be signed in again instead of reading as signed out.
+
+	// An expired session can't turn off its Cloud notifications: Sign out says
+	// so and offers to sign in again first, or to sign out anyway.
+
+
+	// Android: back in the app with the sign-in still open in the browser (an
+	// email code to read). Not failed and not spinning: continue it or cancel.
+
+	// With a person to show, their own row follows the sign-in: one row, not two.
+
+
 	// Settings is the first page of its own stack on iOS, so it adds the back
 	// chevron UIKit wouldn't draw there (lib/StackRootBack). Android's header
 	// has its own.
 	it.each(["ios", "android"])("leaves Settings by the header's back button on %s", async (platform) => {
 		fixtures.platform.OS = platform;
 		const root = await renderSettings();
-		const buttons = root.findAllByType("NativeHeaderButton" as never);
-		expect(buttons.map((button) => button.props.label)).toEqual(platform === "ios" ? ["Back"] : []);
+		const buttons = root.findAllByType("StackToolbarButton" as never).filter((button) => button.props.accessibilityLabel === "Back");
+		expect(buttons).toHaveLength(platform === "ios" ? 1 : 0);
 		if (platform === "ios") {
 			act(() => buttons[0].props.onPress());
 			expect(fixtures.back).toHaveBeenCalledOnce();

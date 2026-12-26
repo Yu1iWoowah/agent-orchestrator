@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { BASE_PAGE_CSS, formatVersionTime, parseVersion, parseVersionSummaries, restoredNote, versionAuthor, versionPageHtml, type ArtifactVersionSummary } from "./artifactVersions";
+import { BASE_PAGE_CSS, currentVersionOf, formatVersionTime, parseVersion, parseVersionHistory, parseVersionSummaries, publishedVersionOf, restoredNote, shareVersionList, versionAuthor, versionCompareChoices, versionPageHtml, type ArtifactVersionSummary } from "./artifactVersions";
 
 describe("parseVersionSummaries", () => {
 	it("keeps well-formed versions in the daemon's order", () => {
@@ -8,7 +8,7 @@ describe("parseVersionSummaries", () => {
 			{ version: 3, size: 120, source: "user", restoredFrom: 1, harness: "codex", fileFingerprint: "abc", createdAt: "2026-10-28T10:00:00Z" },
 			{ version: 2, size: 80, source: "agent", createdAt: "2026-10-28T09:00:00Z" },
 		])).toEqual([
-			{ version: 3, size: 120, source: "user", restoredFrom: 1, harness: "codex", createdAt: "2026-10-28T10:00:00Z" },
+			{ version: 3, size: 120, source: "user", restoredFrom: 1, harness: "codex", fingerprint: "abc", createdAt: "2026-10-28T10:00:00Z" },
 			{ version: 2, size: 80, source: "agent", createdAt: "2026-10-28T09:00:00Z" },
 		]);
 	});
@@ -97,3 +97,10 @@ describe("BASE_PAGE_CSS", () => {
 		expect(BASE_PAGE_CSS).toBe(daemonCss);
 	});
 });
+
+const summary = (version: number, fingerprint?: string): ArtifactVersionSummary => ({ version, size: 1, source: "agent", createdAt: `2026-12-18T10:0${version % 10}:00Z`, ...(fingerprint ? { fingerprint } : {}) });
+
+
+
+
+

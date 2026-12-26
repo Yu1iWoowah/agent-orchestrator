@@ -15,7 +15,10 @@ vi.mock("react-native", () => ({
 vi.mock("expo-router", () => ({ router: { push: fixtures.push } }));
 vi.mock("../AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("../api", () => ({ getSession: fixtures.getSession }));
-vi.mock("../store", () => ({ useApp: () => fixtures.app }));
+vi.mock("../store", () => ({
+	useApp: () => fixtures.app,
+	useAppSelector: <T,>(selector: (state: typeof fixtures.app) => T) => selector(fixtures.app),
+}));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn() } }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../openGitHub", () => ({ openGitHub: fixtures.openGitHub }));
@@ -24,8 +27,9 @@ vi.mock("./ChatMarkdown", () => ({ ChatMarkdown: "ChatMarkdown", ChatLinkProvide
 vi.mock("../ThemeProvider", () => ({ useTheme: () => fixtures.theme, useThemedStyles: (factory: (theme: object) => object) => factory(fixtures.theme) }));
 
 import { useState } from "react";
-import { ConversationHarness,  WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
+import { ConversationHarness, PullRequestFeedbackLine, WorkerSessionsProvider, WorkerUpdateRows } from "./AutomationMessage";
 import type { WorkerUpdate } from "./automationMessages";
+import type { ConversationMessage } from "./types";
 
 const update = (key: string, sessionId: string): WorkerUpdate => ({ key, state: "done", name: sessionId, sessionId, projectId: "p", body: "Done.", createdAt: "2026-10-27T10:00:00Z" });
 
@@ -151,3 +155,31 @@ it("leaves settled rows alone when the store changes nothing they show", async (
 	await act(async () => storeTick());
 	expect(logos()).toEqual(["opencode", "opencode"]);
 });
+
+const PR_URL = "https://github.com/o/r/pull/9342";
+const nudge = (id: string, author: string, path: string, at: string): ConversationMessage => ({
+	kind: "message", id, sequence: 1, revision: 0, role: "user", origin: "automation", streaming: false, createdAt: "2026-11-29T10:00:00.123Z",
+	text: [
+		`The following 1 unresolved review comment(s) are on PR #9342 "fix(mobile): end bounce" (a → main) as of just now. Newest comment posted at ${at}.`,
+		"",
+		`1. ${path} (@${author}):`,
+		`Comment by ${author}.`,
+		"",
+		"Address each comment and push fixes.",
+		`PR: ${PR_URL}`,
+	].join("\n"),
+});
+const ci: ConversationMessage = {
+	...nudge("ci", "x", "a.ts:1", "2026-11-29T09:00:00Z"),
+	text: ["CI is failing on PR #9342.", "", "Failed: lint (failed)", "", "Use the included log tail and failure URL first.", `PR: ${PR_URL}`].join("\n"),
+};
+
+async function drawLine(messages: ConversationMessage[], queued?: boolean) {
+	await act(async () => { renderer = create(<PullRequestFeedbackLine messages={messages} queued={queued} />); });
+}
+const line = () => renderer!.root.findByProps({ testID: "pull-request-feedback" });
+
+
+
+
+

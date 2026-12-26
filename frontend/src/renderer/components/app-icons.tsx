@@ -133,8 +133,8 @@ import {
 	QrCode as LucideQrCode,
 	Quote as LucideQuote,
 	Regex as LucideRegex,
+	Smile as LucideSmile,
 	RotateCcw as LucideRotateCcw,
-	Route as LucideRoute,
 	ScanSearch as LucideScanSearch,
 	Sheet as LucideSheet,
 	Split as LucideSplit,
@@ -418,10 +418,10 @@ export const QrCode = fromLucide(LucideQrCode, "qr-code");
 export const Quote = fromLucide(LucideQuote, "quote");
 export const RefreshCw = fromEditorial(editorialIcons.RefreshCw, "refresh-cw");
 export const Regex = fromLucide(LucideRegex, "regex");
+export const Smile = fromLucide(LucideSmile, "smile");
 export const Repeat = fromMyna(MynaRepeat, "repeat");
 export const RotateCcw = fromLucide(LucideRotateCcw, "rotate-ccw");
 export const RotateCw = fromEditorial(editorialIcons.RotateCw, "rotate-cw");
-export const Route = fromLucide(LucideRoute, "route");
 export const Rows3 = fromMyna(MynaRows, "rows-3");
 export const Save = fromMyna(MynaSave, "save");
 export const ScanSearch = fromLucide(LucideScanSearch, "scan-search");
@@ -507,10 +507,12 @@ export const AgentZap: AppIcon = forwardRef<SVGSVGElement, AppIconProps>(({ abso
 			aria-hidden={rest["aria-label"] ? undefined : true}
 			style={{ aspectRatio: `${AGENT_ZAP_WIDTH} / 21.6`, ...style }}
 			{...rest}
-			className={cn("icon", "icon-agent-zap", className)}
+			className={cn("icon", className)}
 		>
 			<mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width="40" height="24">
+				{/* oxlint-disable-next-line shadcn/no-raw-colors -- mask luminance: white keeps the bot, black cuts the bolt */}
 				<rect x="0" y="0" width="40" height="24" fill="white" />
+				{/* oxlint-disable-next-line shadcn/no-raw-colors -- mask luminance: white keeps the bot, black cuts the bolt */}
 				<path d={BOLT} transform={bolt} fill="black" stroke="black" strokeWidth={stroke * 3} />
 			</mask>
 			{/* Lucide's bot. Its own fill="none" keeps it an outline when the icon is filled. */}

@@ -26,6 +26,7 @@ const fixtures = vi.hoisted(() => {
 			controller: { state: "running" } as { state: string; error?: string },
 		},
 		saved: false,
+		shownReplyAt: undefined as string | undefined,
 		loading: false,
 		error: undefined as string | undefined,
 		unavailable: undefined,
@@ -39,7 +40,9 @@ const fixtures = vi.hoisted(() => {
 		configOptions: [],
 		models: [],
 		refresh: vi.fn(async () => {}),
+		send: vi.fn(async (..._args: unknown[]) => "sent-id"),
 		loadTurnOptions: vi.fn(async () => {}),
+		syncTurnSettings: vi.fn(),
 		rollback: vi.fn(async () => 0),
 		editMessage: vi.fn(async () => {}),
 	});
@@ -50,6 +53,8 @@ const fixtures = vi.hoisted(() => {
 		conversation: conversation(),
 		freshConversation: conversation,
 		refreshBoard: vi.fn(async () => {}),
+		boardRows: [] as unknown[],
+		setWorkerRead: vi.fn(async (..._args: unknown[]) => {}),
 		refreshHost: vi.fn(async (_hostId: string) => {}),
 		link: { unreachable: false, health: "ok" },
 		agentSwitchMenu: vi.fn((_args: { enabled: boolean }) => undefined as unknown),
@@ -64,6 +69,7 @@ const host = vi.hoisted(() => async (name: string) => {
 	return ({ children, ...props }: { children?: import("react").ReactNode }) => React.createElement(name, props, children);
 });
 
+vi.mock("../useForeground", () => ({ useForeground: () => true }));
 vi.mock("react-native", async () => ({
 	Alert: { alert: vi.fn() },
 	Keyboard: { addListener: () => ({ remove: () => {} }), dismiss: vi.fn() },
@@ -80,13 +86,14 @@ vi.mock("expo-router/react-navigation", () => ({ useHeaderHeight: () => 0 }));
 vi.mock("react-native-reanimated", () => ({ useSharedValue: <T,>(value: T) => ({ value }), useAnimatedReaction: () => {}, runOnJS: <F,>(fn: F) => fn }));
 vi.mock("react-native-worklets", () => ({ scheduleOnRN: (fn: (...args: unknown[]) => void, ...args: unknown[]) => fn(...args) }));
 vi.mock("react-native-keyboard-controller", async () => ({ KeyboardAvoidingView: await host("KeyboardAvoidingView"), KeyboardGestureArea: await host("KeyboardGestureArea"), useKeyboardHandler: () => {}, useReanimatedFocusedInput: () => ({ input: { value: null } }) }));
-vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn() }));
+vi.mock("../api", () => ({ ApiError: class ApiError extends Error {}, apiRequest: vi.fn(() => new Promise(() => {})), mobileReachablePreviewURL: () => undefined, restoreSession: vi.fn(), resumeSessionAgent: vi.fn(), getChatPermissionModes: vi.fn(async () => new Map()) }));
 vi.mock("../haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), warning: vi.fn(), error: vi.fn() } }));
 vi.mock("../openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("../InlineBanner", async () => ({ InlineBanner: await host("InlineBanner") }));
-vi.mock("../FreshnessLine", async () => ({ FreshnessLine: await host("FreshnessLine") }));
-vi.mock("../store", () => ({
-	useApp: () => ({
+const machineState = vi.hoisted(() => ({ current: null as null | { kind: string; text: string }, hostIds: [] as (string | undefined)[] }));
+vi.mock("./useComposerMachineState", () => ({ useComposerMachineState: (hostId: string | undefined) => { machineState.hostIds.push(hostId); return machineState.current; } }));
+vi.mock("../store", () => {
+	const snapshot = () => ({
 		config: { host: "dev.local" },
 		machine: "machine-1",
 		currentHostId: "host-1",
@@ -94,13 +101,20 @@ vi.mock("../store", () => ({
 		unreachable: fixtures.link.unreachable,
 		linkHealth: fixtures.link.health,
 		projects: [],
-		sessions: [],
+		sessions: fixtures.boardRows,
 		refresh: fixtures.refreshBoard,
 		refreshHost: fixtures.refreshHost,
 		setWorkerPinned: vi.fn(),
+		setWorkerRead: fixtures.setWorkerRead,
 		kill: vi.fn(),
-	}),
-}));
+		waitForConnection: vi.fn(),
+	});
+	return {
+		useApp: snapshot,
+		useAppSelector: <T,>(selector: (state: ReturnType<typeof snapshot>) => T) => selector(snapshot()),
+		useAppSnapshot: () => snapshot,
+	};
+});
 vi.mock("../session/useInterfaceTransition", async () => ({
 	...(await vi.importActual<typeof import("../session/interfaceTransition")>("../session/interfaceTransition")),
 	useInterfaceTransition: () => fixtures.interfaceSwitch,
@@ -111,8 +125,11 @@ vi.mock("../headerPill", async () => ({ HeaderPill: await host("HeaderPill"), He
 vi.mock("../stackScreenOptions", () => ({ stackScreenOptions: () => ({}), SYSTEM_GLASS_HEADER: false }));
 vi.mock("../ThemeProvider", () => {
 	const theme = new Proxy({}, { get: (_target, key) => `#${String(key)}` });
-	return { useTheme: () => theme, useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
+	return { useTheme: () => theme, useThemeState: () => ({ theme, scheme: "dark" }), useThemedStyles: (factory: (value: unknown) => unknown) => factory(theme) };
 });
+vi.mock("../orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
+vi.mock("../experiments/store", () => ({ useExperiment: () => false }));
+vi.mock("../orchestrator/useOrchestratorPresentation", () => ({ ORCHESTRATOR_V2_EXPERIMENT: "orchestrator-v2", useOrchestratorPresentation: (_hostId: unknown, name: string) => ({ kind: "project", name }), useShownOrchestratorModes: () => () => "v1" }));
 vi.mock("./api", () => ({
 	getWorkspacePaths: vi.fn(),
 	openSessionShell: vi.fn(),
@@ -162,12 +179,14 @@ vi.mock("./useAgentSwitchMenu", () => ({ useAgentSwitchMenu: fixtures.agentSwitc
 // Whether the chat says its content is on screen, for session-open timing.
 vi.mock("../telemetry/useSessionSurface", () => ({ useSessionContentShown: fixtures.contentShown }));
 vi.mock("../useLastVerifiedConfig", () => ({ useLastVerifiedConfig: () => undefined }));
+vi.mock("../orchestrator/SettingUpOrchestrator", () => ({ SettingUpOrchestrator: () => null }));
 vi.mock("./SessionStartup", async () => ({ SessionStartupStatus: await host("SessionStartupStatus") }));
 vi.mock("../session/sessionStartup", () => ({ sessionStartupView: () => undefined, startupVisible: () => false }));
 vi.mock("../session/serialPoll", () => ({ startSerialPoll: () => () => {} }));
 vi.mock("../session/startupPoll", () => ({ STARTUP_POLL_MS: 1_000 }));
 vi.mock("../session/useStartupSession", () => ({ useStartupSession: (_config: unknown, session: unknown) => session }));
 vi.mock("../session/useSessionPreview", () => ({ useSessionPreview: () => false }));
+vi.mock("../useSessionDevice", () => ({ useSessionDevice: () => null }));
 vi.mock("../toolbarIcon", () => ({ toolbarIcon: (name: string) => name }));
 vi.mock("./useChatViewLease", () => ({ useChatViewLease: () => true }));
 vi.mock("../pageNavigation", () => ({ useOpenPage: () => vi.fn() }));
@@ -202,6 +221,8 @@ beforeEach(() => {
 	fixtures.conversation = fixtures.freshConversation();
 	fixtures.link = { unreachable: false, health: "ok" };
 	fixtures.refreshBoard.mockReset().mockResolvedValue(undefined);
+	fixtures.boardRows = [];
+	fixtures.setWorkerRead.mockReset().mockResolvedValue(undefined);
 	fixtures.refreshHost.mockReset().mockResolvedValue(undefined);
 	fixtures.agentSwitchMenu.mockReset().mockReturnValue(undefined);
 	const error = console.error;
@@ -305,6 +326,9 @@ describe("Chat while it switches to Terminal", () => {
 	});
 });
 
+// After the phone closed the app, a chat opens on the page saved on the phone
+// until the first live read replaces it (see savedConversations.ts).
+
 describe("Switching the chat's agent", () => {
 	const menu = { agents: [{ id: "codex", label: "Codex" }], models: {} };
 	// The board lists a project's orchestrator as a link of its own, not a worker.
@@ -334,8 +358,25 @@ describe("Switching the chat's agent", () => {
 		expect(composer().props.otherAgents).toMatchObject({ agents: menu.agents, disabled: false });
 	});
 
+
+
+
 	it("offers none to a terminated orchestrator, which must be restarted first", async () => {
 		await mount({ ...(orchestrator as object), isTerminal: true } as never);
 		expect(lastEnabled()).toBe(false);
 	});
+
+	// Fast mode goes with the switch only where the model picked has it, as
+	// the daemon refuses it for any other.
 });
+
+// Resume on the usage limit notice: with another agent picked it moves the chat
+// there, as desktop does, instead of retrying on the agent that hit the limit.
+
+// A send waiting for the machine's connection (the check after a resume) is
+// drawn like any sent message: a "Waiting to send…" label read as broken for
+// what is usually a blink. A wait that fails puts the text back in the
+// composer with its error (useConversation).
+
+
+

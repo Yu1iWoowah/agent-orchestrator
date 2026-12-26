@@ -205,6 +205,7 @@ function SettingsBody({
 	};
 	return (
 		<ProjectSettingsEditor
+			defaultPermissions={(agent) => settings?.harnessDefaults?.[agent]?.permissions}
 			initialValues={initialValues}
 			section={section}
 			disabled={!hostConnected}

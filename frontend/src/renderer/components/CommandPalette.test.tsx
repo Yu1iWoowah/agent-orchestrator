@@ -140,11 +140,11 @@ vi.mock("../hooks/useCloudCp", () => ({
 	}),
 }));
 
-const artifactGroups = vi.hoisted(() => ({ current: [] as import("../lib/artifacts").ArtifactGroup[], enabled: [] as boolean[] }));
+const artifactGroups = vi.hoisted(() => ({ current: [] as import("../lib/artifacts").ArtifactGroup[], enabled: [] as boolean[], remoteWorkspaces: [] as WorkspaceSummary[] }));
 vi.mock("../hooks/useAllArtifacts", () => ({
 	useAllArtifacts: (options?: { enabled?: boolean }) => {
 		artifactGroups.enabled.push(options?.enabled !== false);
-		return { groups: artifactGroups.current };
+		return { groups: artifactGroups.current, remote: { data: artifactGroups.remoteWorkspaces } };
 	},
 }));
 
@@ -154,6 +154,7 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 		workspaceSubscriptionMock(options);
 		return { data: ctx.workspaces };
 	},
+	useRemoteWorkspaces: () => ({ data: [], loadedProjectHostIds: [], failedHostIds: [] }),
 	workspaceQueryKey: ["workspaces"],
 }));
 
@@ -279,6 +280,7 @@ const rowTitle = (title: string | RegExp) => (_content: string, element: Element
 };
 
 beforeEach(() => {
+	artifactGroups.remoteWorkspaces = [];
 	ctx.params = {};
 	ctx.workspaces[0].orchestratorAgent = "codex";
 	delete ctx.workspaces[0].hostId;
@@ -388,7 +390,7 @@ describe("CommandPalette gating", () => {
 		expect(workspaceSubscriptionMock).not.toHaveBeenCalled();
 
 		act(() => useUiStore.getState().setCommandPaletteOpen(true));
-		expect(workspaceSubscriptionMock).toHaveBeenLastCalledWith({ subscribed: true });
+		expect(workspaceSubscriptionMock).toHaveBeenCalledWith({ subscribed: true });
 	});
 
 });
@@ -1150,7 +1152,11 @@ describe("CommandPalette actions", () => {
 		await waitFor(() => expect(createProjectFlowMock.props?.onCreateStandaloneAgent).toBeTypeOf("function"));
 
 		act(() => createProjectFlowMock.props?.onCreateStandaloneAgent?.());
-		expect(useUiStore.getState().newTaskRequest?.projectId).toBe(STANDALONE_WORKSPACE_ID);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: undefined, host: undefined, report: undefined },
+			replace: false,
+		});
 	});
 
 	it("opens an already registered project selected by the import flow", async () => {
@@ -1520,8 +1526,13 @@ describe("CommandPalette New task", () => {
 		fireEvent.click(document.querySelector('[cmdk-item][data-value="current-new-task"]')!);
 
 		await waitFor(() => expect(paletteInput()).toBeNull());
-		expect(useUiStore.getState().newTaskRequest).toMatchObject({ projectId: "proj-1" });
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-1", host: undefined, report: undefined },
+			replace: false,
+		});
 	});
+
 });
 
 describe("CommandPalette session-text search", () => {

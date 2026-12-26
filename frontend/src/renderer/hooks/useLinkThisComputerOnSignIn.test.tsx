@@ -19,6 +19,9 @@ vi.mock("../lib/api-client", () => ({ apiClient: { POST: vi.fn(async () => ({ da
 vi.mock("../components/settings/ConnectMobileContent", () => ({
 	fetchMobileStatus: async () => ({ ...fake.status }),
 	tunnelUrl: (status: { url: string }) => status.url,
+	tailnetUrl: (status: { tailnetUrl?: string }) => status.tailnetUrl ?? null,
+	heldByAnotherAccount: (status: { accountLinked?: boolean; accountOwner?: string }, accountId: string) =>
+		Boolean(status.accountLinked && status.accountOwner && status.accountOwner !== accountId),
 }));
 
 import { useLinkThisComputerOnSignIn } from "./useLinkThisComputerOnSignIn";
@@ -37,7 +40,7 @@ test("signing in links a computer Connect Mobile already serves", async () => {
 	expect(linkThisComputer).not.toHaveBeenCalled();
 	fake.signedIn = true;
 	rerender();
-	await waitFor(() => expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifUnlisted: true, url: undefined }));
+	await waitFor(() => expect(linkThisComputer).toHaveBeenCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifUnlisted: true, url: undefined, signal: expect.any(AbortSignal) }));
 	// The connector is asked again once the listing landed, so it moves at once.
 	await waitFor(() => expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/mobile/remote-access"));
 	rerender();
@@ -49,14 +52,14 @@ test("an AO Cloud without fixed addresses lists it at the tunnel's address", asy
 	vi.mocked(linkThisComputer).mockResolvedValueOnce({ hostId: "", added: false });
 	fake.signedIn = true;
 	renderHook(() => useLinkThisComputerOnSignIn(), { wrapper });
-	await waitFor(() => expect(linkThisComputer).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifUnlisted: true, url: "https://quick.trycloudflare.com:443" }));
+	await waitFor(() => expect(linkThisComputer).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifUnlisted: true, url: "https://quick.trycloudflare.com:443", signal: expect.any(AbortSignal) }));
 });
 
 test("an account with no fixed address left lists it at the tunnel's address", async () => {
 	vi.mocked(linkThisComputer).mockRejectedValueOnce(new AccountHostSyncError("AO Cloud host sync failed (409).", 409));
 	fake.signedIn = true;
 	renderHook(() => useLinkThisComputerOnSignIn(), { wrapper });
-	await waitFor(() => expect(linkThisComputer).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifUnlisted: true, url: "https://quick.trycloudflare.com:443" }));
+	await waitFor(() => expect(linkThisComputer).toHaveBeenLastCalledWith("https://cp.example.test", "user_01", "h_this", "pw-1", { ifUnlisted: true, url: "https://quick.trycloudflare.com:443", signal: expect.any(AbortSignal) }));
 });
 
 test("a computer an account already holds is left alone", async () => {
@@ -68,6 +71,14 @@ test("a computer an account already holds is left alone", async () => {
 	await new Promise((resolve) => setTimeout(resolve, 20));
 	expect(linkThisComputer).not.toHaveBeenCalled();
 });
+
+
+
+
+
+
+
+
 
 test("a computer without remote access is not linked", async () => {
 	Object.assign(fake.status, { noPublicTunnel: true });

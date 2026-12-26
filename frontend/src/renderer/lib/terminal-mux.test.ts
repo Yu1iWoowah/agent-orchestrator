@@ -142,7 +142,7 @@ describe("createTerminalMux client", () => {
 			mux.resize("s", 120, 40);
 			expect(socket.sent).toEqual([]);
 			socket.emitOpen();
-			expect(JSON.parse(socket.sent[0])).toEqual({ ch: "terminal", type: "open", id: "s", cols: 80, rows: 24 });
+			expect(JSON.parse(socket.sent[0])).toEqual({ ch: "terminal", type: "open", id: "s", cols: 80, rows: 24, attach: 1 });
 			expect(decodeInputMessages(socket.sent.slice(1, -1))).toEqual(
 				Uint8Array.from(new TextEncoder().encode(`${paste}\r`)),
 			);
@@ -225,6 +225,8 @@ describe("createTerminalMux client", () => {
 		expect(opened).toBe(true);
 	});
 
+
+
 	it("routes a pane error frame to that pane's error listener only", () => {
 		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);
 		const socket = FakeSocket.instances.at(-1)!;
@@ -237,6 +239,7 @@ describe("createTerminalMux client", () => {
 		expect(errors).toEqual(["no such pane"]);
 		expect(otherErrors).toEqual([]);
 	});
+
 
 	it("broadcasts an id-less error frame to every error listener", () => {
 		const mux = createTerminalMux("ws://x/mux", FakeSocket as unknown as typeof WebSocket);

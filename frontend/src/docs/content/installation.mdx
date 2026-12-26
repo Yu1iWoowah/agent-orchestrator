@@ -1,6 +1,6 @@
 ---
 title: Installation
-description: Download the AO desktop app and connect your coding tools.
+description: Install the Orchestrator desktop app or the CLI only, and connect your coding tools.
 ---
 
 For the latest stable desktop build, start at the [official Orchestrator download page](https://orchestrator.inc/download/). It also lists nightly builds and the mobile apps. If you want a direct desktop package, choose one below:
@@ -9,7 +9,31 @@ For the latest stable desktop build, start at the [official Orchestrator downloa
 
 On your phone, install [Orchestrator Mobile for iPhone or iPad](https://apps.apple.com/app/ao-mobile/id6792552173) or [Orchestrator Mobile for Android](https://play.google.com/store/apps/details?id=aoagents.dev). Then use [Connect Mobile](/configuration/remote-access) in the desktop app to pair it.
 
-The desktop app is the canonical install path. It owns the local daemon, requires no global `ao` command, and checks for updates after launch and while it is running.
+The desktop app is the recommended install. It runs the local daemon, needs no global `ao` command, and checks for updates on launch and while it is running. To change how it updates, open **Settings → Updates**: **Automatic updates** downloads updates in the background and installs them when you quit, **Updates channel** chooses Stable, Release Candidate, or Nightly, and **Check for updates** checks now.
+
+<span id="install-the-cli-only" />
+## Install the CLI only
+
+On a server, a VM, or a machine where you don't want the desktop app, install just the `ao` command and its daemon. The installer supports macOS and Linux on arm64 and x64; Linux arm64 has no desktop app, so this is its only install. Windows is not supported by the installer; use the desktop app there.
+
+```bash
+curl -fsSL https://orchestrator.inc/cli/install.sh | sh
+```
+
+The installer downloads the headless host package for your machine from the latest GitHub release, checks its SHA-256, installs it under `~/.ao/host`, and writes `~/.local/bin/ao`, a small launcher that runs `~/.ao/host/current/resources/daemon/ao`. It needs no `sudo`, installs no desktop app, and writes nothing outside `~/.ao` except that launcher. The package brings its own Node runtime, but not Git; install Git yourself. The installer itself needs `tar`, `gzip`, and `shasum`, `sha256sum` or `openssl`, plus `curl` unless you install a local bundle with `--bundle`. On Linux it needs glibc (Ubuntu 22.04, Debian 12, or newer); musl distributions such as Alpine are not supported.
+
+| Option | Effect |
+| --- | --- |
+| `--nightly` | Install the newest nightly instead of the latest stable release. |
+| `--version X.Y.Z` | Install that release, for example `--version 0.16.1`. |
+| `--bundle FILE` | Install a local `ao-host-<os>-<arch>.tar.gz` without downloading. Cannot be combined with `--nightly` or `--version`. |
+| `--sha256 HEX` | With `--bundle`, refuse the file unless its SHA-256 matches. Without it, a local bundle is installed unchecked. |
+
+Pass options after `sh -s --`, for example `curl -fsSL https://orchestrator.inc/cli/install.sh | sh -s -- --nightly`. Set `AO_INSTALL_BIN_DIR` to write the launcher somewhere other than `~/.local/bin`. If that folder is not on your `PATH`, the installer prints the line to add to your shell startup file. If `ao` already exists there and the installer did not write it, for example a link from **Settings → General**, the installer leaves it unchanged and prints the full path to use instead.
+
+To install without network access, download the installer and the package first, then run `sh install.sh --bundle ao-host-linux-x64.tar.gz --sha256 <hex>`.
+
+Then run `ao setup` in your repository. Without the desktop app, `ao serve` runs the daemon in the background (`ao setup` starts it when needed), `ao stop` stops it, and `ao service install` keeps it running across logins and reboots on macOS and Linux. On Linux a user service stops when you log out unless lingering is on: on a headless server, run `loginctl enable-linger $USER` once (`ao service install` and `ao service status` print this command when it is needed). To update later, run `ao update` or the installer again. See [Run the CLI](/cli#run-the-cli) and the [command reference](/cli/commands).
 
 ## Optional macOS install with Homebrew
 
@@ -30,10 +54,9 @@ brew upgrade --cask agentwrapper/tap/agent-orchestrator
 
 | Tool | When you need it | Why |
 | --- | --- | --- |
-| Git | Repository projects | Creates and manages isolated worktrees and branches. |
+| Git | Repository projects (Git 2.25 or newer) | Creates and manages isolated worktrees and branches. |
 | GitHub CLI `gh` | GitHub projects | Uses your existing authentication for repository and pull-request operations. |
 | External coding agent (called a harness in Orchestrator) | Agent sessions that use an installed CLI | Install a supported tool such as Claude Code, Codex, Cursor, Aider, or OpenCode. See the [agent catalog](/plugins/agents) for the current list and interface support. Unreal Agent is built into Orchestrator for Chat on macOS and Linux. |
-| tmux | macOS preflight and legacy/fallback terminal sessions | Desktop macOS/Linux packages include it. Source launches may need system tmux; see [Runtime](/plugins/runtimes). |
 
 Orchestrator uses the coding agents and sign-ins already installed on your computer. **Settings → Harness** offers setup and readiness checks for supported agents; some need to be installed or signed in outside Orchestrator. Unreal Agent is a built-in Chat-only exception with its own platform and permission limits. See the [agent catalog](/plugins/agents).
 
@@ -79,7 +102,7 @@ Chat support depends on the harness and installed version; see the [agent capabi
 
 ### Add a project
 
-In the desktop app, choose **Add project** and select an existing local Git repository. Orchestrator registers it without moving your original checkout. Each worker session gets its own isolated worktree.
+In the desktop app, choose **New project**, then **Open a local folder** and select an existing local Git repository, or **Import a repo** to clone one from GitHub or a Git URL. Orchestrator registers it without moving your original checkout. Each worker session gets its own isolated worktree.
 
 </Step>
 </Steps>
@@ -114,7 +137,7 @@ New users should install the desktop app directly instead.
 <span id="where-ao-stores-data" />
 ## Where Orchestrator stores data
 
-All Orchestrator application state lives under `~/.ao` by default, including the daemon database, run file, managed worktrees, Electron browser data, and mobile pairing configuration. Advanced installations can override daemon paths with `AO_DATA_DIR` and `AO_RUN_FILE`.
+All Orchestrator application state lives under `~/.ao` by default, including the daemon database (`~/.ao/data`), run file (`~/.ao/running.json`), managed worktrees (`~/.ao/data/worktrees`), Electron browser data (`~/.ao/electron`), mobile pairing configuration, and a CLI-only install (`~/.ao/host`). `AO_DATA_DIR` points the daemon at a different data directory, and `AO_RUN_FILE` at a different run file. A new `AO_DATA_DIR` starts a separate, empty Orchestrator instance; it does not move existing data. That directory then holds the database, managed worktrees, and the daemon's other state (agent accounts, harness state). The desktop app always sets `AO_DATA_DIR`, to `~/.ao/data` by default, so it keeps that state there too; only an `ao serve` started without `AO_DATA_DIR` keeps it directly under `~/.ao`. `~/.ao/electron` and `~/.ao/host` always stay in `~/.ao`. Copying `~/.ao/data` elsewhere does not relocate existing worktrees, because Git records their absolute paths. To run a second instance alongside the default one, also set `AO_RUN_FILE` and `AO_PORT`. The only files written elsewhere hold no state: the `ao` launcher or link on your `PATH`, the user service file from `ao service install`, and, for an AppImage on Linux, a desktop entry that registers its link handler.
 
 ## Common installation problems
 
@@ -126,13 +149,13 @@ All Orchestrator application state lives under `~/.ao` by default, including the
 		Run `gh auth status`. Confirm the active account can access the repository and its pull requests.
 	</Accordion>
 	<Accordion title="Terminal UI cannot start on macOS or Linux">
-		Packaged builds include tmux. New sessions normally use native PTY hosts; macOS still checks tmux availability and older sessions may need it. See [runtime diagnostics](/plugins/runtimes/tmux) for source installs and fallback behavior.
+		Orchestrator runs each session in its own native terminal host and needs no extra terminal tool. Read the error shown when the session starts, run `ao doctor`, and confirm the agent starts in a normal terminal. See [Runtime](/plugins/runtimes).
 	</Accordion>
 	<Accordion title="The legacy `ao` command is not found">
 		The desktop app does not require it. Only troubleshoot the package manager's global bin path if you intentionally use the frozen legacy CLI.
 	</Accordion>
 	<Accordion title="macOS says the developer cannot be verified">
-		In Finder, right-click Orchestrator, choose Open, then choose Open again in the confirmation dialog. If macOS still blocks the app, run these diagnostics and include the output when opening an issue:
+		In Finder, right-click Orchestrator, choose Open, then choose Open again in the confirmation dialog. On macOS 15 and later, open **System Settings → Privacy & Security** instead and choose **Open Anyway**. If macOS still blocks the app, run these diagnostics and include the output when opening an issue:
 		```bash
 		sw_vers
 		codesign -dvvv "/Applications/Agent Orchestrator.app"

@@ -272,6 +272,7 @@ beforeEach(async () => {
 
 describe("GlobalSettingsForm", () => {
 
+
 	it("offers navigation gestures off by default and saves the switch", async () => {
 		const user = userEvent.setup();
 		renderForm("general");
@@ -809,8 +810,8 @@ describe("GlobalSettingsForm", () => {
 		await userEvent.click(button);
 
 		expect(button).toBeDisabled();
-		expect(button).toHaveTextContent("Checking for updates…");
-		expect(button.querySelector("svg")).toHaveClass("animate-spin");
+		expect(button).toHaveTextContent(/^Checking for updates$/);
+		expect(button.querySelector(".session-spinner")).toBeInTheDocument();
 		const statusLine = screen.getByTestId("update-status-line");
 		expect(statusLine).not.toHaveTextContent("Checking for updates…");
 		expect(statusLine.querySelector("svg")).toBeNull();
@@ -1049,3 +1050,4 @@ it("keeps running version separate while live download progress becomes install 
 	expect(screen.getByRole("button", { name: "Restart & install" })).toBeEnabled();
 	expect(screen.getByTestId("app-version")).toHaveTextContent("v1.4.0");
 });
+

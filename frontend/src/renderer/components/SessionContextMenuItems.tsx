@@ -1,3 +1,4 @@
+import { useWorkerLabels } from "./WorkerLabelContext";
 import { useCallback, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -32,14 +33,13 @@ export function useCopyToClipboard() {
 }
 
 export type SessionMenuOptions = {
+	workerLabels?: boolean;
 	/** Absent where the session cannot be archived from here. */
 	onArchive?: () => void;
 	/** Absent where the title is not editable here; the row shows disabled. */
 	onRename?: () => void;
 	/** Key hint for the rename row, where a focused trigger takes one. */
 	renameShortcut?: string;
-	/** Surface-specific rows placed just above Archive (the sidebar's folder rows). */
-	beforeArchive?: MenuEntry[];
 };
 
 /**
@@ -48,8 +48,10 @@ export type SessionMenuOptions = {
  * Radix mounts only while open, so the lookups run on demand rather than once
  * per sidebar row. An absent session yields no entries.
  */
-export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut, beforeArchive }: SessionMenuOptions = {}): MenuEntry[] {
+export function useSessionMenuEntries(session: WorkspaceSession | undefined, { onArchive, onRename, renameShortcut, workerLabels: override }: SessionMenuOptions = {}): MenuEntry[] {
 	const { t } = useTranslation();
+	const contextLabels = useWorkerLabels(session);
+	const workerLabels = override ?? contextLabels;
 	const queryClient = useQueryClient();
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const copyToClipboard = useCopyToClipboard();
@@ -110,7 +112,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 				kind: "item",
 				id: "session-pin",
 				icon: session.isPinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />,
-				label: session.isPinned ? t("shell.unpinSession") : t("shell.pinSession"),
+				label: session.isPinned ? t(workerLabels ? "worker.unpin" : "shell.unpinSession") : t(workerLabels ? "worker.pin" : "shell.pinSession"),
 				onSelect: () => (session.isPinned ? unpinSession(session) : pinSession(session)),
 				accelerator: "p",
 			},
@@ -129,7 +131,7 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 			kind: "item",
 			id: "session-fork",
 			icon: <GitFork aria-hidden="true" />,
-			label: t("sessionFork.forkSession"),
+			label: t(workerLabels ? "sessionFork.fork" : "sessionFork.forkSession"),
 			disabled: Boolean(refused),
 			title: refused?.refusal?.message,
 			onSelect: () => forkSession(session),
@@ -161,13 +163,12 @@ export function useSessionMenuEntries(session: WorkspaceSession | undefined, { o
 	}
 	const webLink = session?.url;
 	if (webLink) {
-		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t("command.copySessionLink"), onSelect: () => copyToClipboard(webLink) });
+		entries.push({ kind: "item", id: "session-copy-link", icon: <Link aria-hidden="true" />, label: t(workerLabels ? "link.copy" : "command.copySessionLink"), onSelect: () => copyToClipboard(webLink) });
 	}
-	if (beforeArchive) entries.push(...beforeArchive);
 	if (onArchive) {
 		entries.push(
 			{ kind: "separator", id: "session-archive-sep" },
-			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t("shell.archiveSession"), onSelect: onArchive, accelerator: "a" },
+			{ kind: "item", id: "session-archive", icon: <Archive aria-hidden="true" />, label: t(workerLabels ? "worker.archive" : "shell.archiveSession"), onSelect: onArchive, accelerator: "a" },
 		);
 	}
 	return entries;

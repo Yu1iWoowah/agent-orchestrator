@@ -27,7 +27,12 @@ vi.mock("react-native", () => ({
 	ScrollView: "ScrollView",
 	StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
 }));
-vi.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView" }));
+vi.mock("react-native-keyboard-controller", () => ({
+	KeyboardAvoidingView: "KeyboardAvoidingView",
+	KeyboardControllerNative: { viewPositionInWindow: vi.fn() },
+	useKeyboardState: (select: (state: { isVisible: boolean; height: number }) => unknown) => select({ isVisible: false, height: 0 }),
+	useWindowDimensions: () => ({ width: 390, height: 844 }),
+}));
 vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) }));
 vi.mock("expo-router", () => ({
 	Stack: { Toolbar: Object.assign(host("StackToolbar"), { Button: host("StackToolbarButton"), View: host("StackToolbarView") }) },
@@ -241,6 +246,9 @@ describe("New cloud project form, Android", () => {
 		expect(busy.findAll((node) => is(node, "StackToolbarButton"))).toHaveLength(0);
 		expect(busy.findAll((node) => is(node, "Spinner"))).toHaveLength(1);
 	});
+
+	// The bar's tint covers the Compose button's disabled colour, so a check that
+	// can't create yet has to dim itself or it reads as one that can.
 
 	it("lists matches under the search field and picks one on a tap", () => {
 		const project = model({ query: "api", searching: true, matches: [repo("acme/api")] });

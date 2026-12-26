@@ -17,7 +17,6 @@ export function requirementDisplayLabel(requirement: SystemRequirement, t: TFunc
 
 const MISSING_DETAIL_KEYS: Record<string, MessageKey> = {
 	git: "startup.detailGitMissing",
-	tmux: "startup.detailTmuxMissing",
 	harness: "startup.detailHarnessMissing",
 	gh: "startup.detailGhMissing",
 };

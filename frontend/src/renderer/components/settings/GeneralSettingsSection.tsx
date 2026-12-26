@@ -24,7 +24,7 @@ import { SettingsSection } from "./SettingsSection";
 import { ThemePaletteSwatch } from "./ThemePaletteSwatch";
 import { Switch } from "../ui/switch";
 import { cn } from "../../lib/utils";
-import { useSettings, useUpdateCanvas, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateVersionRefresh } from "../../hooks/useSettings";
+import { useSettings, useUpdateArchiveOnMerge, useUpdateCanvas, useUpdateSessionInterface, useUpdateSessionRetention, useUpdateVersionRefresh } from "../../hooks/useSettings";
 import { useEditorPreference, useSetPreferredEditor } from "../../hooks/useEditorHandoff";
 import { OpenTargetIcon as TargetIcon } from "../OpenTargetIcon";
 import type { EditorId } from "../../../shared/editor-handoff";
@@ -139,6 +139,32 @@ function VersionRefreshRow() {
 				</p>
 			) : null}
 		</div>
+	);
+}
+
+/** Hidden on a daemon that predates the setting, where the switch would do nothing. */
+function ArchiveOnMergeRow() {
+	const { t } = useTranslation();
+	const { settings } = useSettings();
+	const { update, saving, error } = useUpdateArchiveOnMerge();
+	if (settings?.archiveOnMerge === undefined) return null;
+	return (
+		<SettingsRow
+			className="rounded-none"
+			label={t("settings.archiveOnMerge.label")}
+			description={
+				<span className={cn(error && "text-error")} role={error ? "alert" : undefined}>
+					{error ? t("settings.skillSharing.saveFailed") : t("settings.archiveOnMerge.description")}
+				</span>
+			}
+		>
+			<Switch
+				aria-label={t("settings.archiveOnMerge.label")}
+				checked={settings.archiveOnMerge}
+				disabled={saving}
+				onCheckedChange={update}
+			/>
+		</SettingsRow>
 	);
 }
 
@@ -481,6 +507,7 @@ export function GeneralSettingsSection({
 					/>
 				</SettingsRow>
 				<VersionRefreshRow />
+				<ArchiveOnMergeRow />
 				<SessionRetentionRow />
 				<TerminalShellRows />
 				<SettingsRow label={t("settings.terminalCopyOnSelect")}>

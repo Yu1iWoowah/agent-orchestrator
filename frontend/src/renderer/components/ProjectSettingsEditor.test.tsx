@@ -37,7 +37,7 @@ describe.each([false, true])("shared settings page, Cloud=%s", (cloud) => {
 		const { save } = setup(cloud);
 		expect(screen.getByRole("button", { name: "Edit Project name" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Edit Default branch" })).toBeInTheDocument();
-		expect(Boolean(screen.queryByRole("button", { name: "Edit Session prefix" }))).toBe(!cloud);
+		expect(Boolean(screen.queryByRole("button", { name: "Edit Worker prefix" }))).toBe(!cloud);
 		await edit("Project name", "Renamed project");
 		await act(async () => {
 			await new Promise((resolve) => setTimeout(resolve, 850));

@@ -140,7 +140,7 @@ function LocalSessionAccountSummary({ session, hostId }: { session: WorkspaceSes
 
 	return <section className="mt-3 border-t border-(--color-border-settings-input) pt-3" data-testid="session-account-summary">
 		<div className="flex items-center justify-between gap-3">
-			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionAccount")}</p>
+			<p className="text-xs text-muted-foreground" data-session-account-label="">{t("settings.agentAccounts.sessionAccount")}</p>
 			<div className="flex min-w-0 items-center gap-2">
 				{moving ? <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" /> : null}
 				<Select value={choice.value ?? ""} disabled={choice.disabled} onValueChange={choice.onPick}>
@@ -260,7 +260,7 @@ function SessionAccountPicker({ session, transition, currentId, options, label, 
 
 	return <section className="mt-3 border-t border-(--color-border-settings-input) pt-3" data-testid="session-account-summary">
 		<div className="flex items-center justify-between gap-3">
-			<p className="text-xs text-muted-foreground">{t("settings.agentAccounts.sessionAccount")}</p>
+			<p className="text-xs text-muted-foreground" data-session-account-label="">{t("settings.agentAccounts.sessionAccount")}</p>
 			<div className="flex min-w-0 items-center gap-2">
 				{moving ? <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" aria-hidden="true" /> : null}
 				<Select value={currentId ?? ""} disabled={moving || options.length < 2} onValueChange={(value) => void move(value)}>

@@ -360,7 +360,7 @@ describe("ArtifactsView", () => {
 		mocks.workspaces = withoutArtifacts;
 		renderView();
 
-		expect(await screen.findByRole("heading", { name: "Create your first artifact" })).toBeInTheDocument();
+		expect(await screen.findByRole("heading", { name: "No artifacts yet" })).toBeInTheDocument();
 		expect(screen.getByRole("button", { name: "Search artifacts" })).toBeVisible();
 		expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
 

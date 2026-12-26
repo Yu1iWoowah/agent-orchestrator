@@ -1,5 +1,5 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import {  describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DashboardSession } from "./api";
 import { createContext, createElement, useContext, useImperativeHandle, Fragment } from "react";
 
@@ -17,6 +17,10 @@ const archivePages = vi.hoisted(() => ({
 	requests: [] as { hostId?: string; cursor?: string | null; resolve(page: { sessions: unknown[]; nextCursor: string | null }): void; reject(cause: unknown): void }[],
 }));
 vi.mock("./chat/LatticeCometLoader", () => ({ LatticeCometLoader: () => null }));
+vi.mock("react-native-keyboard-controller", () => ({
+	useKeyboardState: (select: (state: { isVisible: boolean; height: number }) => unknown) => select({ isVisible: false, height: 0 }),
+	useWindowDimensions: () => ({ width: 390, height: 844 }),
+}));
 vi.mock("@react-native-async-storage/async-storage", () => ({ default: { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() } }));
 vi.mock("expo-secure-store", () => ({ getItemAsync: vi.fn(), setItemAsync: vi.fn(), deleteItemAsync: vi.fn() }));
 vi.mock("expo/fetch", () => ({ fetch: vi.fn() }));
@@ -75,12 +79,14 @@ vi.mock("./ThemeProvider", () => {
 });
 vi.mock("./worker-action-model", async (importOriginal) => ({
 	...await importOriginal<typeof import("./worker-action-model")>(),
-	workerContextActions: () => [],
+	workerContextActions: vi.fn(() => []),
 }));
 vi.mock("./worker-row-actions", () => ({ WorkerRowActions: "WorkerRowActions" }));
 // A host that keeps the row's handlers, so a test can press, act and swipe.
 vi.mock("./worker-row-interaction", () => ({ WorkerRowInteraction: (props: { children: React.ReactNode }) => createElement("RowInteraction", props, props.children) }));
 vi.mock("./ui", () => ({ ListSectionHeader: "ListSectionHeader" }));
+vi.mock("./orchestrator/OrchestratorFace", () => ({ OrchestratorFace: "OrchestratorFace" }));
+vi.mock("./orchestrator/useWorkerOwners", () => { const none = () => undefined; return { useWorkerOwners: () => none }; });
 vi.mock("./store", () => ({ useApp: () => ({ ...boardStore, ...useContext(appContext) }) }));
 vi.mock("./useReducedMotion", () => ({ useReducedMotion: () => false }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaListener: "SafeAreaListener" }));
@@ -102,8 +108,10 @@ function TestList({ ref, ...props }: { ref?: React.Ref<unknown>; data: {key: str
 vi.mock("./pageNavigation", () => ({ useOpenPage: () => counters.openPage }));
 vi.mock("./reviewView", async (importOriginal) => ({ ...await importOriginal<typeof import("./reviewView")>(), reviewRouteForPR: (sessionId: string, pr: { number: number }) => ({ pathname: "/review/[sessionId]", params: { sessionId, prNumber: String(pr.number) } }) }));
 
-import {  WorkerListRow } from "./worker-list-row";
+import { pullRequestLabel, WorkerListRow, WorkerRowBody } from "./worker-list-row";
+import { prMergeKey, resetPRMerges, trackPRMerge } from "./prMergeTracker";
 import { WorkerBoardList } from "./worker-board-list";
+import { workerContextActions } from "./worker-action-model";
 
 const session: DashboardSession = {
 	id: "worker-1",
@@ -144,22 +152,19 @@ describe("WorkerListRow", () => {
 		expect(renderer.root.findByType("virtual-list" as never).props.data).toBe(before);
 		act(() => renderer.unmount());
 	});
-	it("accepts pending order without animating recycled cells or scrolling during the reorder", () => {
-		const a = { ...session, id: "a", hostId: "mac", lastEventAt: "2026-10-08T02:00:00Z" };
-		const b = { ...session, id: "b", hostId: "mac", lastEventAt: "2026-10-08T01:00:00Z" };
+	it("moves a newly messaged worker without animating recycled cells or scrolling", () => {
+		const a = { ...session, id: "a", hostId: "mac", lastInteractionAt: "2026-10-08T02:00:00Z" };
+		const b = { ...session, id: "b", hostId: "mac", lastInteractionAt: "2026-10-08T01:00:00Z" };
 		const scrollToOffset = counters.scrollToOffset.mockClear();
 		const listRef = { current: null } as never;
 		const render = (sessions: DashboardSession[]) => <WorkerBoardList sessions={sessions} listRef={listRef} contentBottomInset={0} refreshing={false} onRefresh={vi.fn()} />;
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(render([a, b])); });
-		act(() => { renderer.update(render([a, { ...b, lastEventAt: "2026-10-08T03:00:00Z" }])); });
-		const pill = renderer.root.findAllByType("Pressable" as never).find(node => node.props.accessibilityLabel?.includes("updated"))!;
-		expect(pill).toBeTruthy();
-		act(() => { pill.props.onPress(); });
+		act(() => { renderer.update(render([a, { ...b, lastInteractionAt: "2026-10-08T03:00:00Z" }])); });
 		const list = renderer.root.findByType("virtual-list" as never);
 		expect(list.props.data.filter((row: {kind: string}) => row.kind === "session").map((row: {session: DashboardSession}) => row.session.id)).toEqual(["b", "a"]);
 		expect(list.props.itemLayoutAnimation).toBeUndefined();
-		expect(scrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: false });
+		expect(scrollToOffset).not.toHaveBeenCalled();
 		act(() => renderer.unmount());
 	});
 
@@ -192,7 +197,7 @@ describe("WorkerListRow", () => {
 		const props = {
 			session, projectName: "Project", isRenaming: false, nowBucket: 1,
 			onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
-			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}),
+			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}),
 			onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
 		};
 		const rows = Array.from({ length: 120 }, (_, index) => <WorkerListRow key={index} {...props} />);
@@ -203,6 +208,8 @@ describe("WorkerListRow", () => {
 		expect(counters.renders).toBe(0);
 		act(() => renderer.unmount());
 	});
+	// Choosing a machine rebuilds every row, so a row must settle on its first
+	// render rather than draw itself again once its effects run.
 	it("places a distinct machine name and symbol on the bottom metadata line", () => {
 		let renderer!: ReactTestRenderer;
 		act(() => {
@@ -218,7 +225,7 @@ describe("WorkerListRow", () => {
 					onRenameStart={vi.fn()}
 					onRenameCancel={vi.fn()}
 					onRename={vi.fn(async () => {})}
-					onSetPinned={vi.fn(async () => {})}
+					onSetPinned={vi.fn(async () => {})} onSetRead={vi.fn(async () => {})}
 					onDelete={vi.fn()}
 					onResume={vi.fn()}
 					onRestore={vi.fn()}
@@ -237,7 +244,7 @@ describe("WorkerListRow", () => {
 		let renderer!: ReactTestRenderer;
 		const handlers = {
 			onSwipeOpen: vi.fn(), onSwipeClose: vi.fn(), onRenameStart: vi.fn(), onRenameCancel: vi.fn(),
-			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
+			onRename: vi.fn(async () => {}), onSetPinned: vi.fn(async () => {}), onSetRead: vi.fn(async () => {}), onDelete: vi.fn(), onResume: vi.fn(), onRestore: vi.fn(),
 		};
 		act(() => {
 			renderer = create(<WorkerListRow session={session} projectName="Agent Orchestrator" unreachable isRenaming={false} nowBucket={1} {...handlers} />);
@@ -249,6 +256,13 @@ describe("WorkerListRow", () => {
 	});
 
 });
+
+// Haptics mark an outcome or a destructive confirmation; opening a row,
+// pressing a rail control or folding a section stays silent, and one action
+// never buzzes twice.
+// Choosing another machine or project gives the board a new identity. Rows on
+// both boards stay as they are (rebuilding every row took seconds on a phone),
+// and the board still starts over as a new list would.
 
 describe("worker board haptics", () => {
 	it("fires one warning as Archive asks to confirm, and nothing for the presses before it", async () => {
@@ -288,7 +302,7 @@ describe("renaming a worker in place", () => {
 				<WorkerListRow
 					session={session} projectName="Agent Orchestrator" isRenaming nowBucket={1}
 					onSwipeOpen={vi.fn()} onSwipeClose={vi.fn()} onRenameStart={vi.fn()} onRenameCancel={onRenameCancel}
-					onRename={onRename} onSetPinned={vi.fn(async () => {})} onDelete={vi.fn()} onResume={vi.fn()} onRestore={vi.fn()}
+					onRename={onRename} onSetPinned={vi.fn(async () => {})} onSetRead={vi.fn(async () => {})} onDelete={vi.fn()} onResume={vi.fn()} onRestore={vi.fn()}
 				/>,
 			);
 		});
@@ -364,10 +378,12 @@ describe("archived workers", () => {
 	);
 	const restoreButtons = (renderer: ReactTestRenderer) =>
 		renderer.root.findAllByType("Pressable" as never).filter((node) => node.props.accessibilityLabel?.startsWith("Restore "));
+	const openButtons = (renderer: ReactTestRenderer) =>
+		renderer.root.findAllByType("Pressable" as never).filter((node) => node.props.accessibilityLabel?.startsWith("Polish workers."));
 	const flush = async () => { await act(async () => { await Promise.resolve(); }); };
 
-	// Desktop's archive card has one action, Restore, and does not open the
-	// session. Matching it here is what keeps an open Archive cheap: no menu,
+	// Desktop's archive card has one action, Restore; a press opens the session
+	// read-only. Matching it here is what keeps an open Archive cheap: no menu,
 	// swipe container or gesture handlers behind every archived row.
 	it("renders archived sessions read-only with Restore as their only action", () => {
 		let renderer!: ReactTestRenderer;
@@ -380,13 +396,28 @@ describe("archived workers", () => {
 		act(() => renderer.unmount());
 	});
 
-	it("keeps an archived match read-only inside search results", () => {
+	// Search used to list live and archived matches together, so a finished
+	// worker read as a running one. Archived matches sit under Archive, open.
+	it("keeps an archived match read-only under Archive in search results, folded until tapped", () => {
 		let renderer!: ReactTestRenderer;
+		// The board's Archive is open; the search's own Archive still starts folded.
 		act(() => { renderer = create(board([live, archivedA], "polish")); });
-		const rows = renderer.root.findByType("virtual-list" as never).props.data as { kind: string }[];
-		expect(rows.map((row) => row.kind)).toEqual(["header", "session", "archived"]);
+		const kinds = () => (renderer.root.findByType("virtual-list" as never).props.data as { kind: string }[]).map((row) => row.kind);
+		const archive = () => renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel?.startsWith("Archive"))!;
+		expect(kinds()).toEqual(["header", "session", "archive"]);
+		// Folded, it has searched nothing, so it shows no count.
+		expect(archive().props.accessibilityLabel).toBe("Archive");
+		expect(archive().props.accessibilityState).toEqual({ expanded: false });
+		act(() => archive().props.onPress());
+		expect(kinds()).toEqual(["header", "session", "archive", "archived"]);
+		expect(archive().props.accessibilityLabel).toBe("Archive, 1 session");
+		expect(archive().props.accessibilityState).toEqual({ expanded: true });
+		// Folding it keeps the live matches and hides only the archived ones.
+		act(() => archive().props.onPress());
+		expect(kinds()).toEqual(["header", "session", "archive"]);
 		act(() => renderer.unmount());
 	});
+
 
 	it("restores on its host and then opens the session", async () => {
 		router.push.mockClear();
@@ -500,6 +531,9 @@ describe("a machine that pages its archive", () => {
 	const archivedIds = (renderer: ReactTestRenderer) => rows(renderer).filter((row) => row.kind === "archived").map((row) => row.session!.id);
 	const archiveHeader = (renderer: ReactTestRenderer) =>
 		renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel?.startsWith("Archive,"))!;
+	// A search's Archive before it is opened: no count, since it has searched nothing.
+	const searchArchive = (renderer: ReactTestRenderer) =>
+		renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Archive")!;
 	const answer = async (page: { sessions: unknown[]; nextCursor: string | null }) => {
 		await act(async () => { archivePages.requests.shift()!.resolve(page); });
 	};
@@ -533,8 +567,14 @@ describe("a machine that pages its archive", () => {
 		await answer({ sessions: [arch("a1", 1)], nextCursor: null });
 		expect(archivedIds(renderer)).toEqual(["a3", "a2", "a1"]);
 		expect(rows(renderer).some((row) => row.kind === "archive-status")).toBe(false);
+		// Opening a row only navigates: its transcript is read by the page it opens.
+		router.push.mockClear();
+		act(() => { renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel?.startsWith("Polish workers."))!.props.onPress(); });
+		expect(router.push).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ id: "a3", archived: "1" }) }));
+		expect(archivePages.requests).toHaveLength(0);
 		act(() => renderer.unmount());
 	});
+
 
 	// The 1,000-row cap bounds a search, which reads the archive by itself.
 	// Browsing pages only as far as the user scrolls, so it must never stop there.
@@ -664,10 +704,13 @@ describe("a machine that pages its archive", () => {
 		act(() => renderer.unmount());
 	});
 
-	it("reads every page while searching so an archived match can be found", async () => {
+
+	it("reads every page once a search opens its Archive, so an archived match can be found", async () => {
 		archivePages.requests.length = 0;
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(board([live], source(3), "archived")); });
+		expect(archivePages.requests).toHaveLength(0);
+		act(() => { searchArchive(renderer).props.onPress(); });
 		expect(archivePages.requests).toHaveLength(1);
 		await answer({ sessions: [arch("a3", 3), arch("a2", 2)], nextCursor: "after-a2" });
 		expect(archivePages.requests).toEqual([expect.objectContaining({ cursor: "after-a2" })]);
@@ -682,11 +725,12 @@ describe("a machine that pages its archive", () => {
 		archivePages.requests.length = 0;
 		let renderer!: ReactTestRenderer;
 		act(() => { renderer = create(board([live], source(3), "only-in-the-archive")); });
+		act(() => { searchArchive(renderer).props.onPress(); });
 		expect(archivePages.requests).toHaveLength(1);
 		await act(async () => { archivePages.requests.shift()!.reject(new Error("socket hang up")); });
 		const retry = renderer.root.findAllByType("Pressable" as never).find((node) => node.props.accessibilityLabel === "Retry loading archived sessions");
 		expect(retry).toBeTruthy();
-		expect(rows(renderer).map((row) => row.kind)).toEqual(["header", "archive-status"]);
+		expect(rows(renderer).map((row) => row.kind)).toEqual(["archive", "archive-status"]);
 		act(() => { retry!.props.onPress(); });
 		expect(archivePages.requests).toHaveLength(1);
 		act(() => renderer.unmount());
@@ -707,3 +751,7 @@ describe("a machine that pages its archive", () => {
 		act(() => renderer.unmount());
 	});
 });
+
+
+
+

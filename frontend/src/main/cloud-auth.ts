@@ -1,5 +1,6 @@
 import { createWorkOS, type User } from "@workos-inc/node";
 import { app, dialog, ipcMain, safeStorage, shell } from "electron";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmod,
@@ -38,10 +39,14 @@ async function persistLocalClaudeOAuthToken(dataDir: string, token: string): Pro
 // The WorkOS AuthKit client id is public configuration (it appears in every
 // sign-in URL), so a baked default keeps sign-in working without build-time
 // setup; VITE_WORKOS_CLIENT_ID overrides it per build when needed.
-const DEFAULT_WORKOS_CLIENT_ID = "client_01KZ3VRKC374HS91XGRDPT3671";
+//
+// The production AuthKit client (auth.orchestrator.inc). Release builds (stable,
+// nightly and preview, all made by build-artifacts.yml) get it from the
+// VITE_WORKOS_CLIENT_ID repository variable.
+const PRODUCTION_WORKOS_CLIENT_ID = "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X";
 const CLIENT_ID =
   import.meta.env.VITE_WORKOS_CLIENT_ID?.trim() ||
-  (process.env.VITEST ? "client_test" : DEFAULT_WORKOS_CLIENT_ID);
+  (process.env.VITEST ? "client_test" : PRODUCTION_WORKOS_CLIENT_ID);
 // A loopback redirect is one we service with a local HTTP server: a dev build's
 // http://127.0.0.1 default, or an explicit 127.0.0.1/localhost override. An
 // HTTPS bounce page is NOT a loopback — it returns to the app via the ao-app://
@@ -69,8 +74,8 @@ function isLoopbackRedirect(redirectUri: string): boolean {
 // A build signing in with the production AuthKit client returns through the
 // website's page, orchestrator.inc/app/auth/return/ (the trailing slash is part
 // of the URL WorkOS has registered). Only the production WorkOS environment lists
-// that page, so any other client, such as the baked default, which belongs to
-// the staging environment, keeps the control plane's page at api.aoagents.dev.
+// that page, so any other client, such as the staging environment's, keeps the
+// control plane's page at api.aoagents.dev.
 //
 // A development build doesn't claim ao-app:// by default (see
 // registerCloudProtocol): owning it would take the scheme away from the
@@ -78,11 +83,6 @@ function isLoopbackRedirect(redirectUri: string): boolean {
 // standard desktop-OAuth pattern, with zero setup. AO_CLOUD_AUTH_REDIRECT
 // overrides every default (e.g. to point a packaged build at a staging bounce
 // page).
-//
-// The production AuthKit client (auth.orchestrator.inc). Release builds (stable,
-// nightly and preview, all made by build-artifacts.yml) get it from the
-// VITE_WORKOS_CLIENT_ID repository variable.
-const PRODUCTION_WORKOS_CLIENT_ID = "client_01KZ3VRKTDKBZ3JA8AMKTF6W2X";
 const DEFAULT_PACKAGED_REDIRECT_URI = "https://orchestrator.inc/app/auth/return/";
 const CONTROL_PLANE_PACKAGED_REDIRECT_URI = "https://api.aoagents.dev/app/auth/return";
 const LOOPBACK_REDIRECT_URI = "http://127.0.0.1:3000/callback";
@@ -208,6 +208,32 @@ export function protectedStorageAvailable(): boolean {
   if (process.platform !== "linux") return true;
   const backend = safeStorage.getSelectedStorageBackend();
   return backend !== "basic_text" && backend !== "unknown";
+}
+
+function unlockKeyringWithoutPrompt(): boolean {
+  try {
+    const reply = execFileSync(
+      "gdbus",
+      [
+        "call", "--session", "--timeout", "2",
+        "--dest", "org.freedesktop.secrets",
+        "--object-path", "/org/freedesktop/secrets",
+        "--method", "org.freedesktop.Secret.Service.Unlock",
+        "['/org/freedesktop/secrets/aliases/default']",
+      ],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 3_000 },
+    );
+    return reply.startsWith("([objectpath ");
+  } catch {
+    return false;
+  }
+}
+
+// Choosing a keyring that needs a password would block startup on its prompt.
+export function selectLinuxKeyring(env: Record<string, string | undefined>): void {
+  if (process.platform !== "linux" || app.commandLine.hasSwitch("password-store")) return;
+  const usesKWallet = env.XDG_CURRENT_DESKTOP?.split(":").includes("KDE");
+  if (!usesKWallet && unlockKeyringWithoutPrompt()) app.commandLine.appendSwitch("password-store", "gnome-libsecret");
 }
 
 function encodeStore(store: AuthStore): Buffer {
@@ -409,9 +435,20 @@ export async function getCloudSessionCached(
 export async function getCloudAccessToken(
   dataDir: string,
 ): Promise<string | null> {
+  return (await getCloudCredential(dataDir))?.token ?? null;
+}
+
+/**
+ * The bearer token with the id of the account it belongs to, read from the
+ * same stored session, so a caller can refuse to send work started for one
+ * account with another account's token. Main-process only, as the token is.
+ */
+export async function getCloudCredential(
+  dataDir: string,
+): Promise<{ token: string; userId: string } | null> {
   const store = await readAuthStore(dataDir);
   // The local opaque token is returned verbatim (no JWT refresh path).
-  if (isLocalSession(store.session)) return store.session.accessToken;
+  if (isLocalSession(store.session)) return { token: store.session.accessToken, userId: store.session.user.id };
   const account = await getCloudSession(dataDir);
   if (account === null) {
     // The auth store may also have been cleared by another dev-app process.
@@ -421,7 +458,7 @@ export async function getCloudAccessToken(
     return null;
   }
   const refreshed = await readAuthStore(dataDir);
-  return refreshed.session?.accessToken ?? null;
+  return refreshed.session ? { token: refreshed.session.accessToken, userId: refreshed.session.user.id } : null;
 }
 
 async function refreshCloudSession(

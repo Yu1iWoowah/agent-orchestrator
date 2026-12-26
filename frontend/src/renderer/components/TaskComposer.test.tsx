@@ -6,10 +6,12 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+	routerNavigate: vi.fn(),
 	realPermissionDiscovery: false,
 	delete: vi.fn(),
 	get: vi.fn(),
 	post: vi.fn(),
+	put: vi.fn(),
 	remoteGet: vi.fn(),
 	remotePost: vi.fn(),
 	remoteDelete: vi.fn(),
@@ -18,6 +20,7 @@ const h = vi.hoisted(() => ({
 	ensureReadiness: vi.fn(),
 	ensureTargetedReadiness: vi.fn(),
 	agentValues: [] as string[],
+	nextAgent: undefined as string | undefined,
 	agentCatalog: undefined as { agents: ReturnType<typeof import("../test/agent-readiness-fixtures").agentReadiness>[] } | undefined,
 	cloudProjects: [] as Array<{ id: string; displayName: string; repositoryUrl: string; defaultBranch: string; config: Record<string, unknown> }>,
 	cloudCreateSession: vi.fn(),
@@ -91,7 +94,7 @@ vi.mock("./CreateProjectAgentSheet", () => ({
 				data-value={value}
 				data-manage-view={manageView}
 				disabled={disabled}
-				onClick={() => onChange(value === "codex" ? "claude-code" : "codex")}
+				onClick={() => onChange(h.nextAgent ?? (value === "codex" ? "claude-code" : "codex"))}
 			/>
 		);
 	},
@@ -102,19 +105,25 @@ vi.mock("../lib/api-client", () => ({
 		DELETE: h.delete,
 		GET: h.get,
 		POST: h.post,
+		PUT: h.put,
 	},
 	apiErrorCode: (error: { code?: string }) => error?.code,
 	apiErrorMessage: (error: { message?: string }, fallback = "err") => error?.message ?? fallback,
+	apiErrorDetails: () => undefined,
 }));
 
 vi.mock("../lib/host-clients", () => ({
-	clientForSessionHost: (host?: string) => ({ GET: host ? h.remoteGet : h.get }),
+	clientForSessionHost: (host?: string) => ({ GET: host ? h.remoteGet : h.get, POST: host ? h.remotePost : h.post }),
 	clientForHost: () => ({ GET: h.remoteGet, POST: h.remotePost, DELETE: h.remoteDelete }),
 	connectedHosts: () => h.connectedHostIds,
 	subscribeConnectedHosts: () => () => undefined,
 }));
 
 vi.mock("../lib/telemetry", () => ({ captureRendererEvent: h.capture }));
+vi.mock("@tanstack/react-router", async (importOriginal) => ({
+	...await importOriginal<typeof import("@tanstack/react-router")>(),
+	useRouter: () => ({ navigate: h.routerNavigate }),
+}));
 
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useCloudProjectsQuery: () => ({ data: h.cloudProjects }),
@@ -124,6 +133,10 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 	seedCreatedFreestyleSession: vi.fn(),
 	seedCreatedStandaloneAgent: h.seedCreatedStandaloneAgent,
 	useCachedProjectListed: (projectId?: string) => Boolean(projectId) && h.listedProjects.includes(projectId ?? ""),
+	workspaceQueryKeyForHost: (hostId?: string) => (hostId ? ["remote-workspaces", hostId] : ["workspaces"]),
+	toWorkspaceSession: (session: { id: string }) => session,
+	toLocalWorkspaceSession: (session: { id: string }) => session,
+	standaloneWorkspace: (sessions: unknown[]) => ({ id: "__standalone__", name: "Scratchpad", sessions }),
 }));
 
 vi.mock("../hooks/useCloudOrg", () => ({
@@ -309,6 +322,7 @@ afterEach(() => {
 	resetKeptTaskPreparationsForTests();
 	vi.unstubAllGlobals();
 	h.agentValues.length = 0;
+	h.nextAgent = undefined;
 	window.localStorage.removeItem("ao.taskComposer.preferences.v1");
 	clearCachedAgentModels("codex");
 });
@@ -402,6 +416,8 @@ describe("TaskComposer", () => {
 		expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("High");
 		expect(h.post).toHaveBeenCalledTimes(1);
 	});
+
+
 	it("explains how to resolve a missing base branch", async () => {
 		h.post.mockImplementation(async (path: string) => path === "/api/v1/orchestrators/delegate"
 			? { error: { code: "DEFAULT_BRANCH_UNRESOLVED", message: "unresolved" } }
@@ -974,6 +990,9 @@ describe("TaskComposer", () => {
 		);
 	});
 
+
+
+
 	it("selects and sends a middle effort when the model reports levels but no default", async () => {
 		h.get.mockImplementation(async (path: string) => {
 			if (path.includes("/models")) {
@@ -1039,6 +1058,9 @@ describe("TaskComposer", () => {
 				},
 			};
 		});
+		h.agentCatalog = {
+			agents: [agentReadiness("claude-code", "Claude Code", { freshness: "stale" })],
+		};
 		const unauthorized = agentReadiness("claude-code", "Claude Code", { authentication: "unauthorized" });
 		h.ensureTargetedReadiness.mockResolvedValueOnce({ agents: [unauthorized] });
 		h.post.mockResolvedValueOnce({ data: { workerId: "worker-1" } });
@@ -1568,6 +1590,7 @@ describe("TaskComposer", () => {
 		fireEvent.click(startTask());
 		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenLastCalledWith("org-1", expect.objectContaining({ reasoningEffort: "high" }), { idempotencyKey: expect.any(String) }));
 	});
+
 
 	it("starts a cloud task in the terminal when that is the default", async () => {
 		h.cloudProjects.push({ id: "cloud-1", displayName: "Cloud", repositoryUrl: "https://example.com/repo", defaultBranch: "main", config: { worker: { agent: "claude-code" } } });
@@ -2887,6 +2910,7 @@ describe("TaskComposer Cloud model catalog", () => {
 		expect(h.cloudCreateSession.mock.calls[0][1]).not.toHaveProperty("reasoningEffort");
 		expect(localModelReads()).toEqual([]);
 	});
+
 
 	it("names Claude's aliases by the models Cloud's catalog describes, as the Cloud chat does", async () => {
 		const queryClient = cloudFixture("claude-code");
@@ -4502,9 +4526,6 @@ describe("useTaskLaunch on the new chat page", () => {
 			if (path === "/api/v1/orchestrators/delegate") return new Promise((done) => { created = done; });
 			return { data: {} };
 		});
-		// The readiness check before the create is the window in which the page can go away.
-		let checked!: () => void;
-		h.ensureTargetedReadiness.mockReturnValue(new Promise((done) => { checked = () => done({ agents: [] }); }));
 		let task!: ReturnType<typeof useTaskLaunch>;
 		function Launcher() {
 			task = useTaskLaunch({ projectId: "proj-1" });
@@ -4517,17 +4538,17 @@ describe("useTaskLaunch on the new chat page", () => {
 		unmount();
 		expect(h.delete).not.toHaveBeenCalled();
 
-		await act(async () => { checked(); });
 		await waitFor(() => expect(h.post).toHaveBeenCalledWith("/api/v1/orchestrators/delegate", expect.objectContaining({
 			body: expect.objectContaining({ taskPreparation: "proj-1-7" }),
 		})));
+		expect(h.ensureTargetedReadiness).not.toHaveBeenCalled();
 		await act(async () => {
 			created({ data: { workerId: "proj-1-7" } });
 			await launched;
 		});
-		// Answered, the send releases it as any send does.
-		expect(h.delete).toHaveBeenCalledWith("/api/v1/task-preparations/{token}", { params: { path: { token: "proj-1-7" } } });
+		expect(h.delete).not.toHaveBeenCalledWith("/api/v1/task-preparations/{token}", { params: { path: { token: "proj-1-7" } } });
 	});
+
 });
 
 it("pins an explicit create account in the retry payload even after defaults or the current harness change", async () => {

@@ -96,6 +96,8 @@ type Capabilities = {
 	requiredBranch?: boolean;
 	/** Cloud defaults and tuning belong to its runtime, rather than the local catalog. */
 	runtimeDefaults?: boolean;
+	/** The orchestrator always runs without approvals (Orchestrator V2), so its approval is shown, not chosen. */
+	orchestratorBypasses?: boolean;
 	/** Cloud keeps each role's agent fixed; its model, effort, and permissions stay editable. Local agents stay editable. */
 	lockedAgents?: boolean;
 };
@@ -143,6 +145,7 @@ export function ProjectSettingsEditor({
 	defaultReviewer = () => "",
 	modelScope,
 	modelHostId,
+	defaultPermissions,
 	cloudOrgId,
 	intakeDescription,
 	reviewerWarning,
@@ -166,6 +169,8 @@ export function ProjectSettingsEditor({
 	cloudOrgId?: string;
 	/** Self-hosted daemon whose model catalog the role pickers read. */
 	modelHostId?: string;
+	/** The mode a role starts in while the project sets none. */
+	defaultPermissions?: (agent: string) => string | undefined;
 	reviewerWarning?: (agent: string) => string | null;
 	autoReviewDescription?: string;
 	save: (
@@ -616,7 +621,7 @@ export function ProjectSettingsEditor({
 											<ProjectRolePermissions
 												role={role}
 												agent={agent}
-												value={draft[fields.permissions]}
+												value={draft[fields.permissions] || (defaultPermissions?.(agent) ?? "")}
 												runtimeDefaults={capabilities.runtimeDefaults}
 												onChange={updatePermissions}
 											/>
