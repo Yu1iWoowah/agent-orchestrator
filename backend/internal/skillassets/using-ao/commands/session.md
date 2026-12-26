@@ -370,7 +370,7 @@ ao session resume-agent mer-3
 
 ### ao session interrupt
 
-Stop a Chat session the same way as Stop in the app: its current turn, the messages queued behind it, and the subagents still working under it. To stop only one subagent, pass that subagent's session id. The session, its worktree and its conversation stay.
+Stop a Chat session the same way as Stop in the app: its current turn, the messages queued behind it, and the subagents still working under it. To stop one subagent instead, pass its session id; the subagents under it stop too. The session, its worktree and its conversation stay.
 
 When the session has no turn of its own but its subagents are working, the command still succeeds once they stop, and its queued messages can stay queued. Check the conversation for what was stopped before sending anything again.
 
